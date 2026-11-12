@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+
+
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useAuth } from '@/hooks/useAuth';
@@ -10,7 +11,7 @@ import {
   MessageSquare,
   Lightbulb,
   LogOut,
-  User,
+
   UserPlus,
   Users,
   CalendarCheck,

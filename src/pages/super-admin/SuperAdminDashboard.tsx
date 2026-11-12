@@ -21,16 +21,19 @@ import { Link } from 'react-router-dom';
 export default function SuperAdminDashboard() {
   const [stats, setStats] = useState<SuperAdminDashboardStats | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   const fetchStats = useCallback(async () => {
     try {
       setIsLoading(true);
+      setLoadError(false);
       const res = await superAdminService.getDashboardStats();
       if (res.success && res.data) {
         setStats(res.data);
       }
     } catch (error) {
       console.error('Failed to load dashboard stats:', error);
+      setLoadError(true);
     } finally {
       setIsLoading(false);
     }
@@ -84,6 +87,11 @@ export default function SuperAdminDashboard() {
           <p className="text-sm text-muted-foreground">Real-time health, tenant growth, and platform revenue metrics.</p>
         </div>
         <div className="flex items-center gap-3">
+          {loadError && (
+            <Button variant="outline" size="sm" onClick={fetchStats}>
+              Retry Metrics
+            </Button>
+          )}
           <Button asChild className="bg-amber-500 hover:bg-amber-600 text-black font-semibold">
             <Link to="/super-admin/organizations">
               <Building2 className="w-4 h-4 mr-2" />
@@ -178,11 +186,18 @@ export default function SuperAdminDashboard() {
           <CardContent>
             <div className="space-y-3">
               {stats?.recentActivity && stats.recentActivity.length > 0 ? (
-                stats.recentActivity.slice(0, 6).map((item) => (
-                  <div key={item.id} className="p-3 rounded-lg bg-secondary/30 border border-border/40 text-xs flex flex-col gap-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-foreground">{item.action}</span>
-                      <Badge variant="outline" className="text-[10px] py-0">{new Date(item.timestamp).toLocaleDateString()}</Badge>
+                stats.recentActivity.slice(0, 6).map((item, idx) => (
+                  <div
+                    key={item.id || idx}
+                    className="p-3 rounded-lg bg-secondary/30 border border-border/40 text-xs flex flex-col gap-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground truncate">{item.action}</span>
+                      <Badge variant="outline" className="text-[10px] py-0 shrink-0">
+                        {item.timestamp && !Number.isNaN(Date.parse(item.timestamp))
+                          ? new Date(item.timestamp).toLocaleDateString()
+                          : 'Recent'}
+                      </Badge>
                     </div>
                     <span className="text-muted-foreground text-[11px] truncate">{item.description}</span>
                   </div>
