@@ -4,7 +4,7 @@ interface HosteliqLogoProps {
   className?: string;
   size?: 'sm' | 'md' | 'lg' | 'xl';
   showText?: boolean;
-  variant?: 'full' | 'mark';
+  variant?: 'full' | 'wordmark' | 'mark';
 }
 
 export const HosteliqLogo: React.FC<HosteliqLogoProps> = ({
