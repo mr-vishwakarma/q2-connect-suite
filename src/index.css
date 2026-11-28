@@ -199,3 +199,49 @@
   contain-intrinsic-size: 1px 120px;
 }
 
+/* ==========================================================================
+   Authoritative Print Styles for Fee Receipts & Invoices
+   ========================================================================== */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* When printing an authoritative receipt, hide everything else */
+  body.printing-receipt * {
+    visibility: hidden;
+  }
+
+  body.printing-receipt #authoritative-fee-receipt-view,
+  body.printing-receipt #authoritative-fee-receipt-view * {
+    visibility: visible;
+  }
+
+  body.printing-receipt #authoritative-fee-receipt-view {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  /* No page breaks inside receipt sections */
+  .receipt-section, .no-print-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}

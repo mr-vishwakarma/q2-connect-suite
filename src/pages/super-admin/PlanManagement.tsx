@@ -97,6 +97,7 @@ export default function PlanManagement() {
     maxStudents: 100,
     maxRooms: 50,
     maxHostels: 1,
+    maxBeds: 0,
     maxStaff: 5,
     storageGb: 5,
     includedFeatures: [] as string[],
@@ -176,6 +177,7 @@ export default function PlanManagement() {
       maxStudents: 100,
       maxRooms: 40,
       maxHostels: 1,
+      maxBeds: 0,
       maxStaff: 5,
       storageGb: 5,
       includedFeatures: [
@@ -213,7 +215,8 @@ export default function PlanManagement() {
       isActive: derivedStatus === 'ACTIVE',
       maxStudents: plan.limits?.maxStudents ?? 0,
       maxRooms: plan.limits?.maxRooms ?? 50,
-      maxHostels: plan.limits?.maxHostels ?? 1,
+      maxHostels: plan.limits?.maxHostels ?? (plan.limits as any)?.maxBranches ?? 1,
+      maxBeds: (plan.limits as any)?.maxBeds ?? 0,
       maxStaff: plan.limits?.maxStaff ?? 5,
       storageGb: plan.limits?.storageGb ?? 5,
       includedFeatures: plan.includedFeatures || [],
@@ -270,6 +273,8 @@ export default function PlanManagement() {
           maxStudents: Number(formData.maxStudents),
           maxRooms: Number(formData.maxRooms),
           maxHostels: Number(formData.maxHostels),
+          maxBranches: Number(formData.maxHostels),
+          maxBeds: Number(formData.maxBeds || 0),
           maxStaff: Number(formData.maxStaff),
           storageGb: Number(formData.storageGb),
         },
@@ -789,12 +794,22 @@ export default function PlanManagement() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <span className="text-[11px] text-muted-foreground block">Max Hostels</span>
+                  <span className="text-[11px] text-muted-foreground block">Max Hostels / Branches</span>
                   <Input
                     type="number"
                     min="0"
                     value={formData.maxHostels}
                     onChange={(e) => setFormData({ ...formData, maxHostels: Number(e.target.value) })}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="text-[11px] text-muted-foreground block">Max Beds (0 = Unlim)</span>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={formData.maxBeds}
+                    onChange={(e) => setFormData({ ...formData, maxBeds: Number(e.target.value) })}
                     className="h-8 text-xs"
                   />
                 </div>

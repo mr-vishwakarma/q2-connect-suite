@@ -10,8 +10,10 @@ import {
   Mail,
   Info,
   Building,
+  Shield,
 } from 'lucide-react';
 import { FeeReceiptSnapshot } from '@/types/receipt';
+import { cn } from '@/lib/utils';
 
 export interface HostelFeeReceiptViewProps {
   receipt: FeeReceiptSnapshot;
@@ -59,7 +61,10 @@ export const HostelFeeReceiptView: React.FC<HostelFeeReceiptViewProps> = ({ rece
   return (
     <div className="receipt-wrapper font-sans text-slate-800 antialiased print:m-0 print:p-0">
       {/* Printable Page Wrapper */}
-      <div className="receipt-container relative mx-auto w-full max-w-[760px] overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-7 sm:p-9 shadow-sm print:max-w-none print:border-none print:p-0 print:shadow-none">
+      <div
+        id="authoritative-fee-receipt-view"
+        className="receipt-container relative mx-auto w-full max-w-[760px] overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-7 sm:p-9 shadow-sm print:max-w-none print:border-none print:p-0 print:shadow-none"
+      >
         
         {/* Subtle Centered Logo Watermark (~4-5% opacity, NO text name) */}
         <div
@@ -355,6 +360,57 @@ export const HostelFeeReceiptView: React.FC<HostelFeeReceiptViewProps> = ({ rece
             </div>
 
           </div>
+
+          {/* Security Deposit Summary Card (Preserving Accounting Separation) */}
+          {receipt.securityDepositSummary && (
+            <div className="rounded-xl border border-teal-200/90 bg-[#f0fdfa] p-4 text-xs space-y-2">
+              <div className="flex items-center justify-between pb-1 border-b border-teal-100">
+                <div className="flex items-center gap-1.5 font-bold text-teal-900">
+                  <Shield className="h-4 w-4 text-teal-600" />
+                  <span className="uppercase tracking-wide text-[11px]">Security Deposit Summary (Separate Refundable Liability)</span>
+                </div>
+                <span className={cn(
+                  "px-2 py-0.5 rounded text-[10px] font-bold uppercase",
+                  receipt.securityDepositSummary.status === 'collected' ? "bg-emerald-100 text-emerald-800" :
+                  receipt.securityDepositSummary.status === 'partially_paid' ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"
+                )}>
+                  {receipt.securityDepositSummary.status === 'collected' ? 'FULLY PAID / SETTLED' :
+                   receipt.securityDepositSummary.status === 'partially_paid' ? 'PARTIALLY PAID' : 'PENDING'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
+                <div>
+                  <span className="text-slate-500 block">Deposit Amount Paid</span>
+                  <span className="font-bold text-slate-800 font-mono">
+                    ₹ {Number(receipt.securityDepositSummary.depositAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                {receipt.securityDepositSummary.balanceDue !== undefined && receipt.securityDepositSummary.balanceDue > 0 && (
+                  <div>
+                    <span className="text-slate-500 block">Remaining Deposit Due</span>
+                    <span className="font-bold text-amber-700 font-mono">
+                      ₹ {Number(receipt.securityDepositSummary.balanceDue).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                )}
+                {receipt.securityDepositSummary.paymentDate && (
+                  <div>
+                    <span className="text-slate-500 block">Payment Date</span>
+                    <span className="font-semibold text-slate-700">{receipt.securityDepositSummary.paymentDate}</span>
+                  </div>
+                )}
+                {receipt.securityDepositSummary.depositReceiptNo && (
+                  <div>
+                    <span className="text-slate-500 block">Deposit Receipt Ref</span>
+                    <span className="font-mono font-bold text-teal-700">#{receipt.securityDepositSummary.depositReceiptNo}</span>
+                  </div>
+                )}
+              </div>
+              <p className="text-[10px] text-slate-500 italic pt-0.5">
+                * Note: The security deposit is held as a refundable liability and is accounted separately from monthly rent collections.
+              </p>
+            </div>
+          )}
 
           {/* Notes Section */}
           <div className="rounded-xl border border-purple-100/90 bg-[#fbfaff] p-3 text-xs text-slate-600 space-y-1">

@@ -56,6 +56,15 @@ export interface ReceiptPaymentDetails {
   receivedBy: string;
 }
 
+export interface SecurityDepositSummary {
+  depositAmount: number;
+  status: 'collected' | 'pending' | 'partially_paid' | string;
+  paymentDate?: string;
+  depositReceiptNo?: string;
+  depositUrl?: string;
+  balanceDue?: number;
+}
+
 export interface FeeReceiptSnapshot {
   receiptNo: string;
   invoiceNo: string;
@@ -73,4 +82,6 @@ export interface FeeReceiptSnapshot {
   paymentDetails: ReceiptPaymentDetails;
   verificationUrl: string;
   notes: string[];
+  securityDepositSummary?: SecurityDepositSummary;
+  depositReceiptNo?: string;
 }

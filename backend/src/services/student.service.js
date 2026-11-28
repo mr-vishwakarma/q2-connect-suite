@@ -2,49 +2,90 @@ const Student = require('../models/Student');
 
 const studentService = {
   async getAlertsCount(hostel, organizationId) {
-    const filter = { isActive: { $ne: false } };
-    if (organizationId) filter.organizationId = organizationId;
-    if (hostel && hostel !== 'All') {
-      filter.hostel = { $regex: new RegExp(`^${String(hostel).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') };
-    }
-
-    const fiveDaysFromNow = new Date();
-    fiveDaysFromNow.setDate(fiveDaysFromNow.getDate() + 5);
-    fiveDaysFromNow.setHours(23, 59, 59, 999);
-
-    filter.$or = [
-      { validDate: { $lte: fiveDaysFromNow } },
-      { validDate: null },
-      { validDate: { $exists: false } },
-    ];
-
-    const count = await Student.countDocuments(filter);
-    return count;
+    const students = await this.getAlertStudents(hostel, organizationId);
+    return students.length;
   },
 
   async getAlertStudents(hostel, organizationId) {
+    const Fee = require('../models/Fee');
     const filter = { isActive: { $ne: false } };
     if (organizationId) filter.organizationId = organizationId;
     if (hostel && hostel !== 'All') {
       filter.hostel = { $regex: new RegExp(`^${String(hostel).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') };
     }
 
+    // 1. Fetch candidate active students
+    const candidateStudents = await Student.find(filter)
+      .select('name username phone parentPhone guardian roomNo fees startDate validDate hostel userId organizationId')
+      .sort({ validDate: 1, createdAt: -1 })
+      .lean();
+
+    if (candidateStudents.length === 0) return [];
+
+    const candidateIds = candidateStudents.map((s) => s._id);
+
+    // 2. Query authoritative fee records for these students
+    const feeFilter = {
+      studentId: { $in: candidateIds },
+    };
+    if (organizationId) feeFilter.organizationId = organizationId;
+
+    const fees = await Fee.find(feeFilter).lean();
+
+    // Group fees by studentId
+    const feesByStudent = new Map();
+    for (const f of fees) {
+      const sId = f.studentId.toString();
+      if (!feesByStudent.has(sId)) {
+        feesByStudent.set(sId, []);
+      }
+      feesByStudent.get(sId).push(f);
+    }
+
     const fiveDaysFromNow = new Date();
     fiveDaysFromNow.setDate(fiveDaysFromNow.getDate() + 5);
     fiveDaysFromNow.setHours(23, 59, 59, 999);
 
-    filter.$or = [
-      { validDate: { $lte: fiveDaysFromNow } },
-      { validDate: null },
-      { validDate: { $exists: false } },
-    ];
+    const alertStudents = [];
 
-    const students = await Student.find(filter)
-      .select('name username phone parentPhone roomNo fees startDate validDate hostel userId')
-      .sort({ validDate: 1, createdAt: -1 })
-      .lean();
+    for (const student of candidateStudents) {
+      const studentFees = feesByStudent.get(student._id.toString()) || [];
 
-    return students;
+      // Calculate total outstanding balance across all fee records
+      let totalOutstanding = 0;
+      let hasUnpaidFeeRecord = false;
+
+      for (const fee of studentFees) {
+        const netDue = Math.max(0, (fee.amount || 0) + (fee.lateFee || 0) - (fee.discount || 0) - (fee.paidAmount || 0));
+        if (fee.status !== 'paid' && netDue > 0) {
+          hasUnpaidFeeRecord = true;
+          totalOutstanding += netDue;
+        }
+      }
+
+      // Check if student has validDate expired
+      const isDateExpired = !student.validDate || new Date(student.validDate) <= fiveDaysFromNow;
+
+      // Authoritative alert determination:
+      // A student is an active fee alert IF AND ONLY IF they have an unpaid balance.
+      // If all invoices are paid and balance is 0, they are never shown in fee alerts.
+      if (hasUnpaidFeeRecord && totalOutstanding > 0) {
+        alertStudents.push({
+          ...student,
+          outstandingBalance: totalOutstanding,
+          feeStatus: totalOutstanding < (student.fees || 0) ? 'partial' : 'unpaid',
+        });
+      } else if (isDateExpired && studentFees.length === 0) {
+        // New resident without generated fee record yet
+        alertStudents.push({
+          ...student,
+          outstandingBalance: student.fees || 0,
+          feeStatus: 'unpaid',
+        });
+      }
+    }
+
+    return alertStudents;
   },
 
   /**

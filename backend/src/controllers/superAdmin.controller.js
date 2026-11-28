@@ -521,10 +521,29 @@ const superAdminController = {
         AuditLog.countDocuments(filter),
       ]);
 
+      const normalizedLogs = logs.map((log) => {
+        let canonicalDate = null;
+        if (log.timestamp && !isNaN(new Date(log.timestamp).getTime())) {
+          canonicalDate = new Date(log.timestamp);
+        } else if (log.createdAt && !isNaN(new Date(log.createdAt).getTime())) {
+          canonicalDate = new Date(log.createdAt);
+        } else if (log._id && typeof log._id.getTimestamp === 'function') {
+          canonicalDate = log._id.getTimestamp();
+        } else {
+          canonicalDate = new Date();
+        }
+        const isoString = canonicalDate.toISOString();
+        return {
+          ...log,
+          timestamp: isoString,
+          createdAt: log.createdAt ? new Date(log.createdAt).toISOString() : isoString,
+        };
+      });
+
       return res.status(200).json({
         success: true,
         data: {
-          logs,
+          logs: normalizedLogs,
           pagination: {
             page,
             limit,

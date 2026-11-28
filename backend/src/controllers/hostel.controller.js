@@ -265,7 +265,55 @@ const hostelController = {
         return res.status(400).json({ success: false, message: 'Hostel branch name is required' });
       }
 
-      // SaaS subscription limits on hostel branches removed per policy (unlimited branches)
+      // SaaS subscription limits on hostel branches & bed capacity
+      const isSuperAdmin = req.tenant?.isSuperAdmin || req.user?.role === 'super_admin';
+      if (!isSuperAdmin) {
+        const sub = await Subscription.findOne({ organizationId: orgId }).populate('planId');
+        if (sub) {
+          const planLimits = sub.planSnapshot?.limits || sub.planId?.limits;
+          if (planLimits) {
+            const maxBranches = Number(planLimits.maxBranches ?? planLimits.maxHostels ?? 0);
+            if (maxBranches > 0) {
+              const currentBranches = await Hostel.countDocuments({ organizationId: orgId, isDeleted: false });
+              if (currentBranches >= maxBranches) {
+                return res.status(403).json({
+                  success: false,
+                  code: 'UPGRADE_REQUIRED',
+                  message: `Your active subscription allows a maximum of ${maxBranches} branch${maxBranches > 1 ? 'es' : ''}. You currently have ${currentBranches}. Please upgrade your subscription plan to add more branches.`,
+                  usage: {
+                    currentBranches,
+                    maxBranches,
+                    limitType: 'BRANCHES',
+                  },
+                });
+              }
+            }
+
+            const maxBeds = Number(planLimits.maxBeds ?? 0);
+            if (maxBeds > 0) {
+              const bedsResult = await Room.aggregate([
+                { $match: { organizationId: orgId, isDeleted: { $ne: true } } },
+                { $group: { _id: null, totalBeds: { $sum: '$capacity' } } },
+              ]);
+              const existingBeds = bedsResult[0]?.totalBeds || 0;
+              const incomingCapacity = Number(capacity) || 0;
+              if (existingBeds + incomingCapacity > maxBeds) {
+                return res.status(403).json({
+                  success: false,
+                  code: 'UPGRADE_REQUIRED',
+                  message: `Adding this branch with capacity ${incomingCapacity} would exceed your plan limit of ${maxBeds} beds. Current beds: ${existingBeds}. Please upgrade your subscription plan.`,
+                  usage: {
+                    currentBeds: existingBeds,
+                    attemptedBeds: existingBeds + incomingCapacity,
+                    maxBeds,
+                    limitType: 'BEDS',
+                  },
+                });
+              }
+            }
+          }
+        }
+      }
 
       // Generate stable code if not provided
       let branchCode = (code || name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10)).toUpperCase();
@@ -355,25 +403,42 @@ const hostelController = {
         'settings',
       ];
 
+      const oldName = hostel.name;
+      const isNameChanging = req.body.name && req.body.name.trim() !== oldName;
+
       updatableFields.forEach((field) => {
         if (req.body[field] !== undefined) {
           hostel[field] = req.body[field];
         }
       });
 
-      if (req.body.name && !req.body.slug) {
-        hostel.slug = req.body.name.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+      if (isNameChanging) {
+        hostel.name = req.body.name.trim();
+        if (!req.body.slug) {
+          hostel.slug = hostel.name.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+        }
       }
 
       await hostel.save();
 
-      await logAuditAction({
-        req,
-        action: 'UPDATE_HOSTEL_BRANCH',
-        entityType: 'Hostel',
-        entityId: hostel._id,
-        newValue: req.body,
-      });
+      if (isNameChanging) {
+        await logAuditAction({
+          req,
+          action: 'UPDATE_HOSTEL_BRANCH_NAME',
+          entityType: 'Hostel',
+          entityId: hostel._id,
+          oldValue: { name: oldName },
+          newValue: { name: hostel.name },
+        });
+      } else {
+        await logAuditAction({
+          req,
+          action: 'UPDATE_HOSTEL_BRANCH',
+          entityType: 'Hostel',
+          entityId: hostel._id,
+          newValue: req.body,
+        });
+      }
 
       return res.status(200).json({ success: true, data: hostel });
     } catch (error) {

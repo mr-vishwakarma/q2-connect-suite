@@ -139,7 +139,7 @@ const createStudent = async (req, res) => {
   const sessionOpts = session ? { session, ordered: true } : { ordered: true };
   
   try {
-    const { name, username, email, phone, parentPhone, roomNo, hostel, fees, startDate, validDate, password, initialFeePaid } = req.body;
+    const { name, username, email, phone, parentPhone, guardian, roomNo, hostel, fees, startDate, validDate, password, initialFeePaid } = req.body;
 
     if (!name || !email) {
       await tx.abort();
@@ -272,6 +272,34 @@ const createStudent = async (req, res) => {
     const studentStartDate = startDate ? new Date(startDate) : new Date();
     const initialCycle = deriveBillingCycle(studentStartDate, 0);
 
+    let finalGuardian = null;
+    if (guardian && typeof guardian === 'object') {
+      finalGuardian = {
+        name: guardian.name ? String(guardian.name).trim() : '',
+        relationship: guardian.relationship ? String(guardian.relationship).trim() : 'Parent',
+        phone: guardian.phone ? String(guardian.phone).trim() : '',
+        alternatePhone: guardian.alternatePhone ? String(guardian.alternatePhone).trim() : '',
+        email: guardian.email ? String(guardian.email).trim().toLowerCase() : '',
+        isEmergencyContact: guardian.isEmergencyContact !== false,
+      };
+    } else if (parentPhone) {
+      finalGuardian = {
+        name: '',
+        relationship: 'Parent',
+        phone: String(parentPhone).trim(),
+        isEmergencyContact: true,
+      };
+    }
+    const finalParentPhone = finalGuardian?.phone || parentPhone || '';
+
+    // If validDate is not explicitly provided (e.g. End Date removed from registration),
+    // derive it if initial fee was paid, or leave as null without corrupting contract dates.
+    let resolvedValidDate = validDate ? new Date(validDate) : null;
+    if (!resolvedValidDate && initialFeePaid) {
+      resolvedValidDate = new Date(studentStartDate);
+      resolvedValidDate.setMonth(resolvedValidDate.getMonth() + 1);
+    }
+
     // Create Student profile
     const students = await Student.create([{
       userId: user._id,
@@ -281,13 +309,14 @@ const createStudent = async (req, res) => {
       username: finalUsername,
       email: email.toLowerCase(),
       phone,
-      parentPhone,
+      parentPhone: finalParentPhone,
+      guardian: finalGuardian,
       roomNo,
       hostel: resolvedBranchCode,
       fees: fees || 0,
       securityDeposit: parsedSecurityDeposit,
       startDate: studentStartDate,
-      validDate,
+      validDate: resolvedValidDate,
       studentCode: finalStudentCode,
       welcomeEmailStatus: 'pending',
     }], sessionOpts);
@@ -583,6 +612,7 @@ const updateStudent = async (req, res) => {
       address,
       dob,
       profilePhoto,
+      guardian,
     } = req.body;
 
     // Handle room change: update occupancy safely
@@ -664,6 +694,20 @@ const updateStudent = async (req, res) => {
     if (address !== undefined) updateFields.address = address ? String(address).trim() : null;
     if (dob !== undefined) updateFields.dob = dob ? new Date(dob) : null;
     if (profilePhoto !== undefined) updateFields.profilePhoto = profilePhoto;
+
+    if (guardian !== undefined && typeof guardian === 'object' && guardian !== null) {
+      updateFields.guardian = {
+        name: guardian.name ? String(guardian.name).trim() : (student.guardian?.name || ''),
+        relationship: guardian.relationship ? String(guardian.relationship).trim() : (student.guardian?.relationship || 'Parent'),
+        phone: guardian.phone ? String(guardian.phone).trim() : (student.guardian?.phone || ''),
+        alternatePhone: guardian.alternatePhone !== undefined ? (guardian.alternatePhone ? String(guardian.alternatePhone).trim() : '') : (student.guardian?.alternatePhone || ''),
+        email: guardian.email !== undefined ? (guardian.email ? String(guardian.email).trim().toLowerCase() : '') : (student.guardian?.email || ''),
+        isEmergencyContact: guardian.isEmergencyContact !== undefined ? Boolean(guardian.isEmergencyContact) : (student.guardian?.isEmergencyContact ?? true),
+      };
+      if (updateFields.guardian.phone && !updateFields.parentPhone) {
+        updateFields.parentPhone = updateFields.guardian.phone;
+      }
+    }
 
     // Check username uniqueness if changing
     if (username !== undefined && username.trim().toLowerCase() !== student.username) {

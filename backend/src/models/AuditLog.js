@@ -17,12 +17,15 @@ const auditLogSchema = new mongoose.Schema(
     result: { type: String, enum: ['SUCCESS', 'FAILURE', 'DENIED'], default: 'SUCCESS' },
     ipAddress: { type: String },
     userAgent: { type: String },
+    timestamp: { type: Date, default: Date.now },
   },
   { timestamps: true }
 );
 
 auditLogSchema.index({ organizationId: 1, createdAt: -1 });
+auditLogSchema.index({ organizationId: 1, timestamp: -1 });
 auditLogSchema.index({ actorId: 1, createdAt: -1 });
 auditLogSchema.index({ action: 1, entityType: 1 });
+auditLogSchema.index({ timestamp: -1 });
 
 module.exports = mongoose.model('AuditLog', auditLogSchema);

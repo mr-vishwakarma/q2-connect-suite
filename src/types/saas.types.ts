@@ -369,6 +369,8 @@ export interface AuditLogItem {
   ipAddress?: string;
   userAgent?: string;
   timestamp: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface ImpersonationSession {

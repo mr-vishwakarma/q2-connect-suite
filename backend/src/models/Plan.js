@@ -11,6 +11,8 @@ const planSchema = new mongoose.Schema(
       maxStudents: { type: Number, default: 0 }, // 0 or null denotes unlimited students
       maxRooms: { type: Number, default: 50 },
       maxHostels: { type: Number, default: 1 },
+      maxBranches: { type: Number, default: 1 },
+      maxBeds: { type: Number, default: 0 }, // 0 or null denotes unlimited beds
       maxStaff: { type: Number, default: 5 },
       storageGb: { type: Number, default: 5 },
     },

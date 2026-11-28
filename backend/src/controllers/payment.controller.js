@@ -359,13 +359,23 @@ const verifyPayment = async (req, res) => {
     fee.receiptNo = invoiceNumber;
     await fee.save(sessionOpts);
 
-    // 10. Student validDate extension if fully paid (best effort)
+    // 10. Student validDate extension if fully paid & resolve open alerts
     if (fee.status === 'paid') {
       const student = await withSession(Student.findById(payment.studentId));
-      if (student && student.validDate) {
-        const nextValid = new Date(student.validDate);
+      if (student) {
+        const currentValid = student.validDate ? new Date(student.validDate) : new Date();
+        const nextValid = new Date(Math.max(currentValid.getTime(), Date.now()));
         nextValid.setMonth(nextValid.getMonth() + 1);
         await Student.findByIdAndUpdate(student._id, { validDate: nextValid }, sessionOpts);
+
+        // Automatically resolve open fee payment alerts and reminders
+        if (student.userId) {
+          await Notification.updateMany(
+            { userId: student.userId, title: { $regex: /fee|due|reminder/i }, isRead: false },
+            { $set: { isRead: true } },
+            sessionOpts
+          );
+        }
       }
     }
 

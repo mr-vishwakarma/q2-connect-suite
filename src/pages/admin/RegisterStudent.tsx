@@ -38,6 +38,7 @@ import {
   CheckCircle2,
   Copy,
   Building2,
+  ShieldCheck,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
@@ -86,13 +87,18 @@ function RegisterStudentContent() {
     email: '',
     phone: '',
     parent_phone: '',
+    guardianName: '',
+    guardianRelation: 'Parent',
+    guardianPhone: '',
+    guardianAltPhone: '',
+    guardianEmail: '',
+    isEmergencyContact: true,
     fees: '',
     securityDeposit: '',
     password: '',
     username: '',
   });
   const [startDate, setStartDate] = useState<Date | undefined>(new Date());
-  const [endDate, setEndDate] = useState<Date | undefined>();
   const [showPassword, setShowPassword] = useState(false);
   const [showPreviewPassword, setShowPreviewPassword] = useState(false);
   const [initialFeePaid, setInitialFeePaid] = useState(false);
@@ -270,8 +276,9 @@ function RegisterStudentContent() {
       toast.error('Phone Number is required');
       return false;
     }
-    if (!formData.parent_phone.trim()) {
-      toast.error("Parent's Mobile Number is required");
+    const guardianPhone = formData.guardianPhone.trim() || formData.parent_phone.trim();
+    if (!guardianPhone) {
+      toast.error("Parent / Guardian Mobile Number is required");
       return false;
     }
     if (!selectedRoomId) {
@@ -315,6 +322,7 @@ function RegisterStudentContent() {
     const selectedRoom = rooms.find(r => r.id === selectedRoomId);
     const roomNumber = selectedRoom?.room_number || '';
     const email = formData.email.toLowerCase().trim();
+    const effectiveGuardianPhone = formData.guardianPhone.trim() || formData.parent_phone.trim();
 
     setIsSubmitting(true);
 
@@ -328,14 +336,21 @@ function RegisterStudentContent() {
         username: normalizedUsername,
         password: formData.password,
         phone: formData.phone,
-        parentPhone: formData.parent_phone,
+        parentPhone: effectiveGuardianPhone,
+        guardian: {
+          name: formData.guardianName.trim() || (formData.name ? `Guardian of ${formData.name}` : 'Parent/Guardian'),
+          relationship: formData.guardianRelation || 'Parent',
+          phone: effectiveGuardianPhone,
+          alternatePhone: formData.guardianAltPhone.trim() || undefined,
+          email: formData.guardianEmail.trim() ? formData.guardianEmail.trim().toLowerCase() : undefined,
+          isEmergencyContact: formData.isEmergencyContact ?? true,
+        },
         roomNo: roomNumber,
         fees: formData.fees ? parseFloat(formData.fees) : 0,
         securityDeposit: formData.securityDeposit ? Math.max(0, parseFloat(formData.securityDeposit)) : 0,
         hostel: selectedHostel,
         hostelId: selectedHostelId,
         startDate: startDate ? format(startDate, 'yyyy-MM-dd') : null,
-        validDate: endDate ? format(endDate, 'yyyy-MM-dd') : null,
         email: email,
         initialFeePaid: initialFeePaid,
       });
@@ -366,6 +381,12 @@ function RegisterStudentContent() {
           email: '',
           phone: '',
           parent_phone: '',
+          guardianName: '',
+          guardianRelation: 'Parent',
+          guardianPhone: '',
+          guardianAltPhone: '',
+          guardianEmail: '',
+          isEmergencyContact: true,
           fees: '',
           securityDeposit: '',
           password: '',
@@ -373,7 +394,6 @@ function RegisterStudentContent() {
         });
         setSelectedRoomId('');
         setStartDate(new Date());
-        setEndDate(undefined);
         setInitialFeePaid(false);
         fetchRooms();
         setViewMode('form');
@@ -726,9 +746,9 @@ function RegisterStudentContent() {
                   </div>
 
                   {/* Phone Number */}
-                  <div className="space-y-1 sm:space-y-1.5">
+                  <div className="space-y-1 sm:space-y-1.5 sm:col-span-2">
                     <Label htmlFor="phone" className="text-[11px] sm:text-xs font-semibold text-zinc-300 truncate block">
-                      Phone Number <span className="text-red-500">*</span>
+                      Student Phone Number <span className="text-red-500">*</span>
                     </Label>
                     <div className="relative flex items-center">
                       <div className="flex items-center gap-1 bg-[#141824] border border-border/40 border-r-0 rounded-l-md px-2 sm:px-3 h-9 sm:h-10 text-zinc-300 text-[11px] sm:text-xs font-semibold shrink-0">
@@ -739,28 +759,7 @@ function RegisterStudentContent() {
                         id="phone"
                         value={formData.phone}
                         onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                        placeholder="Enter mobile number"
-                        required
-                        className="bg-[#181d2a] border-border/40 rounded-l-none pl-2.5 sm:pl-3 h-9 sm:h-10 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:border-red-500"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Parent's Mobile Number */}
-                  <div className="space-y-1 sm:space-y-1.5">
-                    <Label htmlFor="parent_phone" className="text-[11px] sm:text-xs font-semibold text-zinc-300 truncate block">
-                      Parent's Mobile Number <span className="text-red-500">*</span>
-                    </Label>
-                    <div className="relative flex items-center">
-                      <div className="flex items-center gap-1 bg-[#141824] border border-border/40 border-r-0 rounded-l-md px-2 sm:px-3 h-9 sm:h-10 text-zinc-300 text-[11px] sm:text-xs font-semibold shrink-0">
-                        <Users className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-zinc-400" />
-                        <span>+91</span>
-                      </div>
-                      <Input
-                        id="parent_phone"
-                        value={formData.parent_phone}
-                        onChange={(e) => setFormData({ ...formData, parent_phone: e.target.value })}
-                        placeholder="Enter parent's number"
+                        placeholder="Enter 10-digit mobile number"
                         required
                         className="bg-[#181d2a] border-border/40 rounded-l-none pl-2.5 sm:pl-3 h-9 sm:h-10 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:border-red-500"
                       />
@@ -769,7 +768,125 @@ function RegisterStudentContent() {
                 </div>
               </div>
 
-              {/* SECTION 2: Academic & Hostel Details */}
+              {/* SECTION 2: Parent / Guardian Information */}
+              <div className="bg-[#121622] border border-white/5 rounded-2xl p-3.5 sm:p-6 shadow-xl space-y-4 sm:space-y-5">
+                <div className="flex items-center gap-2.5 sm:gap-3 pb-2 border-b border-white/5">
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                    <Users className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold text-white leading-tight">
+                      Parent / Guardian Information
+                    </h3>
+                    <p className="text-[11px] sm:text-xs text-zinc-400">
+                      Official guardian contact details and relationship
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-5">
+                  {/* Guardian Full Name */}
+                  <div className="space-y-1 sm:space-y-1.5">
+                    <Label htmlFor="guardianName" className="text-[11px] sm:text-xs font-semibold text-zinc-300 flex items-center gap-1 truncate">
+                      <User className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-zinc-400 shrink-0" />
+                      <span>Guardian Full Name</span>
+                    </Label>
+                    <Input
+                      id="guardianName"
+                      value={formData.guardianName}
+                      onChange={(e) => setFormData({ ...formData, guardianName: e.target.value })}
+                      placeholder="e.g., Rajesh Sharma"
+                      className="bg-[#181d2a] border-border/40 h-9 sm:h-10 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:border-red-500"
+                    />
+                  </div>
+
+                  {/* Relationship */}
+                  <div className="space-y-1 sm:space-y-1.5">
+                    <Label htmlFor="guardianRelation" className="text-[11px] sm:text-xs font-semibold text-zinc-300 flex items-center gap-1 truncate">
+                      <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-zinc-400 shrink-0" />
+                      <span>Relationship <span className="text-red-500">*</span></span>
+                    </Label>
+                    <Select
+                      value={formData.guardianRelation}
+                      onValueChange={(val) => setFormData({ ...formData, guardianRelation: val })}
+                    >
+                      <SelectTrigger className="bg-[#181d2a] border-border/40 h-9 sm:h-10 text-xs sm:text-sm text-white">
+                        <SelectValue placeholder="Select relationship" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-[#121622] border-border text-white">
+                        <SelectItem value="Father">Father</SelectItem>
+                        <SelectItem value="Mother">Mother</SelectItem>
+                        <SelectItem value="Parent">Parent</SelectItem>
+                        <SelectItem value="Legal Guardian">Legal Guardian</SelectItem>
+                        <SelectItem value="Local Guardian">Local Guardian</SelectItem>
+                        <SelectItem value="Other">Other</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* Primary Guardian Mobile (+91) */}
+                  <div className="space-y-1 sm:space-y-1.5">
+                    <Label htmlFor="guardianPhone" className="text-[11px] sm:text-xs font-semibold text-zinc-300 truncate block">
+                      Primary Guardian Mobile <span className="text-red-500">*</span>
+                    </Label>
+                    <div className="relative flex items-center">
+                      <div className="flex items-center gap-1 bg-[#141824] border border-border/40 border-r-0 rounded-l-md px-2 sm:px-3 h-9 sm:h-10 text-zinc-300 text-[11px] sm:text-xs font-semibold shrink-0">
+                        <Phone className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-zinc-400" />
+                        <span>+91</span>
+                      </div>
+                      <Input
+                        id="guardianPhone"
+                        value={formData.guardianPhone || formData.parent_phone}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFormData({ ...formData, guardianPhone: val, parent_phone: val });
+                        }}
+                        placeholder="Enter 10-digit mobile number"
+                        required
+                        className="bg-[#181d2a] border-border/40 rounded-l-none pl-2.5 sm:pl-3 h-9 sm:h-10 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:border-red-500"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Alternate Contact Number */}
+                  <div className="space-y-1 sm:space-y-1.5">
+                    <Label htmlFor="guardianAltPhone" className="text-[11px] sm:text-xs font-semibold text-zinc-300 truncate block">
+                      Alternate Contact <span className="text-zinc-500 font-normal">(Optional)</span>
+                    </Label>
+                    <div className="relative flex items-center">
+                      <div className="flex items-center gap-1 bg-[#141824] border border-border/40 border-r-0 rounded-l-md px-2 sm:px-3 h-9 sm:h-10 text-zinc-300 text-[11px] sm:text-xs font-semibold shrink-0">
+                        <Phone className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-zinc-400" />
+                        <span>+91</span>
+                      </div>
+                      <Input
+                        id="guardianAltPhone"
+                        value={formData.guardianAltPhone}
+                        onChange={(e) => setFormData({ ...formData, guardianAltPhone: e.target.value })}
+                        placeholder="Optional alternate mobile"
+                        className="bg-[#181d2a] border-border/40 rounded-l-none pl-2.5 sm:pl-3 h-9 sm:h-10 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:border-red-500"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Guardian Email */}
+                  <div className="space-y-1 sm:space-y-1.5 sm:col-span-2">
+                    <Label htmlFor="guardianEmail" className="text-[11px] sm:text-xs font-semibold text-zinc-300 flex items-center gap-1 truncate">
+                      <Mail className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-zinc-400 shrink-0" />
+                      <span>Guardian Email <span className="text-zinc-500 font-normal">(Optional)</span></span>
+                    </Label>
+                    <Input
+                      id="guardianEmail"
+                      type="email"
+                      value={formData.guardianEmail}
+                      onChange={(e) => setFormData({ ...formData, guardianEmail: e.target.value })}
+                      placeholder="e.g., parent@example.com"
+                      className="bg-[#181d2a] border-border/40 h-9 sm:h-10 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:border-red-500"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 3: Academic & Hostel Details */}
               <div className="bg-[#121622] border border-white/5 rounded-2xl p-3.5 sm:p-6 shadow-xl space-y-4 sm:space-y-5">
                 {/* Section Header */}
                 <div className="flex items-center gap-2.5 sm:gap-3 pb-2 border-b border-white/5">
@@ -893,37 +1010,6 @@ function RegisterStudentContent() {
                           mode="single"
                           selected={startDate}
                           onSelect={setStartDate}
-                          initialFocus
-                          className="p-3 pointer-events-auto"
-                        />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-
-                  {/* End Date (Optional) */}
-                  <div className="space-y-1 sm:space-y-1.5">
-                    <Label className="text-[11px] sm:text-xs font-semibold text-zinc-300 flex items-center gap-1 truncate">
-                      <CalendarIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-zinc-400 shrink-0" />
-                      <span>End Date <span className="text-zinc-500 font-normal">(Optional)</span></span>
-                    </Label>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button
-                          variant="outline"
-                          className={cn(
-                            "w-full justify-start text-left font-normal bg-[#181d2a] border-border/40 text-white hover:bg-[#1f2536] h-9 sm:h-10 text-[11px] sm:text-xs px-2.5 sm:px-3 truncate",
-                            !endDate && "text-zinc-500"
-                          )}
-                        >
-                          <CalendarIcon className="mr-1.5 sm:mr-2 h-3.5 w-3.5 text-zinc-400 shrink-0" />
-                          <span className="truncate">{endDate ? format(endDate, "MMMM do, yyyy") : "Select end date"}</span>
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0 bg-[#121622] border-border text-white" align="start">
-                        <Calendar
-                          mode="single"
-                          selected={endDate}
-                          onSelect={setEndDate}
                           initialFocus
                           className="p-3 pointer-events-auto"
                         />
@@ -1177,30 +1263,73 @@ function RegisterStudentContent() {
                       </div>
 
                       {/* Phone Number */}
-                      <div className="space-y-1">
+                      <div className="space-y-1 sm:col-span-2">
                         <span className="flex items-center gap-1.5 text-zinc-400 font-medium">
                           <Phone className="w-3.5 h-3.5 text-zinc-500" />
-                          Phone Number
+                          Student Mobile Number
                         </span>
                         <p className="text-sm font-semibold text-white pl-5 font-mono">
                           +91 {formData.phone || '98765 43210'}
                         </p>
                       </div>
+                    </div>
+                  </div>
 
-                      {/* Parent Phone */}
+                  {/* Sub-Card 2: Parent / Guardian Details */}
+                  <div className="bg-[#181d2a]/70 border border-white/5 rounded-xl p-4 sm:p-5 space-y-4">
+                    <div className="flex items-center gap-2.5 pb-2 border-b border-white/5">
+                      <div className="w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                        <Users className="w-3.5 h-3.5" />
+                      </div>
+                      <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                        Parent & Guardian Details
+                      </h4>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                       <div className="space-y-1">
                         <span className="flex items-center gap-1.5 text-zinc-400 font-medium">
-                          <Users className="w-3.5 h-3.5 text-zinc-500" />
-                          Parent's Mobile Number
+                          <User className="w-3.5 h-3.5 text-zinc-500" />
+                          Guardian Name
+                        </span>
+                        <p className="text-sm font-semibold text-white pl-5">
+                          {formData.guardianName || 'Parent / Guardian'}
+                        </p>
+                      </div>
+
+                      <div className="space-y-1">
+                        <span className="flex items-center gap-1.5 text-zinc-400 font-medium">
+                          <ShieldCheck className="w-3.5 h-3.5 text-zinc-500" />
+                          Relationship
+                        </span>
+                        <p className="text-sm font-semibold text-white pl-5">
+                          {formData.guardianRelation || 'Parent'}
+                        </p>
+                      </div>
+
+                      <div className="space-y-1">
+                        <span className="flex items-center gap-1.5 text-zinc-400 font-medium">
+                          <Phone className="w-3.5 h-3.5 text-zinc-500" />
+                          Primary Guardian Mobile
                         </span>
                         <p className="text-sm font-semibold text-white pl-5 font-mono">
-                          +91 {formData.parent_phone || '91234 56789'}
+                          +91 {formData.guardianPhone || formData.parent_phone || 'N/A'}
+                        </p>
+                      </div>
+
+                      <div className="space-y-1">
+                        <span className="flex items-center gap-1.5 text-zinc-400 font-medium">
+                          <Mail className="w-3.5 h-3.5 text-zinc-500" />
+                          Guardian Email
+                        </span>
+                        <p className="text-sm font-semibold text-white pl-5 truncate">
+                          {formData.guardianEmail || 'Not provided'}
                         </p>
                       </div>
                     </div>
                   </div>
 
-                  {/* Sub-Card 2: Academic & Hostel Details */}
+                  {/* Sub-Card 3: Academic & Hostel Details */}
                   <div className="bg-[#181d2a]/70 border border-white/5 rounded-xl p-4 sm:p-5 space-y-4">
                     <div className="flex items-center gap-2.5 pb-2 border-b border-white/5">
                       <div className="w-7 h-7 rounded-lg bg-red-500/10 border border-red-500/30 flex items-center justify-center text-red-500">
@@ -1256,14 +1385,14 @@ function RegisterStudentContent() {
                         </p>
                       </div>
 
-                      {/* End Date */}
+                      {/* Billing Cycle Anchor */}
                       <div className="space-y-1">
                         <span className="flex items-center gap-1.5 text-zinc-400 font-medium">
                           <CalendarIcon className="w-3.5 h-3.5 text-zinc-500" />
-                          End Date
+                          Billing Cycle
                         </span>
-                        <p className="text-sm font-semibold text-white pl-5">
-                          {endDate ? format(endDate, 'dd MMMM yyyy') : 'Not set'}
+                        <p className="text-sm font-semibold text-emerald-400 pl-5">
+                          Monthly (Continuous)
                         </p>
                       </div>
                     </div>

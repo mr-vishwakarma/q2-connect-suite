@@ -71,3 +71,57 @@ export function formatDateDMY(dateInput?: string | Date | number | null, fallbac
     return fallback;
   }
 }
+
+/**
+ * Formats a date string, Date object, or timestamp as a localized date & time string.
+ * Strictly prevents "Invalid Date" output and handles Unix seconds/milliseconds.
+ *
+ * @param dateInput - string, Date, number, null, or undefined
+ * @param fallback - Placeholder to display if date is missing or invalid (default: 'Date unavailable')
+ * @returns Formatted localized string or fallback
+ */
+export function formatDateTimeSafe(dateInput?: string | Date | number | null, fallback = 'Date unavailable'): string {
+  if (dateInput === null || dateInput === undefined || dateInput === '') {
+    return fallback;
+  }
+
+  try {
+    let d: Date;
+    if (dateInput instanceof Date) {
+      d = dateInput;
+    } else if (typeof dateInput === 'number') {
+      // If seconds timestamp (< 10000000000), convert to ms
+      d = new Date(dateInput < 10000000000 ? dateInput * 1000 : dateInput);
+    } else if (typeof dateInput === 'string') {
+      const trimmed = dateInput.trim();
+      if (!trimmed || trimmed === '-' || trimmed === '—' || trimmed === 'null' || trimmed === 'undefined' || trimmed === 'Invalid Date') {
+        return fallback;
+      }
+      // Check numeric string
+      if (/^\d+$/.test(trimmed)) {
+        const num = Number(trimmed);
+        d = new Date(num < 10000000000 ? num * 1000 : num);
+      } else {
+        d = new Date(trimmed);
+      }
+    } else {
+      return fallback;
+    }
+
+    if (isNaN(d.getTime()) || d.getFullYear() < 1971) {
+      return fallback;
+    }
+
+    return d.toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+    });
+  } catch {
+    return fallback;
+  }
+}
