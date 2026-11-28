@@ -44,6 +44,7 @@ const logAuditAction = async ({
       newValue,
       ipAddress: req.ip || req.headers['x-forwarded-for'] || req.socket?.remoteAddress,
       userAgent: req.headers['user-agent'],
+      timestamp: new Date(),
     });
   } catch (error) {
     console.error('Failed to write audit log:', error);

@@ -779,12 +779,22 @@ const collectPayment = async (req, res) => {
           { status: 'paid', paidAmount: newPaidAmount, paidDate: now, receiptNo: feeReceiptNo },
           session ? { session } : undefined
         );
-        if (student && (student.startDate || student.validDate)) {
-          const anchor = student.startDate || student.validDate;
-          const nextDue = getNextMonthlyDueDate(anchor, 1);
-          await Student.findByIdAndUpdate(
-            studentId,
-            { validDate: nextDue },
+        // Authoritatively extend validDate to the next billing cycle
+        const currentValid = student?.validDate ? new Date(student.validDate) : new Date();
+        const nextDue = new Date(Math.max(currentValid.getTime(), Date.now()));
+        nextDue.setMonth(nextDue.getMonth() + 1);
+        await Student.findByIdAndUpdate(
+          studentId,
+          { validDate: nextDue },
+          session ? { session } : undefined
+        );
+
+        // Automatically resolve open fee payment alerts and reminders for this resident
+        if (student?.userId) {
+          const Notification = require('../models/Notification');
+          await Notification.updateMany(
+            { userId: student.userId, title: { $regex: /fee|due|reminder/i }, isRead: false },
+            { $set: { isRead: true } },
             session ? { session } : undefined
           );
         }

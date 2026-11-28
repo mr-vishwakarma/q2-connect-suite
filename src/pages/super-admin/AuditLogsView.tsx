@@ -15,6 +15,7 @@ import { InlineSkeletonList } from '@/components/ui/dashboard-skeleton';
 import { superAdminService } from '@/services/api/superAdmin.service';
 import { AuditLogItem } from '@/types';
 import { useDebounce } from '@/hooks/useDebounce';
+import { formatDateTimeSafe } from '@/utils/dateUtils';
 
 export default function AuditLogsView() {
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
@@ -136,7 +137,7 @@ export default function AuditLogsView() {
                   logs.map((log) => (
                     <tr key={log._id} className="hover:bg-secondary/20 transition-colors text-xs content-visibility-auto">
                       <td className="p-4 text-muted-foreground font-mono">
-                        {new Date(log.timestamp).toLocaleString()}
+                        {formatDateTimeSafe(log.timestamp || (log as { createdAt?: string }).createdAt)}
                       </td>
                       <td className="p-4 font-medium text-foreground">
                         {log.actorName || 'System'}

@@ -5,6 +5,7 @@ const Student = require('../models/Student');
 const Hostel = require('../models/Hostel');
 const Organization = require('../models/Organization');
 const InvoiceSequence = require('../models/InvoiceSequence');
+const SecurityDeposit = require('../models/SecurityDeposit');
 
 /**
  * Normalizes month strings like "2025-10" or "October 2025"
@@ -74,12 +75,13 @@ function resolveBranding(hostel, organization, fallbackHostelName) {
 /**
  * Builds an immutable receipt snapshot
  */
-function buildReceiptSnapshot({ payment, fee, student, hostel, organization, baseUrl }) {
-  const branding = resolveBranding(hostel, organization, payment.hostel || student?.hostel);
+function buildReceiptSnapshot({ payment, fee, student, hostel, organization, baseUrl, depositDoc = null }) {
+  const effPay = payment || fee || {};
+  const branding = resolveBranding(hostel, organization, effPay.hostel || student?.hostel);
   const clientUrl = baseUrl || process.env.CLIENT_URL || 'https://hosteliq.in';
 
-  const paymentDate = payment.paymentDate ? new Date(payment.paymentDate) : new Date();
-  const receiptNo = payment.receiptNo;
+  const paymentDate = effPay.paymentDate || effPay.paidDate ? new Date(effPay.paymentDate || effPay.paidDate) : new Date();
+  const receiptNo = effPay.receiptNo || fee?.receiptNo || `RCPT-${Date.now()}`;
   const invoiceNo = fee?.receiptNo ? `INV-${fee.receiptNo.replace(/^RCPT-|^HLQ-/, '')}` : `INV-${receiptNo}`;
 
   // Student info
@@ -108,9 +110,8 @@ function buildReceiptSnapshot({ payment, fee, student, hostel, organization, bas
   const totalFeeBase = (fee?.amount || payment.amount || 0);
   const lateFee = payment.lateFee || fee?.lateFee || 0;
   const discount = payment.discount || fee?.discount || 0;
+  const combinedSecDeposit = Number(payment.securityDeposit) || 0;
 
-  // If hostel settings or student details indicate mess charges, break down proportionally
-  // Default clean breakdown: Hostel Rent (base), plus any late fee / discount
   lineItems.push({
     index: itemIndex++,
     particulars: 'Hostel Rent',
@@ -136,9 +137,19 @@ function buildReceiptSnapshot({ payment, fee, student, hostel, organization, bas
     });
   }
 
-  const invoiceTotal = Math.max(0, totalFeeBase + lateFee - discount);
-  const amountPaid = Number(payment.amount) || invoiceTotal;
-  const totalPaidForFee = (fee?.paidAmount || amountPaid);
+  // Case A: If collected in the same transaction, show security deposit as separate line item
+  if (combinedSecDeposit > 0) {
+    lineItems.push({
+      index: itemIndex++,
+      particulars: 'Security Deposit (Refundable)',
+      amount: combinedSecDeposit,
+      isDeduction: false,
+    });
+  }
+
+  const invoiceTotal = Math.max(0, totalFeeBase + lateFee - discount + combinedSecDeposit);
+  const amountPaid = Number(payment.amount) + combinedSecDeposit || invoiceTotal;
+  const totalPaidForFee = (fee?.paidAmount || Number(payment.amount) || 0) + combinedSecDeposit;
   const remainingBalance = Math.max(0, invoiceTotal - totalPaidForFee);
 
   const isFullSettlement = remainingBalance <= 0;
@@ -148,15 +159,36 @@ function buildReceiptSnapshot({ payment, fee, student, hostel, organization, bas
     : `Partial payment received. Balance due: ₹${remainingBalance.toLocaleString('en-IN')}`;
 
   const paymentDetails = {
-    method: (payment.paymentMode || 'cash').toUpperCase(),
-    transactionId: payment.transactionId || payment._id.toString().slice(-12).toUpperCase(),
+    method: (effPay.paymentMode || 'cash').toUpperCase(),
+    transactionId: effPay.transactionId || effPay._id?.toString().slice(-12).toUpperCase() || `TXN-${receiptNo}`,
     paidAmount: amountPaid,
     paymentStatus: isFullSettlement ? 'Success' : 'Partial Success',
-    bankOrApp: payment.bankName || (payment.paymentMode === 'upi' ? 'UPI' : payment.paymentMode === 'cash' ? 'Cash Counter' : 'Bank Transfer'),
-    receivedBy: payment.adminName || 'Authorized Hostel Warden',
+    bankOrApp: effPay.bankName || (effPay.paymentMode === 'upi' ? 'UPI' : effPay.paymentMode === 'cash' ? 'Cash Counter' : 'Bank Transfer'),
+    receivedBy: effPay.adminName || 'Authorized Hostel Warden',
   };
 
   const verificationUrl = `${clientUrl.replace(/\/$/, '')}/verify-receipt?no=${encodeURIComponent(receiptNo)}`;
+
+  // Case B / C / D: Distinct security deposit summary representation
+  let securityDepositSummary = null;
+  if (depositDoc) {
+    const isCollected = depositDoc.status === 'collected';
+    const isPartial = depositDoc.paidAmount > 0 && depositDoc.paidAmount < (depositDoc.amount || 0);
+    securityDepositSummary = {
+      depositAmount: depositDoc.paidAmount || depositDoc.amount || 0,
+      status: isCollected ? 'collected' : (isPartial ? 'partially_paid' : 'pending'),
+      paymentDate: depositDoc.collectedDate ? new Date(depositDoc.collectedDate).toLocaleDateString('en-IN') : undefined,
+      depositReceiptNo: depositDoc.receiptNo || undefined,
+      depositUrl: depositDoc.receiptNo ? `${clientUrl.replace(/\/$/, '')}/verify-receipt?no=${encodeURIComponent(depositDoc.receiptNo)}` : undefined,
+      balanceDue: Math.max(0, (depositDoc.amount || 0) - (depositDoc.paidAmount || 0)),
+    };
+  } else if (student?.securityDeposit) {
+    securityDepositSummary = {
+      depositAmount: student.securityDeposit,
+      status: 'pending',
+      balanceDue: student.securityDeposit,
+    };
+  }
 
   return {
     receiptNo,
@@ -178,7 +210,7 @@ function buildReceiptSnapshot({ payment, fee, student, hostel, organization, bas
     student: studentInfo,
     billing: {
       month: formattedMonth,
-      rawMonth: payment.month || fee?.month,
+      rawMonth: effPay.month || fee?.month,
       dueDate: dueDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
       paymentDate: paymentDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
       billingPeriod,
@@ -195,6 +227,8 @@ function buildReceiptSnapshot({ payment, fee, student, hostel, organization, bas
     },
     paymentDetails,
     verificationUrl,
+    securityDepositSummary,
+    depositReceiptNo: effPay.depositReceiptNo || depositDoc?.receiptNo,
     notes: [
       'This is a system-generated receipt and does not require a physical signature.',
       'For any query, please contact the hostel office.',
@@ -203,6 +237,8 @@ function buildReceiptSnapshot({ payment, fee, student, hostel, organization, bas
 }
 
 const receiptService = {
+  buildReceiptSnapshot,
+
   /**
    * Generates a new unique receipt number atomically
    */
@@ -285,11 +321,12 @@ const receiptService = {
     }
 
     // Otherwise, generate snapshot from underlying records and save it
-    const [fee, student, hostel, organization] = await Promise.all([
+    const [fee, student, hostel, organization, depositDoc] = await Promise.all([
       Fee.findById(payment.feeId).lean(),
       Student.findById(payment.studentId).lean(),
       payment.hostelId ? Hostel.findById(payment.hostelId).lean() : Hostel.findOne({ name: payment.hostel }).lean(),
       payment.organizationId ? Organization.findById(payment.organizationId).lean() : null,
+      SecurityDeposit.findOne({ studentId: payment.studentId }).sort({ createdAt: -1 }).lean(),
     ]);
 
     const snapshot = buildReceiptSnapshot({
@@ -299,6 +336,7 @@ const receiptService = {
       hostel,
       organization,
       baseUrl,
+      depositDoc,
     });
 
     // Save snapshot on FeePayment asynchronously for historical stability
@@ -323,13 +361,14 @@ const receiptService = {
 
     let snapshot = payment.receiptSnapshot;
     if (!snapshot) {
-      const [fee, student, hostel, organization] = await Promise.all([
+      const [fee, student, hostel, organization, depositDoc] = await Promise.all([
         Fee.findById(payment.feeId).lean(),
         Student.findById(payment.studentId).lean(),
         payment.hostelId ? Hostel.findById(payment.hostelId).lean() : Hostel.findOne({ name: payment.hostel }).lean(),
         payment.organizationId ? Organization.findById(payment.organizationId).lean() : null,
+        SecurityDeposit.findOne({ studentId: payment.studentId }).sort({ createdAt: -1 }).lean(),
       ]);
-      snapshot = buildReceiptSnapshot({ payment, fee, student, hostel, organization });
+      snapshot = buildReceiptSnapshot({ payment, fee, student, hostel, organization, depositDoc });
     }
 
     // Mask student name: "Aaradhya Sharma" -> "Aaradhya S."

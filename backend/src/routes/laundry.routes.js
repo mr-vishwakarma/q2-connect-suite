@@ -5,7 +5,9 @@ const {
   bookSlot, 
   cancelBooking, 
   getMyBookings,
-  adminBlockSlot
+  adminBlockSlot,
+  getLaundryConfig,
+  updateLaundryConfig,
 } = require('../controllers/laundry.controller');
 const { protect, authorize } = require('../middleware/auth.middleware');
 const { resolveTenantContext } = require('../middleware/tenant.middleware');
@@ -13,6 +15,9 @@ const { resolveTenantContext } = require('../middleware/tenant.middleware');
 // All routes require authentication & tenant context
 router.use(protect, resolveTenantContext);
 
+// Config routes
+router.get('/config', getLaundryConfig);
+router.put('/config', authorize('admin', 'super_admin', 'warden'), updateLaundryConfig);
 
 // Student routes
 router.post('/book', authorize('student'), bookSlot);

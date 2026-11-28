@@ -88,15 +88,16 @@ export default function AdminAlerts() {
         return;
       }
       
-      const mappedStudents = students.map((s: StudentApiRecord) => ({
+      const mappedStudents = students.map((s: StudentApiRecord & { outstandingBalance?: number; feeStatus?: 'paid' | 'unpaid' | 'partial' }) => ({
         id: s._id || s.id || '',
         user_id: typeof s.userId === 'string' ? s.userId : s.userId?._id || '',
         name: s.name || 'Resident',
         phone: s.phone || null,
         room_no: s.roomNo || null,
-        fees: typeof s.fees === 'number' ? s.fees : null,
+        fees: typeof s.outstandingBalance === 'number' ? s.outstandingBalance : (typeof s.fees === 'number' ? s.fees : null),
         valid_date: s.validDate || null,
         start_date: s.startDate || null,
+        backendFeeStatus: s.feeStatus || 'unpaid',
       }));
 
       const today = new Date();
@@ -104,10 +105,15 @@ export default function AdminAlerts() {
       const alerts: AlertStudent[] = [];
 
       mappedStudents.forEach(student => {
+        // If resident has 0 outstanding balance and backend marked as settled, do not flag as unpaid
+        if (student.fees === 0 && student.backendFeeStatus === 'paid') {
+          return;
+        }
+
         let daysLeft: number | null = null;
         let daysOverdue = 0;
         let status: 'expired' | 'critical' | 'warning' | null = null;
-        let feeStatus: 'paid' | 'unpaid' = 'paid';
+        let feeStatus: 'paid' | 'unpaid' = student.backendFeeStatus === 'partial' || student.backendFeeStatus === 'unpaid' ? 'unpaid' : 'paid';
 
         if (student.valid_date) {
           try {
@@ -157,9 +163,9 @@ export default function AdminAlerts() {
 
           // If still null, resident validity is unconfigured/expired
           if (status === null) {
-            status = 'expired';
+            status = student.fees && student.fees > 0 ? 'expired' : 'warning';
             daysOverdue = 0;
-            feeStatus = 'unpaid';
+            feeStatus = student.fees && student.fees > 0 ? 'unpaid' : 'paid';
             daysLeft = -1;
           }
         }

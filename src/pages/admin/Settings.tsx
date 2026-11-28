@@ -15,25 +15,78 @@ import {
   Shirt,
   Building2,
   AlertCircle,
+  FileText,
+  Sliders,
+  Users,
+  CreditCard,
+  Lock,
+  ArrowUpRight,
+  CheckCircle2,
+  Sparkles,
+  Phone,
+  Mail,
+  MapPin,
 } from 'lucide-react';
 import { useHostel } from '@/contexts/HostelContext';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AdminPolicyManagement } from '@/components/admin/policies/AdminPolicyManagement';
-import { FileText, Sliders } from 'lucide-react';
 import { api } from '@/lib/api';
 import { settingsService } from '@/services/api';
 import { getErrorMessage } from '@/utils/errorHandling';
+import { useNavigate } from 'react-router-dom';
 
 export default function AdminSettings() {
-  const { selectedHostel, selectedHostelId, currentBranch, isLoading: hostelLoading } = useHostel();
+  const { selectedHostel, selectedHostelId, currentBranch, branches, refetchBranches, isLoading: hostelLoading } = useHostel();
+  const navigate = useNavigate();
+
+  // Branch Profile State
+  const [branchName, setBranchName] = useState('');
+  const [branchContactPhone, setBranchContactPhone] = useState('');
+  const [branchContactEmail, setBranchContactEmail] = useState('');
+  const [branchAddress, setBranchAddress] = useState('');
+  const [branchCity, setBranchCity] = useState('');
+  const [branchState, setBranchState] = useState('');
+  const [branchPincode, setBranchPincode] = useState('');
+  const [branchGenderType, setBranchGenderType] = useState('COED');
+  const [savingBranch, setSavingBranch] = useState(false);
+
+  // Operational Rules State
   const [lateFeePerDay, setLateFeePerDay] = useState<number>(20);
   const [gracePeriodDays, setGracePeriodDays] = useState<number>(5);
   const [securityDeposit, setSecurityDeposit] = useState<number>(5000);
   const [curfewTime, setCurfewTime] = useState<string>('21:30');
   const [weeklyLaundrySlots, setWeeklyLaundrySlots] = useState<number>(2);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [monthlyRentDueDay, setMonthlyRentDueDay] = useState<number>(5);
+  const [savingOperations, setSavingOperations] = useState(false);
 
+  // SaaS Subscription & Entitlements State
+  const [subscriptionData, setSubscriptionData] = useState<{
+    planName?: string;
+    billingCycle?: string;
+    status?: string;
+    maxBranches?: number;
+    usedBranches?: number;
+    maxBeds?: number;
+    usedBeds?: number;
+  }>({});
+
+  const [loading, setLoading] = useState(true);
+
+  // Initialize Branch Form from currentBranch
+  useEffect(() => {
+    if (currentBranch) {
+      setBranchName(currentBranch.name || '');
+      setBranchContactPhone(currentBranch.contactPhone || '');
+      setBranchContactEmail(currentBranch.contactEmail || '');
+      setBranchAddress(currentBranch.address || '');
+      setBranchCity(currentBranch.city || '');
+      setBranchState(currentBranch.state || '');
+      setBranchPincode(currentBranch.pincode || '');
+      setBranchGenderType(currentBranch.genderType || 'COED');
+    }
+  }, [currentBranch]);
+
+  // Fetch Operational Settings & Subscription status
   const fetchSettings = useCallback(async () => {
     const targetBranch = selectedHostelId || selectedHostel;
     if (!targetBranch) {
@@ -42,14 +95,34 @@ export default function AdminSettings() {
     }
     try {
       setLoading(true);
-      const res = await api.get(`/settings/${targetBranch}`);
-      if (res.data?.success && res.data.data) {
-        const d = res.data.data;
+
+      const [settingsRes, subRes] = await Promise.allSettled([
+        api.get(`/settings/${targetBranch}`),
+        api.get('/billing/subscription'),
+      ]);
+
+      if (settingsRes.status === 'fulfilled' && settingsRes.value.data?.success && settingsRes.value.data.data) {
+        const d = settingsRes.value.data.data;
         setLateFeePerDay(d.lateFeePerDay ?? 20);
         setGracePeriodDays(d.gracePeriodDays ?? 5);
         setSecurityDeposit(d.securityDeposit ?? 5000);
         setCurfewTime(d.curfewTime || '21:30');
         setWeeklyLaundrySlots(d.weeklyLaundrySlots ?? d.laundrySlotsPerWeek ?? 2);
+        setMonthlyRentDueDay(d.monthlyRentDueDay ?? 5);
+      }
+
+      if (subRes.status === 'fulfilled' && subRes.value.data?.success && subRes.value.data.data) {
+        const s = subRes.value.data.data;
+        const limits = s.planSnapshot?.limits || s.plan?.limits || {};
+        setSubscriptionData({
+          planName: s.planSnapshot?.planName || s.plan?.name || 'Standard Tier',
+          billingCycle: s.billingCycle || 'MONTHLY',
+          status: s.status || 'ACTIVE',
+          maxBranches: limits.maxBranches ?? limits.maxHostels ?? 1,
+          usedBranches: Array.isArray(branches) ? branches.length : 1,
+          maxBeds: limits.maxBeds ?? 0,
+          usedBeds: currentBranch?.capacity || 0,
+        });
       }
     } catch (error) {
       console.error('Failed to load hostel settings:', error);
@@ -57,13 +130,51 @@ export default function AdminSettings() {
     } finally {
       setLoading(false);
     }
-  }, [selectedHostel, selectedHostelId, hostelLoading]);
+  }, [selectedHostel, selectedHostelId, hostelLoading, branches, currentBranch]);
 
   useEffect(() => {
     fetchSettings();
   }, [fetchSettings]);
 
-  const handleSave = async () => {
+  // 1. Save Branch Profile (Name, Contact, Address) -> calls refetchBranches()
+  const handleSaveBranchProfile = async () => {
+    if (!branchName.trim()) {
+      toast.error('Branch name is required');
+      return;
+    }
+
+    const branchId = currentBranch?._id || selectedHostelId;
+    if (!branchId) {
+      toast.error('Please select an active hostel branch first');
+      return;
+    }
+
+    try {
+      setSavingBranch(true);
+      const res = await api.put(`/hostels/${branchId}`, {
+        name: branchName.trim(),
+        contactPhone: branchContactPhone.trim(),
+        contactEmail: branchContactEmail.trim(),
+        address: branchAddress.trim(),
+        city: branchCity.trim(),
+        state: branchState.trim(),
+        pincode: branchPincode.trim(),
+        genderType: branchGenderType,
+      });
+
+      if (res.data?.success) {
+        toast.success(`Branch profile updated to '${branchName.trim()}'! Header updated.`);
+        await refetchBranches();
+      }
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, 'Failed to update branch profile'));
+    } finally {
+      setSavingBranch(false);
+    }
+  };
+
+  // 2. Save Operational Policies
+  const handleSaveOperations = async () => {
     if (gracePeriodDays < 0 || !Number.isInteger(Number(gracePeriodDays)) || Number(gracePeriodDays) > 60) {
       toast.error('Grace period must be an integer between 0 and 60 days');
       return;
@@ -92,7 +203,7 @@ export default function AdminSettings() {
     }
 
     try {
-      setSaving(true);
+      setSavingOperations(true);
       await api.put(`/settings/${targetBranch}`, {
         lateFeePerDay: Number(lateFeePerDay),
         gracePeriodDays: Number(gracePeriodDays),
@@ -100,22 +211,23 @@ export default function AdminSettings() {
         curfewTime: curfewTime.trim(),
         weeklyLaundrySlots: Number(weeklyLaundrySlots),
         laundrySlotsPerWeek: Number(weeklyLaundrySlots),
+        monthlyRentDueDay: Number(monthlyRentDueDay),
       });
       settingsService.clearCache();
-      toast.success(`Operational policies for branch '${selectedHostel || branchDisplay}' saved successfully!`);
+      toast.success(`Operational policies for branch '${currentBranch?.name || selectedHostel}' saved!`);
     } catch (error: unknown) {
       console.error('Failed to save settings:', error);
       toast.error(getErrorMessage(error, 'Failed to update settings'));
     } finally {
-      setSaving(false);
+      setSavingOperations(false);
     }
   };
 
   if (loading) {
     return (
       <div className="p-12 text-center text-muted-foreground animate-pulse space-y-3">
-        <SettingsIcon className="w-8 h-8 animate-spin mx-auto text-amber-500 opacity-60" />
-        <p className="text-sm">Loading hostel operational policies...</p>
+        <SettingsIcon className="w-8 h-8 animate-spin mx-auto text-primary opacity-60" />
+        <p className="text-sm">Loading hostel configuration &amp; settings...</p>
       </div>
     );
   }
@@ -123,38 +235,512 @@ export default function AdminSettings() {
   const branchDisplay = currentBranch?.name || selectedHostel || 'Current Hostel';
 
   return (
-    <div className="space-y-6 animate-fade-in max-w-4xl pb-10">
+    <div className="space-y-6 animate-fade-in max-w-5xl mx-auto pb-12">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
             <SettingsIcon className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-foreground">Hostel Settings &amp; Policies</h1>
+            <h1 className="text-2xl font-bold text-foreground">Hostel Settings &amp; Administration</h1>
             <p className="text-xs text-muted-foreground">
-              Configure hostel rules, payment policies, security deposits, and curfew timings.
+              Manage branch name, living rules, fee policies, laundry schedules, and plan entitlements.
             </p>
           </div>
         </div>
-        <Badge variant="outline" className="border-primary/35 text-primary bg-primary/10 px-3 py-1 text-xs w-fit flex items-center gap-1.5">
+        <Badge variant="outline" className="border-primary/35 text-primary bg-primary/10 px-3 py-1.5 text-xs w-fit flex items-center gap-1.5 font-semibold">
           <Building2 className="w-3.5 h-3.5" />
-          Branch: {selectedHostel || branchDisplay}
+          Active Branch: {branchDisplay}
         </Badge>
       </div>
 
-      <Tabs defaultValue="policies" className="space-y-6">
-        <TabsList className="bg-white/[0.04] border border-white/[0.08] p-1">
-          <TabsTrigger value="policies" className="text-xs font-semibold gap-1.5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
-            <FileText className="w-3.5 h-3.5" />
-            Policies &amp; Documents
+      {/* 7 Categorized Settings Tabs */}
+      <Tabs defaultValue="profile" className="space-y-6">
+        <TabsList className="bg-white/[0.04] border border-white/[0.08] p-1 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1 h-auto">
+          <TabsTrigger value="profile" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+            <Building2 className="w-3.5 h-3.5" />
+            Branch Profile
           </TabsTrigger>
-          <TabsTrigger value="operations" className="text-xs font-semibold gap-1.5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+          <TabsTrigger value="operations" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
             <Sliders className="w-3.5 h-3.5" />
-            Operational Rules &amp; Facilities
+            Operations &amp; Fees
+          </TabsTrigger>
+          <TabsTrigger value="laundry" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+            <Shirt className="w-3.5 h-3.5" />
+            Laundry Setup
+          </TabsTrigger>
+          <TabsTrigger value="students" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+            <Users className="w-3.5 h-3.5" />
+            Registration
+          </TabsTrigger>
+          <TabsTrigger value="billing" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+            <CreditCard className="w-3.5 h-3.5" />
+            Plan &amp; Capacity
+          </TabsTrigger>
+          <TabsTrigger value="policies" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+            <FileText className="w-3.5 h-3.5" />
+            Policies
+          </TabsTrigger>
+          <TabsTrigger value="security" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+            <Lock className="w-3.5 h-3.5" />
+            Security &amp; Roles
           </TabsTrigger>
         </TabsList>
 
+        {/* 1. HOSTEL & BRANCH PROFILE */}
+        <TabsContent value="profile" className="space-y-6 mt-4">
+          <Card className="border-border">
+            <CardHeader className="border-b border-border/60 pb-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-base font-bold flex items-center gap-2">
+                    <Building2 className="w-4 h-4 text-primary" />
+                    Hostel Branch Name &amp; Contact Details
+                  </CardTitle>
+                  <CardDescription className="text-xs mt-1">
+                    Hostel Owners can update their branch display name and contact information. Parent Organization identity remains protected. Changes immediately update across the dashboard header.
+                  </CardDescription>
+                </div>
+                <Button
+                  onClick={handleSaveBranchProfile}
+                  disabled={savingBranch}
+                  className="gap-1.5 h-9 text-xs font-semibold"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savingBranch ? 'Saving...' : 'Save Branch Name'}</span>
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-5 pt-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Branch Display Name */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-primary" />
+                    Branch Display Name <span className="text-red-400">*</span>
+                  </Label>
+                  <Input
+                    value={branchName}
+                    onChange={(e) => setBranchName(e.target.value)}
+                    placeholder="e.g., North Campus Residency"
+                    className="h-9 text-xs"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    This name appears on the dashboard header, receipts, and student portals.
+                  </p>
+                </div>
+
+                {/* Branch Code (Immutable) */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-foreground">
+                    Branch Identifier Code
+                  </Label>
+                  <Input
+                    value={currentBranch?.code || selectedHostel || 'MAIN'}
+                    disabled
+                    className="h-9 text-xs font-mono bg-muted/40 cursor-not-allowed"
+                  />
+                  <p className="text-[11px] text-muted-foreground">Unique internal branch identifier for multi-tenant isolation.</p>
+                </div>
+
+                {/* Contact Phone */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                    <Phone className="w-3.5 h-3.5 text-primary" />
+                    Branch Contact Phone
+                  </Label>
+                  <Input
+                    value={branchContactPhone}
+                    onChange={(e) => setBranchContactPhone(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    className="h-9 text-xs font-mono"
+                  />
+                </div>
+
+                {/* Contact Email */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 text-primary" />
+                    Branch Official Email
+                  </Label>
+                  <Input
+                    type="email"
+                    value={branchContactEmail}
+                    onChange={(e) => setBranchContactEmail(e.target.value)}
+                    placeholder="office@hostelcampus.in"
+                    className="h-9 text-xs"
+                  />
+                </div>
+
+                {/* Address */}
+                <div className="space-y-1.5 md:col-span-2">
+                  <Label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-primary" />
+                    Street Address &amp; Location
+                  </Label>
+                  <Input
+                    value={branchAddress}
+                    onChange={(e) => setBranchAddress(e.target.value)}
+                    placeholder="Plot 42, Student Living Zone"
+                    className="h-9 text-xs"
+                  />
+                </div>
+
+                {/* City */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-foreground">City</Label>
+                  <Input
+                    value={branchCity}
+                    onChange={(e) => setBranchCity(e.target.value)}
+                    placeholder="Kota"
+                    className="h-9 text-xs"
+                  />
+                </div>
+
+                {/* State & Pincode */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-foreground">State</Label>
+                    <Input
+                      value={branchState}
+                      onChange={(e) => setBranchState(e.target.value)}
+                      placeholder="Rajasthan"
+                      className="h-9 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-foreground">Pincode</Label>
+                    <Input
+                      value={branchPincode}
+                      onChange={(e) => setBranchPincode(e.target.value)}
+                      placeholder="324005"
+                      className="h-9 text-xs font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-border flex justify-end">
+                <Button
+                  onClick={handleSaveBranchProfile}
+                  disabled={savingBranch}
+                  className="gap-2 font-semibold text-xs h-9 px-5 shadow-sm"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savingBranch ? 'Updating...' : 'Save Branch Details'}</span>
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 2. OPERATIONS & FEES */}
+        <TabsContent value="operations" className="space-y-6 mt-4">
+          <Card className="border-border">
+            <CardHeader className="border-b border-border/60 pb-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-base font-bold flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    Fee Policies &amp; Living Rules
+                  </CardTitle>
+                  <CardDescription className="text-xs mt-1">
+                    Policy settings for <strong>{branchDisplay}</strong>. Isolated strictly to this branch.
+                  </CardDescription>
+                </div>
+                <Button
+                  onClick={handleSaveOperations}
+                  disabled={savingOperations}
+                  className="gap-1.5 h-9 text-xs font-semibold"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savingOperations ? 'Saving...' : 'Save Policies'}</span>
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-5 pt-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Grace Period */}
+                <div className="space-y-1.5">
+                  <Label className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <Clock className="w-3.5 h-3.5 text-primary" />
+                    Grace Period (Days)
+                  </Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="60"
+                    value={gracePeriodDays}
+                    onChange={(e) => setGracePeriodDays(Math.max(0, parseInt(e.target.value) || 0))}
+                    className="h-9 text-xs"
+                  />
+                  <p className="text-[11px] text-muted-foreground">Days after monthly anchor due date before late fees start.</p>
+                </div>
+
+                {/* Late Fee Penalty */}
+                <div className="space-y-1.5">
+                  <Label className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <IndianRupee className="w-3.5 h-3.5 text-amber-400" />
+                    Late Fee / Day (₹)
+                  </Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="10000"
+                    value={lateFeePerDay}
+                    onChange={(e) => setLateFeePerDay(Math.max(0, parseFloat(e.target.value) || 0))}
+                    className="h-9 text-xs"
+                  />
+                  <p className="text-[11px] text-muted-foreground">Daily overdue penalty applied to unpaid dues.</p>
+                </div>
+
+                {/* Default Security Deposit */}
+                <div className="space-y-1.5">
+                  <Label className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    Default Security Deposit (₹)
+                  </Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="500000"
+                    value={securityDeposit}
+                    onChange={(e) => setSecurityDeposit(Math.max(0, parseFloat(e.target.value) || 0))}
+                    className="h-9 text-xs"
+                  />
+                  <p className="text-[11px] text-muted-foreground">Prefilled refundable deposit for new admissions.</p>
+                </div>
+
+                {/* Curfew Time */}
+                <div className="space-y-1.5">
+                  <Label className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <Moon className="w-3.5 h-3.5 text-purple-400" />
+                    Night Curfew Timing
+                  </Label>
+                  <Input
+                    type="time"
+                    value={curfewTime}
+                    onChange={(e) => setCurfewTime(e.target.value)}
+                    className="h-9 text-xs"
+                  />
+                  <p className="text-[11px] text-muted-foreground">Hostel night entry closing time.</p>
+                </div>
+
+                {/* Rent Due Anchor Day */}
+                <div className="space-y-1.5">
+                  <Label className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <Clock className="w-3.5 h-3.5 text-primary" />
+                    Monthly Due Day Anchor
+                  </Label>
+                  <Input
+                    type="number"
+                    min="1"
+                    max="31"
+                    value={monthlyRentDueDay}
+                    onChange={(e) => setMonthlyRentDueDay(Math.max(1, Math.min(31, parseInt(e.target.value) || 1)))}
+                    className="h-9 text-xs"
+                  />
+                  <p className="text-[11px] text-muted-foreground">Day of month (1-31) when fee cycle invoices fall due.</p>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-border flex justify-end">
+                <Button
+                  onClick={handleSaveOperations}
+                  disabled={savingOperations}
+                  className="gap-2 font-semibold text-xs h-9 px-5 shadow-sm"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savingOperations ? 'Updating...' : 'Save Policies'}</span>
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 3. LAUNDRY SETUP */}
+        <TabsContent value="laundry" className="space-y-6 mt-4">
+          <Card className="border-border">
+            <CardHeader className="pb-4 border-b border-border/60">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-base font-bold flex items-center gap-2">
+                    <Shirt className="w-4 h-4 text-purple-400" />
+                    Hostel Owner Configurable Laundry System
+                  </CardTitle>
+                  <CardDescription className="text-xs mt-1">
+                    Configure machine count, slot capacity, operating days, and reservation rules.
+                  </CardDescription>
+                </div>
+                <Button
+                  onClick={() => navigate('/admin/laundry')}
+                  className="gap-1.5 h-8 text-xs font-semibold"
+                >
+                  <span>Open Full Laundry Center</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
+                  <div className="text-xs text-muted-foreground font-semibold uppercase">Weekly Resident Allowance</div>
+                  <div className="text-xl font-bold text-foreground mt-1">{weeklyLaundrySlots} Slots / Week</div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">Fair reservation quota</p>
+                </div>
+
+                <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
+                  <div className="text-xs text-muted-foreground font-semibold uppercase">Daily Resident Limit</div>
+                  <div className="text-xl font-bold text-foreground mt-1">1 Slot / Day</div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">Single wash cycle per resident/day</p>
+                </div>
+
+                <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
+                  <div className="text-xs text-muted-foreground font-semibold uppercase">Laundry Console</div>
+                  <div className="text-xl font-bold text-emerald-400 mt-1">Active &amp; Running</div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">Custom machine allocation enabled</p>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl border border-primary/20 bg-primary/5 flex items-center justify-between">
+                <div className="text-xs text-muted-foreground">
+                  Need to change operating hours, machine counts, or block maintenance slots?
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => navigate('/admin/laundry')}
+                  className="text-xs font-semibold gap-1.5"
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>Configure Machines &amp; Hours</span>
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 4. STUDENTS & REGISTRATION */}
+        <TabsContent value="students" className="space-y-6 mt-4">
+          <Card className="border-border">
+            <CardHeader className="pb-4 border-b border-border/60">
+              <CardTitle className="text-base font-bold flex items-center gap-2">
+                <Users className="w-4 h-4 text-primary" />
+                Student Admission &amp; Registration Defaults
+              </CardTitle>
+              <CardDescription className="text-xs mt-1">
+                Admission policies, parent/guardian requirements, and credential generation rules.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="pt-6 space-y-4">
+              <div className="space-y-3">
+                <div className="p-4 rounded-xl border border-border/70 bg-secondary/20 flex items-start gap-3">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
+                  <div className="text-xs space-y-1">
+                    <span className="font-bold text-foreground">Mandatory Guardian Contact: </span>
+                    <span className="text-muted-foreground">
+                      Student registration requires valid Parent or Guardian mobile number and relationship. Primary guardian mobile is automatically synchronized with emergency alerts.
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl border border-border/70 bg-secondary/20 flex items-start gap-3">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
+                  <div className="text-xs space-y-1">
+                    <span className="font-bold text-foreground">Automatic Login Credential Generation: </span>
+                    <span className="text-muted-foreground">
+                      Upon registration, an active resident user profile is created with an auto-generated User ID and password. First month fee receipts and security deposit statements can be issued immediately.
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl border border-border/70 bg-secondary/20 flex items-start gap-3">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
+                  <div className="text-xs space-y-1">
+                    <span className="font-bold text-foreground">Continuous Monthly Billing: </span>
+                    <span className="text-muted-foreground">
+                      Student tenancy is continuous and anchored to their joining date. End dates are not required at registration.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 5. BILLING & SUBSCRIPTION */}
+        <TabsContent value="billing" className="space-y-6 mt-4">
+          <Card className="border-border">
+            <CardHeader className="pb-4 border-b border-border/60">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-base font-bold flex items-center gap-2">
+                    <CreditCard className="w-4 h-4 text-primary" />
+                    Hosteliq SaaS Subscription &amp; Branch Entitlements
+                  </CardTitle>
+                  <CardDescription className="text-xs mt-1">
+                    Your active SaaS subscription tier dictates the maximum number of branches and total bed capacity.
+                  </CardDescription>
+                </div>
+                <Button
+                  onClick={() => navigate('/admin/billing')}
+                  className="gap-1.5 h-8 text-xs font-semibold"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Upgrade Plan</span>
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-6 space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
+                  <div className="text-xs text-muted-foreground font-semibold uppercase">Active Plan</div>
+                  <div className="text-xl font-bold text-foreground mt-1">{subscriptionData.planName}</div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">Cycle: {subscriptionData.billingCycle}</p>
+                </div>
+
+                <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
+                  <div className="text-xs text-muted-foreground font-semibold uppercase">Branch Entitlement</div>
+                  <div className="text-xl font-bold text-primary mt-1">
+                    {subscriptionData.usedBranches} / {subscriptionData.maxBranches || '1'}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    {subscriptionData.usedBranches && subscriptionData.maxBranches && subscriptionData.usedBranches >= subscriptionData.maxBranches
+                      ? 'Branch capacity limit reached'
+                      : 'Slots available'}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
+                  <div className="text-xs text-muted-foreground font-semibold uppercase">Bed Capacity</div>
+                  <div className="text-xl font-bold text-emerald-400 mt-1">
+                    {subscriptionData.usedBeds} / {subscriptionData.maxBeds ? subscriptionData.maxBeds : 'Unlimited'}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">Total resident capacity</p>
+                </div>
+              </div>
+
+              {subscriptionData.usedBranches && subscriptionData.maxBranches && subscriptionData.usedBranches >= subscriptionData.maxBranches && (
+                <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 flex items-center justify-between">
+                  <div className="text-xs text-amber-300">
+                    <strong>Capacity Notice: </strong> You have used all {subscriptionData.maxBranches} branches included in your current plan. To add more hostel properties, please upgrade your subscription.
+                  </div>
+                  <Button
+                    size="sm"
+                    onClick={() => navigate('/admin/billing')}
+                    className="text-xs font-semibold gap-1.5 shrink-0 ml-4"
+                  >
+                    <span>View Upgrade Plans</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 6. POLICIES & DOCUMENTS */}
         <TabsContent value="policies" className="space-y-6 mt-4">
           <AdminPolicyManagement
             selectedHostel={selectedHostel}
@@ -163,166 +749,44 @@ export default function AdminSettings() {
           />
         </TabsContent>
 
-        <TabsContent value="operations" className="space-y-6 mt-4">
-      {/* Main Living Operations & Rules Card */}
-      <Card className="border-border shadow-sm">
-        <CardHeader className="border-b border-border/60 pb-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle className="text-lg font-semibold flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-emerald-400" />
-                Living Operations &amp; Rules
+        {/* 7. SECURITY & ACCESS */}
+        <TabsContent value="security" className="space-y-6 mt-4">
+          <Card className="border-border">
+            <CardHeader className="pb-4 border-b border-border/60">
+              <CardTitle className="text-base font-bold flex items-center gap-2">
+                <Lock className="w-4 h-4 text-emerald-400" />
+                Security, Roles &amp; Multi-Tenant Boundaries
               </CardTitle>
               <CardDescription className="text-xs mt-1">
-                Policy settings for <strong>{branchDisplay}</strong> ({selectedHostel}). Changes made here are strictly isolated to this hostel property and do not affect other branches or Hosteliq SaaS subscription billing.
+                Access control enforcement and compliance policies.
               </CardDescription>
-            </div>
-          </div>
-        </CardHeader>
+            </CardHeader>
+            <CardContent className="pt-6 space-y-4">
+              <div className="space-y-3">
+                <div className="p-4 rounded-xl border border-border/70 bg-secondary/20 flex items-start gap-3">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
+                  <div className="text-xs space-y-1">
+                    <span className="font-bold text-foreground">Multi-Tenant Branch Isolation: </span>
+                    <span className="text-muted-foreground">
+                      Each hostel branch's data (students, rooms, payments, laundry slots, and policies) is strictly isolated using organizationId and hostelId boundaries. Cross-tenant queries are blocked at the middleware layer.
+                    </span>
+                  </div>
+                </div>
 
-        <CardContent className="space-y-6 pt-6">
-          {/* Section 1: Financial & Fee Policies */}
-          <div className="space-y-4">
-            <h3 className="text-sm font-semibold text-foreground flex items-center gap-2 border-b border-border/40 pb-2">
-              <IndianRupee className="w-4 h-4 text-amber-400" />
-              Fee, Late Penalty &amp; Deposit Policies
-            </h3>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {/* Grace Period */}
-              <div className="space-y-1.5">
-                <Label htmlFor="graceDays" className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Clock className="w-3.5 h-3.5 text-primary" />
-                  Grace Period (Days)
-                </Label>
-                <Input
-                  id="graceDays"
-                  type="number"
-                  min="0"
-                  max="60"
-                  value={gracePeriodDays}
-                  onChange={(e) => setGracePeriodDays(Math.max(0, parseInt(e.target.value) || 0))}
-                  className="h-9 text-xs"
-                />
-                <p className="text-[11px] text-muted-foreground leading-snug">
-                  Days granted after a student&apos;s anchor due date before daily late fees accumulate.
-                </p>
+                <div className="p-4 rounded-xl border border-border/70 bg-secondary/20 flex items-start gap-3">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
+                  <div className="text-xs space-y-1">
+                    <span className="font-bold text-foreground">Immutable Audit Logging: </span>
+                    <span className="text-muted-foreground">
+                      Branch modifications, fee payments, student registrations, and laundry configurations trigger automated audit log entries with ISO timestamps and user actor details.
+                    </span>
+                  </div>
+                </div>
               </div>
-
-              {/* Late Fee Penalty Per Day */}
-              <div className="space-y-1.5">
-                <Label htmlFor="lateFee" className="flex items-center gap-1.5 text-xs font-semibold">
-                  <IndianRupee className="w-3.5 h-3.5 text-primary" />
-                  Late Fee / Day (₹)
-                </Label>
-                <Input
-                  id="lateFee"
-                  type="number"
-                  min="0"
-                  max="10000"
-                  value={lateFeePerDay}
-                  onChange={(e) => setLateFeePerDay(Math.max(0, parseFloat(e.target.value) || 0))}
-                  className="h-9 text-xs"
-                />
-                <p className="text-[11px] text-muted-foreground leading-snug">
-                  Daily overdue surcharge charged for each day past the grace period.
-                </p>
-              </div>
-
-              {/* Security Deposit */}
-              <div className="space-y-1.5">
-                <Label htmlFor="securityDeposit" className="flex items-center gap-1.5 text-xs font-semibold">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  Security Deposit (₹)
-                </Label>
-                <Input
-                  id="securityDeposit"
-                  type="number"
-                  min="0"
-                  max="500000"
-                  value={securityDeposit}
-                  onChange={(e) => setSecurityDeposit(Math.max(0, parseFloat(e.target.value) || 0))}
-                  className="h-9 text-xs"
-                />
-                <p className="text-[11px] text-muted-foreground leading-snug">
-                  Default refundable deposit automatically prefilled during new student admission.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Section 2: Living Operations & Facility Rules */}
-          <div className="space-y-4 pt-2">
-            <h3 className="text-sm font-semibold text-foreground flex items-center gap-2 border-b border-border/40 pb-2">
-              <Moon className="w-4 h-4 text-purple-400" />
-              Living Operations &amp; Resident Rules
-            </h3>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Night Curfew */}
-              <div className="space-y-1.5">
-                <Label htmlFor="curfewTime" className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Moon className="w-3.5 h-3.5 text-purple-400" />
-                  Night Curfew Timing
-                </Label>
-                <Input
-                  id="curfewTime"
-                  type="time"
-                  value={curfewTime}
-                  onChange={(e) => setCurfewTime(e.target.value)}
-                  className="h-9 text-xs"
-                />
-                <p className="text-[11px] text-muted-foreground leading-snug">
-                  Designated main gate night lock curfew for resident check-in audits.
-                </p>
-              </div>
-
-              {/* Weekly Laundry Slots */}
-              <div className="space-y-1.5">
-                <Label htmlFor="weeklyLaundry" className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Shirt className="w-3.5 h-3.5 text-blue-400" />
-                  Weekly Laundry Slots
-                </Label>
-                <Input
-                  id="weeklyLaundry"
-                  type="number"
-                  min="0"
-                  max="50"
-                  value={weeklyLaundrySlots}
-                  onChange={(e) => setWeeklyLaundrySlots(Math.max(0, parseInt(e.target.value) || 0))}
-                  className="h-9 text-xs"
-                />
-                <p className="text-[11px] text-muted-foreground leading-snug">
-                  Maximum permitted washing machine reservations per resident per week.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Isolation Guarantee Banner */}
-          <div className="p-3.5 rounded-lg bg-secondary/30 border border-border/60 flex items-start gap-2.5 text-xs text-muted-foreground">
-            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <div className="leading-relaxed">
-              <strong>Data Isolation Guarantee:</strong> Operational policy updates are scoped exclusively to branch <strong>{selectedHostel}</strong>. Modifying these rules will not alter other properties in your chain or your Hosteliq SaaS subscription plan.
-            </div>
-          </div>
-
-          {/* Save Action */}
-          <div className="pt-2 flex items-center justify-end">
-            <Button
-              onClick={handleSave}
-              disabled={saving}
-              className="font-semibold text-xs gap-2 px-6 h-9 shadow-lg shadow-primary/20"
-            >
-              <Save className="w-4 h-4" />
-              {saving ? 'Saving Changes...' : 'Save Policy Changes'}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
     </div>
   );
 }
-

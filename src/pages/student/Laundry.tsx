@@ -16,6 +16,8 @@ import {
   Loader2,
   Trash2,
   Zap,
+  Shirt,
+  Ban,
 } from 'lucide-react';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -25,6 +27,7 @@ import { toast } from 'react-toastify';
 import { api } from '@/lib/api';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { getErrorMessage } from '@/utils/errorHandling';
+import { laundryService, LaundryConfig } from '@/services/api/laundry.service';
 
 interface Booking {
   _id: string;
@@ -38,11 +41,27 @@ interface Booking {
   };
 }
 
+interface SlotStatusItem {
+  timeSlot: string;
+  capacity: number;
+  bookedCount: number;
+  availableCapacity: number;
+  isMaintenance: boolean;
+  isFull: boolean;
+  isClosed: boolean;
+  bookings: Booking[];
+}
+
 interface LaundryData {
   totalMachines: number;
+  capacityPerSlot?: number;
   operatingHours: string[];
   hostel?: string;
+  isServiceOpen?: boolean;
+  closureReason?: string | null;
+  config?: LaundryConfig;
   bookings: Booking[];
+  slotsStatus?: SlotStatusItem[];
 }
 
 type PeriodFilter = 'all' | 'morning' | 'afternoon' | 'evening';
@@ -51,7 +70,7 @@ type PeriodFilter = 'all' | 'morning' | 'afternoon' | 'evening';
 function formatSlotTo12Hour(slot: string): { start: string; end: string; full: string } {
   const [start24, end24] = slot.split('-');
   const to12 = (timeStr: string) => {
-    const [h, m] = timeStr.split(':').map(Number);
+    const [h, m] = (timeStr || '00:00').split(':').map(Number);
     const ampm = h >= 12 ? 'PM' : 'AM';
     const hour12 = h % 12 || 12;
     return `${hour12}:${m < 10 ? '0' : ''}${m} ${ampm}`;
@@ -86,9 +105,9 @@ export default function Laundry() {
     try {
       setLoading(true);
       const dateStr = format(dateToFetch, 'yyyy-MM-dd');
-      const response = await api.get(`/laundry/slots?date=${dateStr}`);
-      if (response.data?.success) {
-        setData(response.data.data);
+      const response = await laundryService.getLaundrySlots({ date: dateStr });
+      if (response.success && response.data) {
+        setData(response.data as LaundryData);
       }
     } catch (error: unknown) {
       toast.error(getErrorMessage(error, 'Failed to load laundry slots'));
@@ -99,9 +118,9 @@ export default function Laundry() {
 
   const fetchMyBookings = async () => {
     try {
-      const response = await api.get('/laundry/my-bookings');
-      if (response.data?.success) {
-        setMyBookings(response.data.data || []);
+      const response = await laundryService.getMyBookings();
+      if (response.success && response.data) {
+        setMyBookings(response.data);
       }
     } catch (error) {
       console.error('Failed to fetch my bookings', error);
@@ -111,7 +130,7 @@ export default function Laundry() {
   useEffect(() => {
     fetchSlots(selectedDate);
     fetchMyBookings();
-    setSelectedSlot(null); // Reset selection on date change
+    setSelectedSlot(null);
   }, [selectedDate]);
 
   const handleBook = async () => {
@@ -123,14 +142,14 @@ export default function Laundry() {
     try {
       setBookingInProgress(true);
       const dateStr = format(selectedDate, 'yyyy-MM-dd');
-      const response = await api.post('/laundry/book', {
+      const response = await laundryService.bookLaundrySlot({
         date: dateStr,
         timeSlot: selectedSlot,
-        machineNumber: 1,
       });
 
-      if (response.data?.success) {
-        toast.success(`🎉 Washing Machine #1 booked for ${formatSlotTo12Hour(selectedSlot).full}!`);
+      if (response.success) {
+        const machineNum = (response.data as any)?.machineNumber || 1;
+        toast.success(`🎉 Washing Machine #${machineNum} booked for ${formatSlotTo12Hour(selectedSlot).full}!`);
         setSelectedSlot(null);
         fetchSlots(selectedDate);
         fetchMyBookings();
@@ -145,8 +164,8 @@ export default function Laundry() {
   const handleCancelBooking = async (bookingId: string) => {
     if (!window.confirm('Are you sure you want to cancel this laundry booking?')) return;
     try {
-      const res = await api.delete(`/laundry/cancel/${bookingId}`);
-      if (res.data?.success) {
+      const res = await laundryService.cancelLaundrySlot(bookingId);
+      if (res.success) {
         toast.success('Booking cancelled successfully');
         fetchSlots(selectedDate);
         fetchMyBookings();
@@ -156,16 +175,27 @@ export default function Laundry() {
     }
   };
 
-  const isSlotBooked = (timeSlot: string) => {
-    return data?.bookings.some(
-      (b) => b.timeSlot === timeSlot && b.status === 'booked'
-    );
-  };
-
-  const isSlotMaintenance = (timeSlot: string) => {
-    return data?.bookings.some(
-      (b) => b.timeSlot === timeSlot && b.status === 'maintenance'
-    );
+  // Compute status for a given slot
+  const getSlotInfo = (timeSlot: string) => {
+    if (data?.slotsStatus) {
+      const found = data.slotsStatus.find((s) => s.timeSlot === timeSlot);
+      if (found) return found;
+    }
+    const bookings = (data?.bookings || []).filter((b) => b.timeSlot === timeSlot);
+    const isMaintenance = bookings.some((b) => b.status === 'maintenance');
+    const bookedCount = bookings.filter((b) => b.status === 'booked').length;
+    const capacity = data?.capacityPerSlot || data?.totalMachines || 1;
+    const availableCapacity = isMaintenance ? 0 : Math.max(0, capacity - bookedCount);
+    return {
+      timeSlot,
+      capacity,
+      bookedCount,
+      availableCapacity,
+      isMaintenance,
+      isFull: availableCapacity <= 0,
+      isClosed: data?.isServiceOpen === false,
+      bookings,
+    };
   };
 
   // Filter slots according to period tab
@@ -174,29 +204,29 @@ export default function Laundry() {
     return getSlotPeriod(slot) === periodFilter;
   });
 
-  const bookedCountToday = (data?.bookings || []).filter(b => b.status === 'booked').length;
-  const availableCountToday = Math.max(0, (data?.operatingHours || []).length - bookedCountToday);
+  const advanceDays = data?.config?.advanceBookingDays || 7;
+  const maxAdvanceDate = addDays(today, advanceDays);
 
   return (
     <DashboardLayout title="Laundry Queue">
-      <div className="space-y-6 max-w-6xl mx-auto">
+      <div className="space-y-6 max-w-6xl mx-auto pb-10">
         {/* Header with Live Status & Date Selector */}
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
-              <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold">
-                <Clock className="w-5 h-5" />
+              <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center font-bold">
+                <Shirt className="w-5 h-5" />
               </div>
               <div>
-                <h1 className="text-2xl font-bold text-foreground">Laundry Machine Queue</h1>
+                <h1 className="text-2xl font-bold text-foreground">Laundry Machine Booking</h1>
                 <p className="text-xs text-muted-foreground">
-                  Single Washing Machine system · Reserve your 1-hour wash cycle slot
+                  Reserve washing machine slots for <strong>{data?.hostel || 'Hostel'}</strong> · {data?.config?.slotDurationMinutes || 60}-minute cycles
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Quick Date Tabs: Today / Tomorrow / Custom */}
+          {/* Quick Date Tabs & Popover */}
           <div className="flex items-center gap-2 flex-wrap">
             <Button
               size="sm"
@@ -237,8 +267,7 @@ export default function Laundry() {
                   disabled={(d) => {
                     const compToday = new Date();
                     compToday.setHours(0, 0, 0, 0);
-                    const compTomorrow = addDays(compToday, 1);
-                    return d < compToday || d > compTomorrow;
+                    return d < compToday || d > maxAdvanceDate;
                   }}
                   initialFocus
                 />
@@ -255,39 +284,51 @@ export default function Laundry() {
                 <Zap className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xs font-semibold text-muted-foreground uppercase">Machine #1 Status</div>
+                <div className="text-xs font-semibold text-muted-foreground uppercase">Machine Capacity</div>
                 <div className="text-sm font-bold text-emerald-400 flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  Operational & Ready
+                  {data?.capacityPerSlot || data?.totalMachines || 1} Machine(s) per slot
                 </div>
               </div>
             </div>
             <Badge variant="outline" className="text-[11px] border-emerald-500/30 text-emerald-400">
-              Hostel {data?.hostel || 'Q2'}
+              {data?.hostel || 'Hostel'}
             </Badge>
           </Card>
 
           <Card className="bg-card border-border/80 p-4 flex items-center justify-between">
             <div>
-              <div className="text-xs font-semibold text-muted-foreground uppercase">Available Slots Today</div>
-              <div className="text-xl font-black text-foreground mt-0.5">
-                {availableCountToday} <span className="text-xs font-normal text-muted-foreground">/ 16 slots</span>
+              <div className="text-xs font-semibold text-muted-foreground uppercase">Cancellation Window</div>
+              <div className="text-sm font-bold text-foreground mt-0.5">
+                Up to {data?.config?.cancellationCutoffHours ?? 2}h before slot
               </div>
+              <p className="text-[10px] text-muted-foreground">Free cancellation window</p>
             </div>
-            <Badge variant="secondary" className="text-xs">
-              {bookedCountToday} Booked
-            </Badge>
+            <Clock className="w-5 h-5 text-primary opacity-80" />
           </Card>
 
           <Card className="bg-card border-border/80 p-4 flex items-center justify-between">
             <div>
-              <div className="text-xs font-semibold text-muted-foreground uppercase">Daily Resident Limit</div>
-              <div className="text-sm font-bold text-foreground mt-0.5">1 Slot / Day</div>
-              <p className="text-[10px] text-muted-foreground">Fair sharing for all hostel residents</p>
+              <div className="text-xs font-semibold text-muted-foreground uppercase">Weekly Limit</div>
+              <div className="text-sm font-bold text-foreground mt-0.5">
+                {data?.config?.maxBookingsPerWeek ?? 2} Slots / Resident / Week
+              </div>
+              <p className="text-[10px] text-muted-foreground">Fair sharing for all residents</p>
             </div>
             <Sparkles className="w-5 h-5 text-amber-500 opacity-80" />
           </Card>
         </div>
+
+        {/* Closed Date Alert if not operating */}
+        {data && data.isServiceOpen === false && (
+          <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex items-center gap-3 text-amber-400 text-xs">
+            <Ban className="w-5 h-5 shrink-0" />
+            <div>
+              <span className="font-bold">Laundry Service Closed: </span>
+              {data.closureReason || 'The laundry facility is not operational on this date.'}
+            </div>
+          </div>
+        )}
 
         {/* Main Grid: Slot Selection & Active Bookings */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -299,10 +340,10 @@ export default function Laundry() {
                   <div>
                     <CardTitle className="text-base font-bold text-foreground flex items-center gap-2">
                       <Clock className="w-4 h-4 text-primary" />
-                      Select Slot by Clock Time
+                      Select Available Wash Slot
                     </CardTitle>
                     <CardDescription className="text-xs">
-                      {format(selectedDate, 'EEEE, MMMM dd, yyyy')} · Tap any available time slot below
+                      {format(selectedDate, 'EEEE, MMMM dd, yyyy')} · Tap any available slot to select
                     </CardDescription>
                   </div>
 
@@ -318,7 +359,7 @@ export default function Laundry() {
                           : "text-muted-foreground hover:text-foreground"
                       )}
                     >
-                      All Day
+                      All
                     </button>
                     <button
                       type="button"
@@ -367,29 +408,35 @@ export default function Laundry() {
                 {loading ? (
                   <div className="py-12 flex flex-col items-center justify-center gap-2">
                     <Loader2 className="w-6 h-6 animate-spin text-primary" />
-                    <p className="text-xs text-muted-foreground">Loading slots for Machine #1...</p>
+                    <p className="text-xs text-muted-foreground">Loading available wash slots...</p>
+                  </div>
+                ) : filteredOperatingHours.length === 0 ? (
+                  <div className="py-12 text-center text-xs text-muted-foreground space-y-1">
+                    <AlertCircle className="w-6 h-6 mx-auto text-muted-foreground/60" />
+                    <p>No operational slots configured for this time period.</p>
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
                     {filteredOperatingHours.map((slot) => {
                       const formatted = formatSlotTo12Hour(slot);
-                      const booked = isSlotBooked(slot);
-                      const maintenance = isSlotMaintenance(slot);
+                      const info = getSlotInfo(slot);
                       const isSelected = selectedSlot === slot;
+                      const isUnavailable = info.isFull || info.isMaintenance || info.isClosed;
 
                       return (
                         <motion.button
                           key={slot}
                           type="button"
-                          whileTap={!booked && !maintenance ? { scale: 0.97 } : {}}
-                          disabled={booked || maintenance}
+                          whileTap={!isUnavailable ? { scale: 0.97 } : {}}
+                          disabled={isUnavailable}
                           onClick={() => setSelectedSlot(slot)}
                           className={cn(
-                            "relative p-3 rounded-xl border text-left transition-all flex flex-col justify-between min-h-[84px]",
+                            "relative p-3 rounded-xl border text-left transition-all flex flex-col justify-between min-h-[90px]",
                             isSelected && "border-primary bg-primary/10 shadow-md ring-2 ring-primary/20",
-                            !isSelected && !booked && !maintenance && "border-border/80 bg-secondary/30 hover:border-primary/50 hover:bg-secondary/60 cursor-pointer",
-                            booked && "border-border/40 bg-muted/30 opacity-60 cursor-not-allowed",
-                            maintenance && "border-amber-500/30 bg-amber-500/5 opacity-70 cursor-not-allowed"
+                            !isSelected && !isUnavailable && "border-border/80 bg-secondary/30 hover:border-primary/50 hover:bg-secondary/60 cursor-pointer",
+                            info.isFull && "border-border/40 bg-muted/30 opacity-60 cursor-not-allowed",
+                            info.isMaintenance && "border-amber-500/30 bg-amber-500/5 opacity-70 cursor-not-allowed",
+                            info.isClosed && "border-red-500/20 bg-red-500/5 opacity-50 cursor-not-allowed"
                           )}
                         >
                           <div className="flex items-center justify-between w-full mb-1">
@@ -398,9 +445,9 @@ export default function Laundry() {
                             </span>
                             {isSelected ? (
                               <CheckCircle2 className="w-4 h-4 text-primary" />
-                            ) : booked ? (
+                            ) : info.isFull ? (
                               <XCircle className="w-3.5 h-3.5 text-muted-foreground" />
-                            ) : maintenance ? (
+                            ) : info.isMaintenance ? (
                               <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
                             ) : (
                               <div className="w-2 h-2 rounded-full bg-emerald-500" />
@@ -416,14 +463,14 @@ export default function Laundry() {
                             </div>
                           </div>
 
-                          <div className="mt-1">
-                            {booked ? (
-                              <span className="text-[10px] font-semibold text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded">
-                                Booked
-                              </span>
-                            ) : maintenance ? (
+                          <div className="mt-1 flex items-center justify-between">
+                            {info.isMaintenance ? (
                               <span className="text-[10px] font-semibold text-amber-500 bg-amber-500/10 px-1.5 py-0.5 rounded">
                                 Servicing
+                              </span>
+                            ) : info.isFull ? (
+                              <span className="text-[10px] font-semibold text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded">
+                                Full
                               </span>
                             ) : isSelected ? (
                               <span className="text-[10px] font-bold text-primary bg-primary/20 px-1.5 py-0.5 rounded">
@@ -431,7 +478,7 @@ export default function Laundry() {
                               </span>
                             ) : (
                               <span className="text-[10px] font-semibold text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded">
-                                Available
+                                {info.availableCapacity} / {info.capacity} free
                               </span>
                             )}
                           </div>
@@ -448,18 +495,19 @@ export default function Laundry() {
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: 10 }}
-                      className="mt-4 p-4 rounded-xl bg-gradient-to-r from-primary/10 via-card to-primary/5 border border-primary/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg"
+                      className="mt-4 p-4 rounded-xl border border-primary/30 bg-primary/5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
                     >
-                      <div className="space-y-0.5">
-                        <div className="text-xs font-semibold text-primary flex items-center gap-1.5">
-                          <CheckCircle2 className="w-4 h-4" /> Ready to Confirm Washing Slot
+                      <div>
+                        <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4 text-primary" />
+                          Ready to Confirm: <strong>{formatSlotTo12Hour(selectedSlot).full}</strong>
                         </div>
-                        <div className="text-sm font-bold text-foreground">
-                          Machine #1 · {formatSlotTo12Hour(selectedSlot).full} ({format(selectedDate, 'EEE, MMM d')})
-                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          Date: {format(selectedDate, 'EEEE, MMMM dd, yyyy')} · Hosteliq auto-assigns the available wash machine
+                        </p>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 w-full sm:w-auto">
                         <Button
                           variant="ghost"
                           size="sm"
@@ -470,9 +518,9 @@ export default function Laundry() {
                         </Button>
                         <Button
                           size="sm"
-                          disabled={bookingInProgress}
                           onClick={handleBook}
-                          className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs h-8 px-4 gap-1.5 shadow-md"
+                          disabled={bookingInProgress}
+                          className="text-xs font-bold h-8 px-4 gap-1.5 shadow-md"
                         >
                           {bookingInProgress ? (
                             <>
@@ -482,7 +530,7 @@ export default function Laundry() {
                           ) : (
                             <>
                               <Zap className="w-3.5 h-3.5" />
-                              <span>Confirm Booking</span>
+                              <span>Confirm Reservation</span>
                             </>
                           )}
                         </Button>
@@ -494,97 +542,67 @@ export default function Laundry() {
             </Card>
           </div>
 
-          {/* Right Col: My Bookings & Queue Rules */}
+          {/* Right Col: My Active Reservations */}
           <div className="space-y-4">
             <Card className="bg-card border-border">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-sm font-bold text-foreground flex items-center justify-between">
-                  <span>My Laundry Bookings</span>
-                  <Badge variant="outline" className="text-[11px] font-mono">
-                    {myBookings.length}
-                  </Badge>
+              <CardHeader className="pb-3 border-b border-border/60">
+                <CardTitle className="text-sm font-bold text-foreground flex items-center gap-2">
+                  <Shirt className="w-4 h-4 text-primary" />
+                  My Laundry Reservations
                 </CardTitle>
-                <CardDescription className="text-xs">Your upcoming and past wash reservations</CardDescription>
+                <CardDescription className="text-xs">
+                  Your upcoming &amp; recent wash cycles
+                </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-2.5">
+              <CardContent className="p-3">
                 {myBookings.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-muted-foreground">
-                    <Clock className="w-8 h-8 text-muted-foreground/40 mx-auto mb-2" />
-                    <p>No wash slots booked yet.</p>
-                    <p className="text-[10px] text-muted-foreground mt-0.5">Select an available time slot to reserve Machine #1.</p>
+                  <div className="text-center py-8 text-xs text-muted-foreground space-y-1">
+                    <Clock className="w-6 h-6 mx-auto text-muted-foreground/40 mb-1" />
+                    <p className="font-semibold text-foreground">No bookings yet</p>
+                    <p>Select a date and click any open slot to reserve your laundry cycle.</p>
                   </div>
                 ) : (
-                  myBookings.map((b) => {
-                    const formatted = formatSlotTo12Hour(b.timeSlot);
-                    const isUpcoming = b.status === 'booked';
-                    return (
+                  <div className="space-y-2">
+                    {myBookings.map((b) => (
                       <div
                         key={b._id}
-                        className={cn(
-                          "p-3 rounded-xl border transition-all text-xs",
-                          isUpcoming
-                            ? "bg-card border-primary/30 shadow-sm"
-                            : "bg-secondary/30 border-border/50 opacity-70"
-                        )}
+                        className="p-3 rounded-xl border border-border/70 bg-secondary/20 flex items-center justify-between gap-2"
                       >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-bold text-foreground">
-                            {format(new Date(b.date), 'EEE, MMM d, yyyy')}
-                          </span>
-                          {b.status === 'booked' ? (
-                            <Badge className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-[10px]">
-                              Upcoming
-                            </Badge>
-                          ) : b.status === 'cancelled' ? (
-                            <Badge variant="outline" className="text-destructive border-destructive/30 text-[10px]">
-                              Cancelled
-                            </Badge>
-                          ) : (
-                            <Badge variant="secondary" className="text-[10px]">
-                              Completed
-                            </Badge>
-                          )}
-                        </div>
-
-                        <div className="flex items-center justify-between text-muted-foreground">
-                          <span className="font-mono text-foreground font-semibold">
-                            {formatted.full}
-                          </span>
-                          <span>Machine #{b.machineNumber || 1}</span>
-                        </div>
-
-                        {isUpcoming && (
-                          <div className="mt-2.5 pt-2 border-t border-border/60 flex justify-end">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleCancelBooking(b._id)}
-                              className="text-[11px] text-destructive hover:bg-destructive/10 h-7 px-2 gap-1"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                              <span>Cancel Slot</span>
-                            </Button>
+                        <div>
+                          <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                            <span className="font-mono">{b.date}</span>
+                            <span className="text-muted-foreground font-normal">·</span>
+                            <span className="text-primary">{formatSlotTo12Hour(b.timeSlot).full}</span>
                           </div>
+                          <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                            <span>Machine #{b.machineNumber || 1}</span>
+                            <span>·</span>
+                            <span className={cn(
+                              'font-semibold capitalize',
+                              b.status === 'booked' ? 'text-emerald-400' : 'text-muted-foreground'
+                            )}>
+                              {b.status}
+                            </span>
+                          </div>
+                        </div>
+
+                        {b.status === 'booked' && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleCancelBooking(b._id)}
+                            className="text-destructive hover:bg-destructive/10 h-7 px-2 text-[11px] gap-1"
+                            title="Cancel booking"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Cancel</span>
+                          </Button>
                         )}
                       </div>
-                    );
-                  })
+                    ))}
+                  </div>
                 )}
               </CardContent>
-            </Card>
-
-            {/* Fair Queue Policy */}
-            <Card className="bg-secondary/30 border-border/60 p-4 space-y-2">
-              <h3 className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                Single Machine Rules
-              </h3>
-              <ul className="text-[11px] text-muted-foreground space-y-1.5 list-disc pl-4">
-                <li>Limit: <strong>1 slot per student per day</strong> to ensure fair access for everyone.</li>
-                <li>Slots can be booked for <strong>Today or Tomorrow</strong> only.</li>
-                <li>Please empty the washing machine promptly within <strong>10 minutes</strong> of cycle completion.</li>
-                <li>Only use recommended detergent to prevent machine foam blockages.</li>
-              </ul>
             </Card>
           </div>
         </div>

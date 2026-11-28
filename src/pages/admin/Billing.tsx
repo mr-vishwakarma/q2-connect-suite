@@ -54,6 +54,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { format, parseISO } from 'date-fns';
+import { formatDateTimeSafe } from '@/utils/dateUtils';
 import { toast } from 'react-toastify';
 import { openRazorpayOrderCheckout } from '@/utils/razorpay';
 import { voucherService, ApplyVoucherResponse } from '@/services/api/voucher.service';
@@ -896,16 +897,16 @@ export default function Billing() {
                 </p>
                 <p className="text-lg font-bold text-foreground mt-0.5">
                   {isTrial && subscription.trialEndsAt
-                    ? format(parseISO(subscription.trialEndsAt), 'dd MMM yyyy')
+                    ? formatDateTimeSafe(subscription.trialEndsAt)
                     : subscription.currentPeriodEnd
-                    ? format(parseISO(subscription.currentPeriodEnd), 'dd MMM yyyy')
+                    ? formatDateTimeSafe(subscription.currentPeriodEnd)
                     : 'Pending'}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {isTrial && subscription.trialStartsAt
-                    ? `Started ${format(parseISO(subscription.trialStartsAt), 'dd MMM yyyy')}`
+                    ? `Started ${formatDateTimeSafe(subscription.trialStartsAt)}`
                     : subscription.currentPeriodStart
-                    ? `Started ${format(parseISO(subscription.currentPeriodStart), 'dd MMM yyyy')}`
+                    ? `Started ${formatDateTimeSafe(subscription.currentPeriodStart)}`
                     : 'Awaiting activation'}
                 </p>
               </div>
@@ -1270,7 +1271,7 @@ export default function Billing() {
                       {invoices.map((inv) => (
                         <TableRow key={inv._id}>
                           <TableCell className="text-foreground text-sm">
-                            {inv.issuedAt ? format(parseISO(inv.issuedAt), 'dd MMM yyyy') : '-'}
+                            {formatDateTimeSafe(inv.issuedAt)}
                           </TableCell>
                           <TableCell className="text-foreground font-mono text-xs font-semibold">
                             {inv.invoiceNumber}
@@ -1327,7 +1328,7 @@ export default function Billing() {
                       {payments.map((pay) => (
                         <TableRow key={pay._id}>
                           <TableCell className="text-xs text-muted-foreground">
-                            {pay.createdAt ? format(parseISO(pay.createdAt), 'dd MMM yyyy HH:mm') : '-'}
+                            {formatDateTimeSafe(pay.createdAt)}
                           </TableCell>
                           <TableCell className="text-xs font-semibold text-foreground">
                             {pay.planSnapshot?.planName || pay.planId?.name || 'Plan'} ({pay.billingCycle || 'MONTHLY'})
@@ -1391,7 +1392,7 @@ export default function Billing() {
                         {item.notes && <p className="text-muted-foreground">{item.notes}</p>}
                       </div>
                       <span className="text-[11px] font-mono text-muted-foreground shrink-0">
-                        {item.createdAt ? format(parseISO(item.createdAt), 'dd MMM yyyy HH:mm') : ''}
+                        {formatDateTimeSafe(item.createdAt)}
                       </span>
                     </div>
                   ))}

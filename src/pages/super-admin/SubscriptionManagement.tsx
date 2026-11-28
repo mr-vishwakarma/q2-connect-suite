@@ -31,6 +31,7 @@ import {
 import { ScheduledPlanChange } from '@/types';
 import { toast } from 'react-toastify';
 import { getErrorMessage } from '@/utils/errorHandling';
+import { formatDateTimeSafe } from '@/utils/dateUtils';
 
 import { useDebounce } from '@/hooks/useDebounce';
 
@@ -383,28 +384,20 @@ export default function SubscriptionManagement() {
                           <>
                             <div>
                               Trial Start:{' '}
-                              {sub.trialStartsAt
-                                ? new Date(sub.trialStartsAt).toLocaleDateString('en-IN')
-                                : sub.currentPeriodStart
-                                ? new Date(sub.currentPeriodStart).toLocaleDateString('en-IN')
-                                : 'N/A'}
+                              {formatDateTimeSafe(sub.trialStartsAt || sub.currentPeriodStart)}
                             </div>
                             <div className="text-amber-400 font-medium">
                               Trial End:{' '}
-                              {sub.trialEndsAt
-                                ? new Date(sub.trialEndsAt).toLocaleDateString('en-IN')
-                                : sub.currentPeriodEnd
-                                ? new Date(sub.currentPeriodEnd).toLocaleDateString('en-IN')
-                                : 'N/A'}
+                              {formatDateTimeSafe(sub.trialEndsAt || sub.currentPeriodEnd)}
                             </div>
                           </>
                         ) : (
                           <>
                             <div>
-                              Start: {sub.currentPeriodStart ? new Date(sub.currentPeriodStart).toLocaleDateString('en-IN') : 'N/A'}
+                              Start: {formatDateTimeSafe(sub.currentPeriodStart)}
                             </div>
                             <div>
-                              End: {sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toLocaleDateString('en-IN') : 'N/A'}
+                              End: {formatDateTimeSafe(sub.currentPeriodEnd)}
                             </div>
                           </>
                         )}
@@ -607,7 +600,7 @@ export default function SubscriptionManagement() {
                         )}
                         <div className="text-muted-foreground mt-1">
                           Period End:{' '}
-                          {sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toLocaleDateString('en-IN') : 'N/A'}
+                          {formatDateTimeSafe(sub.currentPeriodEnd)}
                         </div>
                       </div>
 
@@ -640,9 +633,7 @@ export default function SubscriptionManagement() {
                         </div>
                         <span className="font-mono">
                           Effective:{' '}
-                          {sub.scheduledPlanChange.effectiveDate
-                            ? new Date(sub.scheduledPlanChange.effectiveDate).toLocaleDateString('en-IN')
-                            : 'Next Renewal'}
+                          {formatDateTimeSafe(sub.scheduledPlanChange.effectiveDate)}
                         </span>
                       </div>
                     )}
@@ -668,7 +659,7 @@ export default function SubscriptionManagement() {
                             <tbody className="divide-y divide-border/60">
                               {inspectData.payments.map((p: SaasPaymentRecord) => (
                                 <tr key={p._id}>
-                                  <td className="px-3 py-2">{new Date(p.createdAt).toLocaleDateString('en-IN')}</td>
+                                  <td className="px-3 py-2">{formatDateTimeSafe(p.createdAt)}</td>
                                   <td className="px-3 py-2">{p.planId?.name || 'Plan'}</td>
                                   <td className="px-3 py-2 font-mono font-semibold">
                                     ₹{Number(p.amount || 0).toLocaleString('en-IN')}
@@ -708,7 +699,7 @@ export default function SubscriptionManagement() {
                                 <div>
                                   <div className="font-mono font-semibold text-foreground">{inv.invoiceNumber}</div>
                                   <div className="text-[11px] text-muted-foreground">
-                                    {inv.planName} • {new Date(inv.createdAt).toLocaleDateString('en-IN')}
+                                    {inv.planName} • {formatDateTimeSafe(inv.createdAt)}
                                   </div>
                                 </div>
                                 <div className="text-right font-mono font-bold text-emerald-400">
@@ -774,7 +765,7 @@ export default function SubscriptionManagement() {
                                 )}
                               </div>
                               <span className="font-mono text-[10px] text-muted-foreground shrink-0">
-                                {h.createdAt ? new Date(h.createdAt).toLocaleString('en-IN') : ''}
+                                {formatDateTimeSafe(h.createdAt)}
                               </span>
                             </div>
                           ))}

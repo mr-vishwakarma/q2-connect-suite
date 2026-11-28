@@ -99,7 +99,11 @@ const connectDB = async () => {
   }
 
   try {
-    const conn = await mongoose.connect(trimmedUri);
+    const conn = await mongoose.connect(trimmedUri, {
+      serverSelectionTimeoutMS: 30000,
+      connectTimeoutMS: 30000,
+      socketTimeoutMS: 45000,
+    });
     console.log(`✅ MongoDB Connected: ${conn.connection.host} (Active Database: ${conn.connection.name})`);
     return conn;
   } catch (error) {

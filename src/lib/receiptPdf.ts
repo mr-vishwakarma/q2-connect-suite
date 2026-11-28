@@ -262,37 +262,30 @@ export async function generateFeeReceiptPDF(input: FeeReceiptData | FeeReceiptSn
   const contentWidth = W - margin * 2; // 523.28 pt
 
   // ==========================================
-  // 1. Centered Pale Watermark (~4-5% opacity, NO text name)
+  // 1. Centered Pale Watermark (~4-5% subtle pastel tone, NO text name)
   // ==========================================
-  if (extDoc.GState && extDoc.saveGraphicsState && extDoc.setGState && extDoc.restoreGraphicsState) {
-    extDoc.saveGraphicsState();
-    extDoc.setGState(new extDoc.GState({ opacity: 0.045 }));
+  const cx = W / 2;
+  const cy = H / 2 - 20;
 
-    // Hostel IQ architectural logo mark watermark (strictly without text name)
-    const cx = W / 2;
-    const cy = H / 2 - 20;
+  // Use direct pale pastel tone (RGB 246, 243, 252 / #f6f3fc) to ensure absolute subtlety across all PDF engines without relying on fragile GState
+  doc.setDrawColor(246, 243, 252);
+  doc.setFillColor(246, 243, 252);
+  doc.setLineWidth(1.5);
 
-    doc.setDrawColor(109, 40, 217);
-    doc.setFillColor(109, 40, 217);
-    doc.setLineWidth(14);
+  // Modern pitched roof
+  doc.line(cx - 105, cy - 5, cx, cy - 80);
+  doc.line(cx, cy - 80, cx + 105, cy - 5);
 
-    // Modern pitched roof
-    doc.line(cx - 105, cy - 5, cx, cy - 80);
-    doc.line(cx, cy - 80, cx + 105, cy - 5);
+  // Roof ridge peak emblem
+  doc.circle(cx, cy - 38, 10, 'F');
 
-    // Roof ridge peak emblem
-    doc.circle(cx, cy - 38, 12, 'F');
+  // Building pillars & portals
+  doc.roundedRect(cx - 80, cy + 10, 32, 75, 4, 4, 'F');
+  doc.roundedRect(cx - 20, cy + 28, 40, 57, 5, 5, 'F');
+  doc.roundedRect(cx + 48, cy + 10, 32, 75, 4, 4, 'F');
 
-    // Building pillars & portals
-    doc.roundedRect(cx - 80, cy + 10, 32, 75, 4, 4, 'F');
-    doc.roundedRect(cx - 20, cy + 28, 40, 57, 5, 5, 'F');
-    doc.roundedRect(cx + 48, cy + 10, 32, 75, 4, 4, 'F');
-
-    // Foundation Base
-    doc.roundedRect(cx - 95, cy + 92, 190, 10, 3, 3, 'F');
-
-    extDoc.restoreGraphicsState();
-  }
+  // Foundation Base
+  doc.roundedRect(cx - 95, cy + 92, 190, 10, 3, 3, 'F');
 
   // ==========================================
   // 2. Top Header & Issuer Information
@@ -517,7 +510,10 @@ export async function generateFeeReceiptPDF(input: FeeReceiptData | FeeReceiptSn
     margin: { left: margin, right: margin },
   });
 
-  const afterTableY = extDoc.lastAutoTable?.finalY ?? y + 60;
+  const autoTableFinalY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
+    extDoc.lastAutoTable?.finalY ||
+    (y + 60);
+  const afterTableY = autoTableFinalY + 10;
 
   // Lavender Total Band
   const totalBandH = 28;
@@ -541,7 +537,7 @@ export async function generateFeeReceiptPDF(input: FeeReceiptData | FeeReceiptSn
     { align: 'right' }
   );
 
-  y = afterTableY + totalBandH + 16;
+  y = afterTableY + totalBandH + 14;
 
   // Remaining balance alert if any
   if (snap.financials.remainingBalance > 0) {
@@ -559,6 +555,24 @@ export async function generateFeeReceiptPDF(input: FeeReceiptData | FeeReceiptSn
       { align: 'right' }
     );
     y += 28;
+  }
+
+  // Security Deposit Summary Card if present
+  if (snap.securityDepositSummary) {
+    const depH = 34;
+    doc.setFillColor(240, 253, 250); // #f0fdfa
+    doc.setDrawColor(153, 246, 228); // #99f6e4
+    doc.roundedRect(margin, y, contentWidth, depH, 5, 5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(19, 78, 74); // Teal 900
+    doc.text('SECURITY DEPOSIT SUMMARY (REFUNDABLE LIABILITY)', margin + 10, y + 13);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(15, 118, 110);
+    const depStatusText = snap.securityDepositSummary.status === 'collected' ? 'Status: Fully Settled' : (snap.securityDepositSummary.status === 'partially_paid' ? 'Status: Partially Paid' : 'Status: Pending');
+    doc.text(`Deposit Amount: Rs. ${Number(snap.securityDepositSummary.depositAmount || 0).toLocaleString('en-IN')}  |  ${depStatusText}${snap.securityDepositSummary.depositReceiptNo ? `  |  Receipt: #${snap.securityDepositSummary.depositReceiptNo}` : ''}`, margin + 10, y + 25);
+    y += depH + 12;
   }
 
   // ==========================================
@@ -675,12 +689,62 @@ export async function generateFeeReceiptPDF(input: FeeReceiptData | FeeReceiptSn
 }
 
 /**
- * Downloads the Master Fee Receipt PDF
+ * Downloads the Master Fee Receipt PDF with 1:1 fidelity matching the authoritative template.
  */
 export async function downloadFeeReceipt(r: FeeReceiptData | FeeReceiptSnapshot | ReceiptData) {
-  const doc = await generateFeeReceiptPDF(r);
   const snap = normalizeToSnapshot(r);
   const sanitizedReceiptNo = (snap.receiptNo || 'Receipt').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const receiptElem = typeof document !== 'undefined' ? document.getElementById('authoritative-fee-receipt-view') : null;
+
+  if (receiptElem) {
+    try {
+      const html2canvasModule = await import('html2canvas');
+      const html2canvas = html2canvasModule.default;
+      const { default: jsPDF } = await import('jspdf');
+
+      const canvas = await html2canvas(receiptElem, {
+        scale: 2.5,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+      });
+
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+      });
+
+      const pdfWidth = 210;
+      const pdfHeight = 297;
+      const imgWidth = pdfWidth;
+      const imgHeight = (canvas.height * pdfWidth) / canvas.width;
+
+      if (imgHeight <= pdfHeight) {
+        pdf.addImage(imgData, 'PNG', 0, 0, imgWidth, imgHeight);
+      } else {
+        let position = 0;
+        let remainingHeight = imgHeight;
+        while (remainingHeight > 0) {
+          pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight);
+          remainingHeight -= pdfHeight;
+          if (remainingHeight > 0) {
+            pdf.addPage();
+            position -= pdfHeight;
+          }
+        }
+      }
+
+      pdf.save(`Hostel-Receipt-${sanitizedReceiptNo}.pdf`);
+      return;
+    } catch (domErr) {
+      console.warn('DOM-based receipt download fallback to vector engine:', domErr);
+    }
+  }
+
+  // Fallback to authoritative vector engine
+  const doc = await generateFeeReceiptPDF(r);
   doc.save(`Hostel-Receipt-${sanitizedReceiptNo}.pdf`);
 }
 
@@ -948,6 +1012,14 @@ export async function getHistoryReceiptBlob(data: HistoryReceiptData): Promise<B
 }
 
 export async function printFeeReceipt(r: FeeReceiptData | FeeReceiptSnapshot | ReceiptData) {
+  if (typeof document !== 'undefined') {
+    document.body.classList.add('printing-receipt');
+    window.print();
+    setTimeout(() => {
+      document.body.classList.remove('printing-receipt');
+    }, 1200);
+    return;
+  }
   const doc = await generateFeeReceiptPDF(r);
   const blob = doc.output('blob');
   const url = URL.createObjectURL(blob);
