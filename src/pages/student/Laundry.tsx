@@ -32,10 +32,10 @@ import { laundryService, LaundryConfig } from '@/services/api/laundry.service';
 interface Booking {
   _id: string;
   timeSlot: string;
-  machineNumber: number;
+  machineNumber?: number;
   status: string;
   student?: {
-    _id: string;
+    _id?: string;
     name?: string;
     roomNo?: string;
   };
@@ -148,7 +148,7 @@ export default function Laundry() {
       });
 
       if (response.success) {
-        const machineNum = (response.data as any)?.machineNumber || 1;
+        const machineNum = (response.data as { machineNumber?: number } | undefined)?.machineNumber || 1;
         toast.success(`🎉 Washing Machine #${machineNum} booked for ${formatSlotTo12Hour(selectedSlot).full}!`);
         setSelectedSlot(null);
         fetchSlots(selectedDate);

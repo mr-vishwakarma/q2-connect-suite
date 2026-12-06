@@ -117,7 +117,7 @@ export class GlobalErrorBoundary extends Component<Props, State> {
                   ? 'A new version of Hosteliq was deployed. Please reload the page to load the latest application updates.'
                   : 'An unexpected runtime error occurred. We have isolated the issue to prevent data corruption.'}
               </p>
-              {this.state.error && !isChunkError && (
+              {import.meta.env.DEV && this.state.error && !isChunkError && (
                 <div className="mt-3 p-3 bg-secondary/50 rounded-xl text-left border border-border/60 overflow-hidden">
                   <p className="text-[11px] font-mono text-destructive break-all line-clamp-3">
                     {this.state.error.message || String(this.state.error)}

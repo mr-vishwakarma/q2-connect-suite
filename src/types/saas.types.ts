@@ -194,6 +194,8 @@ export interface PlanLimits {
   maxStudents: number;
   maxRooms: number;
   maxHostels: number;
+  maxBranches?: number;
+  maxBeds?: number;
   maxStaff: number;
   storageGb?: number;
 }

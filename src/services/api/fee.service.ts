@@ -24,6 +24,85 @@ export interface SendFeeReminderResponseData {
   message?: string;
 }
 
+export interface StudentFeeSummaryData {
+  student: {
+    _id: string;
+    name: string;
+    username: string;
+    roomNo: string | null;
+    hostel: string;
+    fees: number | null;
+    securityDeposit?: number;
+    studentCode?: string;
+  };
+  summary: {
+    totalHostelFeesBilled: number;
+    hostelFeesPaid: number;
+    hostelFeesOutstanding: number;
+    securityDepositRequired: number;
+    securityDepositPaid: number;
+    securityDepositBalance: number;
+    inlineDepositPaid: number;
+    overallAmountCollected: number;
+    totalPayments: number;
+  };
+  deposits: Array<{
+    _id: string;
+    receiptNo?: string;
+    amount?: number;
+    paidAmount?: number;
+    paymentMode?: 'cash' | 'upi' | 'bank';
+    status?: 'pending' | 'collected' | 'held' | 'refunded' | 'forfeited';
+    collectedDate?: string;
+    adminName?: string;
+    notes?: string;
+  }>;
+  settings: {
+    lateFeePerDay: number;
+    gracePeriodDays: number;
+  };
+  hasLateFeeNotice: boolean;
+}
+
+export interface PaginatedFeeListResponse<T> {
+  success: boolean;
+  count: number;
+  total: number;
+  page: number;
+  totalPages: number;
+  limit: number;
+  data: T[];
+}
+
+export interface StudentFeeItem {
+  _id: string;
+  month: string;
+  amount: number;
+  paidDate: string | null;
+  paymentMode: 'cash' | 'upi' | 'bank';
+  status: 'paid' | 'unpaid' | 'partial';
+  lateFee: number;
+  discount: number;
+  paidAmount: number;
+  dueDate: string | null;
+  receiptNo: string | null;
+}
+
+export interface StudentPaymentItem {
+  _id: string;
+  receiptNo: string;
+  amount: number;
+  lateFee: number;
+  discount: number;
+  securityDeposit: number;
+  paymentMode: 'cash' | 'upi' | 'bank';
+  paymentDate: string;
+  month: string;
+  adminName: string | null;
+  notes: string | null;
+  receiptUrl?: string | null;
+}
+
 export const feeService = {
   async getFeeDashboard(params?: { hostel?: string; page?: number; limit?: number; sortBy?: string; sortOrder?: 'asc' | 'desc' }): Promise<ApiResponse<FeeDashboardData>> {
     const res = await api.get('/fees/dashboard', { params });
@@ -79,6 +158,21 @@ export const feeService = {
 
   async getSecurityDeposits(params?: { studentId?: string; hostel?: string; status?: string }): Promise<ApiResponse<SecurityDeposit[]>> {
     const res = await api.get('/fees/deposits', { params });
+    return res.data;
+  },
+
+  async getStudentFeeSummary(): Promise<ApiResponse<StudentFeeSummaryData>> {
+    const res = await api.get('/fees/student-summary');
+    return res.data;
+  },
+
+  async getMyFees(params?: { page?: number; limit?: number; status?: string; search?: string }): Promise<PaginatedFeeListResponse<StudentFeeItem>> {
+    const res = await api.get('/fees', { params });
+    return res.data;
+  },
+
+  async getMyPayments(params?: { page?: number; limit?: number; paymentMode?: string; search?: string }): Promise<PaginatedFeeListResponse<StudentPaymentItem>> {
+    const res = await api.get('/fees/payments', { params });
     return res.data;
   },
 };

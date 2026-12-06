@@ -1,5 +1,6 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import { policyService } from "@/services/api/policy.service";
 
@@ -8,72 +9,65 @@ interface ProtectedStudentRouteProps {
 }
 
 export function ProtectedStudentRoute({ children }: ProtectedStudentRouteProps) {
-  const { user, loading } = useAuth();
+  const { user, loading, policyStatus: authPolicyStatus } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [checkingPolicies, setCheckingPolicies] = useState(true);
 
-  useEffect(() => {
-    let isMounted = true;
+  const isOnAcceptanceGate = location.pathname === "/student/accept-policies";
+  const shouldFetchStatus = Boolean(
+    !loading && user && user.role === "student" && !isOnAcceptanceGate
+  );
 
-    const verifyAccess = async () => {
-      if (loading) return;
-
-      if (!user) {
-        navigate("/login?role=student", { replace: true });
-        return;
-      }
-
-      if (user.role !== 'student') {
-        navigate("/unauthorized", { replace: true });
-        return;
-      }
-
-      // If user is already on the acceptance screen, do not loop
-      if (location.pathname === '/student/accept-policies') {
-        if (isMounted) setCheckingPolicies(false);
-        return;
-      }
-
+  // Deduplicated & cached per student ID; pre-seeded by /auth/me when available
+  const { data: queriedPolicyStatus, isLoading: isCheckingPolicies } = useQuery({
+    queryKey: ["student-policy-status", user?.id],
+    queryFn: async () => {
       try {
-        const res = await policyService.getStudentStatus();
-        if (isMounted) {
-          if (!res.allAccepted) {
-            navigate("/student/accept-policies", { replace: true });
-            return;
-          }
-          setCheckingPolicies(false);
-        }
+        return await policyService.getStudentStatus();
       } catch (err: unknown) {
         const apiErr = err as { response?: { data?: { code?: string } } };
-        if (apiErr.response?.data?.code === 'POLICY_ACCEPTANCE_REQUIRED') {
-          if (isMounted) {
-            navigate("/student/accept-policies", { replace: true });
-          }
-          return;
+        if (apiErr.response?.data?.code === "POLICY_ACCEPTANCE_REQUIRED") {
+          return { allAccepted: false };
         }
-        if (isMounted) {
-          setCheckingPolicies(false);
-        }
+        return { allAccepted: true };
       }
-    };
+    },
+    enabled: shouldFetchStatus && authPolicyStatus === null,
+    initialData: authPolicyStatus ?? undefined,
+    staleTime: 5 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
+    retry: 1,
+  });
 
-    verifyAccess();
+  const resolvedPolicyStatus = authPolicyStatus ?? queriedPolicyStatus;
 
-    return () => {
-      isMounted = false;
-    };
-  }, [user, loading, navigate, location.pathname]);
+  useEffect(() => {
+    if (loading) return;
 
-  if (loading || (checkingPolicies && location.pathname !== '/student/accept-policies')) {
+    if (!user) {
+      navigate("/login?role=student", { replace: true });
+      return;
+    }
+
+    if (user.role !== "student") {
+      navigate("/unauthorized", { replace: true });
+      return;
+    }
+
+    if (!isOnAcceptanceGate && resolvedPolicyStatus && !resolvedPolicyStatus.allAccepted) {
+      navigate("/student/accept-policies", { replace: true });
+    }
+  }, [user, loading, navigate, isOnAcceptanceGate, resolvedPolicyStatus]);
+
+  if (loading || (shouldFetchStatus && authPolicyStatus === null && isCheckingPolicies && !resolvedPolicyStatus)) {
     return (
       <div className="flex h-screen w-full items-center justify-center bg-background">
-        <div className="w-8 h-8 border-4 border-amber-500/20 border-t-amber-500 rounded-full animate-spin" />
+        <div className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
       </div>
     );
   }
 
-  if (!user || user.role !== 'student') return null;
+  if (!user || user.role !== "student") return null;
 
   return <>{children}</>;
 }

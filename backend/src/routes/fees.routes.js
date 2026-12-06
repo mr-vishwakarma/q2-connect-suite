@@ -14,6 +14,7 @@ const {
   getFeeManagementDashboard,
   collectPayment,
   calculatePayableFeeEndpoint,
+  getStudentFeeSummary,
   sendFeeReminderEmail,
 } = require('../controllers/fees.controller');
 
@@ -22,6 +23,7 @@ router.use(protect, resolveTenantContext);
 // Dashboard & Calculations
 router.get('/dashboard', adminOnly, getFeeManagementDashboard);
 router.get('/calculate', adminOnly, calculatePayableFeeEndpoint);
+router.get('/student-summary', getStudentFeeSummary);
 
 // Collect payment (atomic operation)
 router.post('/collect', adminOnly, collectPayment);

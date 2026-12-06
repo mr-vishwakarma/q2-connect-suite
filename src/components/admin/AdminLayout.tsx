@@ -11,9 +11,10 @@ interface AdminLayoutProps {
   children: ReactNode;
   title: string;
   subtitle?: string;
+  isTitleLoading?: boolean;
 }
 
-export function AdminLayout({ children, title, subtitle }: AdminLayoutProps) {
+export function AdminLayout({ children, title, subtitle, isTitleLoading = false }: AdminLayoutProps) {
   const {
     isMobileOpen,
     closeMobile,
@@ -54,6 +55,7 @@ export function AdminLayout({ children, title, subtitle }: AdminLayoutProps) {
         <AdminTopBar
           title={title}
           subtitle={subtitle}
+          isTitleLoading={isTitleLoading}
           onMenuToggle={toggleMobile}
           isMenuOpen={isMobileOpen}
           showMenu={true}

@@ -1,11 +1,13 @@
 import { useEffect, useState, useMemo, useCallback, ReactNode } from 'react';
 import { api, getSocket, disconnectSocket } from '@/lib/api';
+import { queryClient } from '@/lib/queryClient';
 import { settingsService } from '@/services/api/settings.service';
 import { getErrorMessage } from '@/utils/errorHandling';
 import {
   AuthActionError,
   AuthContext,
   GoogleSignInResult,
+  PolicyStatusSummary,
   Profile,
   SignUpInput,
   User,
@@ -19,7 +21,10 @@ const clearTenantCache = () => {
     localStorage.removeItem('selectedHostelId');
     localStorage.removeItem('selectedOrganizationId');
     localStorage.removeItem('cached_hostel_branches');
+    localStorage.removeItem('cached_hostel_scope');
+    localStorage.removeItem('current_auth_scope');
     settingsService.clearCache();
+    queryClient.clear();
   } catch {
     // ignore storage errors
   }
@@ -36,6 +41,8 @@ interface BackendUserRecord {
   isSuperAdmin?: boolean;
   isPrimaryAdmin?: boolean;
   is_primary?: boolean;
+  activeOrganizationId?: string | null;
+  activeHostelId?: string | null;
 }
 
 interface BackendStudentRecord {
@@ -49,6 +56,8 @@ interface BackendStudentRecord {
   room_no?: string | null;
   fees?: number | null;
   hostel?: string | null;
+  hostelId?: string | null;
+  organizationId?: string | null;
 }
 
 interface AuthSessionPayload {
@@ -56,7 +65,9 @@ interface AuthSessionPayload {
   refreshToken: string;
   user: BackendUserRecord;
   student?: BackendStudentRecord | null;
+  organization?: { _id?: string; id?: string; name?: string } | null;
   features?: Record<string, boolean>;
+  policyStatus?: PolicyStatusSummary | null;
 }
 
 interface ApiErrorShape {
@@ -83,6 +94,7 @@ interface AuthState {
   isSuperAdmin: boolean;
   isPrimaryAdmin: boolean;
   profile: Profile | null;
+  policyStatus: PolicyStatusSummary | null;
   features: Record<string, boolean>;
 }
 
@@ -92,6 +104,7 @@ const LOGGED_OUT_STATE: AuthState = {
   isSuperAdmin: false,
   isPrimaryAdmin: false,
   profile: null,
+  policyStatus: null,
   features: {},
 };
 
@@ -105,7 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authState, setAuthState] = useState<AuthState>(LOGGED_OUT_STATE);
   const [loading, setLoading] = useState(true);
 
-  const { user, isAdmin, isSuperAdmin, isPrimaryAdmin, profile, features } = authState;
+  const { user, isAdmin, isSuperAdmin, isPrimaryAdmin, profile, policyStatus, features } = authState;
 
   const hasFeature = useCallback((featureKey: string): boolean => {
     if (authState.isSuperAdmin || authState.user?.isSuperAdmin || authState.user?.role === 'super_admin') return true;
@@ -138,11 +151,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const response = await api.get('/auth/me');
       if (response.data?.success) {
-        const { user: userData, student, features: userFeatures } = response.data as {
+        const { user: userData, student, organization, features: userFeatures, policyStatus: resolvedPolicyStatus } = response.data as {
           user: BackendUserRecord;
           student?: BackendStudentRecord | null;
+          organization?: { _id?: string; id?: string; name?: string } | null;
           features?: Record<string, boolean>;
+          policyStatus?: PolicyStatusSummary | null;
         };
+
+        const resolvedOrgId = userData.activeOrganizationId || student?.organizationId || organization?._id || organization?.id || null;
+        const resolvedHostelId = userData.activeHostelId || student?.hostelId || null;
 
         const mappedUser: User = {
           id: userData._id || userData.id || '',
@@ -152,7 +170,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           role: userData.role,
           isSuperAdmin: userData.isSuperAdmin || userData.role === 'super_admin',
           isAdmin: userData.role === 'admin' || userData.role === 'super_admin' || !!userData.isSuperAdmin,
+          organizationId: resolvedOrgId ? String(resolvedOrgId) : null,
+          organizationName: organization?.name || null,
+          activeHostelId: resolvedHostelId ? String(resolvedHostelId) : null,
         };
+
+        localStorage.setItem('current_auth_scope', `${mappedUser.id}:${mappedUser.organizationId || 'none'}`);
 
         const newProfile: Profile = student
           ? {
@@ -165,6 +188,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               room_no: student.roomNo || student.room_no || null,
               fees: student.fees ?? null,
               hostel: student.hostel || null,
+              hostelId: student.hostelId ? String(student.hostelId) : null,
+              organizationId: student.organizationId ? String(student.organizationId) : null,
             }
           : {
               id: userData._id || userData.id || '',
@@ -173,7 +198,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               email: userData.email,
               username: userData.username ?? null,
               profilePhoto: userData.profilePhoto,
+              organizationId: resolvedOrgId ? String(resolvedOrgId) : null,
             };
+
+        if (userData.role === 'student' && resolvedPolicyStatus) {
+          queryClient.setQueryData(['student-policy-status', mappedUser.id], resolvedPolicyStatus);
+        }
 
         // Single setState → 1 re-render
         setAuthState({
@@ -182,6 +212,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           isAdmin: userData.role === 'admin' || userData.role === 'super_admin' || !!userData.isSuperAdmin,
           isPrimaryAdmin: Boolean(userData.isPrimaryAdmin ?? userData.is_primary ?? (userData.role === 'super_admin' || userData.isSuperAdmin)),
           profile: newProfile,
+          policyStatus: resolvedPolicyStatus ?? null,
           features: (userFeatures && typeof userFeatures === 'object') ? userFeatures : {},
         });
 
@@ -237,10 +268,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [fetchProfile]);
 
   const handleAuthSuccess = useCallback((data: AuthSessionPayload): User => {
-    const { accessToken, refreshToken, user: userData, student } = data;
+    const { accessToken, refreshToken, user: userData, student, organization, policyStatus: resolvedPolicyStatus } = data;
     clearTenantCache();
     localStorage.setItem('accessToken', accessToken);
     localStorage.setItem('refreshToken', refreshToken);
+
+    const resolvedOrgId = userData.activeOrganizationId || student?.organizationId || organization?._id || organization?.id || null;
+    const resolvedHostelId = userData.activeHostelId || student?.hostelId || null;
 
     const mappedUser: User = {
       id: userData._id || userData.id || '',
@@ -250,7 +284,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       role: userData.role,
       isSuperAdmin: userData.role === 'super_admin' || !!userData.isSuperAdmin,
       isAdmin: userData.role === 'admin' || userData.role === 'super_admin' || !!userData.isSuperAdmin,
+      organizationId: resolvedOrgId ? String(resolvedOrgId) : null,
+      organizationName: organization?.name || null,
+      activeHostelId: resolvedHostelId ? String(resolvedHostelId) : null,
     };
+
+    localStorage.setItem('current_auth_scope', `${mappedUser.id}:${mappedUser.organizationId || 'none'}`);
 
     const newProfile: Profile = student
       ? {
@@ -263,6 +302,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           room_no: student.roomNo || student.room_no || null,
           fees: student.fees ?? null,
           hostel: student.hostel || null,
+          hostelId: student.hostelId ? String(student.hostelId) : null,
+          organizationId: student.organizationId ? String(student.organizationId) : null,
         }
       : {
           id: userData._id || userData.id || '',
@@ -271,7 +312,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           email: userData.email,
           username: userData.username ?? null,
           profilePhoto: userData.profilePhoto,
+          organizationId: resolvedOrgId ? String(resolvedOrgId) : null,
         };
+
+    if (userData.role === 'student' && resolvedPolicyStatus) {
+      queryClient.setQueryData(['student-policy-status', mappedUser.id], resolvedPolicyStatus);
+    }
 
     // Single setState → 1 re-render on login
     setAuthState({
@@ -280,6 +326,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAdmin: userData.role === 'admin' || userData.role === 'super_admin' || !!userData.isSuperAdmin,
       isPrimaryAdmin: Boolean(userData.isPrimaryAdmin ?? userData.is_primary ?? (userData.role === 'super_admin' || userData.isSuperAdmin)),
       profile: newProfile,
+      policyStatus: resolvedPolicyStatus ?? null,
       features: (data.features && typeof data.features === 'object') ? data.features : {},
     });
 
@@ -502,6 +549,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isSuperAdmin,
     isPrimaryAdmin,
     profile,
+    policyStatus,
     features,
     hasFeature,
     signIn,
@@ -518,6 +566,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isSuperAdmin,
     isPrimaryAdmin,
     profile,
+    policyStatus,
     features,
     hasFeature,
     signIn,

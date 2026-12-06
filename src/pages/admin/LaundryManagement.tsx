@@ -40,11 +40,11 @@ import {
 interface Booking {
   _id: string;
   timeSlot: string;
-  machineNumber: number;
+  machineNumber?: number;
   status: string;
   notes?: string;
   student?: {
-    _id: string;
+    _id?: string;
     name?: string;
     roomNo?: string;
     phone?: string;

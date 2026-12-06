@@ -37,8 +37,8 @@ feePaymentSchema.index(
 );
 feePaymentSchema.index({ organizationId: 1, receiptNo: 1 });
 feePaymentSchema.index({ organizationId: 1, paymentDate: -1 });
-feePaymentSchema.index({ organizationId: 1, studentId: 1 });
-feePaymentSchema.index({ studentId: 1 });
+feePaymentSchema.index({ organizationId: 1, studentId: 1, paymentDate: -1 });
+feePaymentSchema.index({ studentId: 1, paymentDate: -1, _id: -1 });
 feePaymentSchema.index({ hostel: 1 });
 feePaymentSchema.index({ paymentDate: -1 });
 

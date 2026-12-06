@@ -3,6 +3,7 @@ const Fee = require('../models/Fee');
 const FeePayment = require('../models/FeePayment');
 const SecurityDeposit = require('../models/SecurityDeposit');
 const Student = require('../models/Student');
+const Settings = require('../models/Settings');
 const Notification = require('../models/Notification');
 const InvoiceSequence = require('../models/InvoiceSequence');
 const feeService = require('../services/fee.service');
@@ -63,11 +64,167 @@ const calculatePayableFeeEndpoint = async (req, res) => {
 
 // ... keep existing functions
 
+// @desc    Get authoritative fee & deposit summary for authenticated student (or scoped studentId for admin)
+// @route   GET /api/fees/student-summary
+const getStudentFeeSummary = async (req, res) => {
+  try {
+    const orgId = req.organizationId || req.tenant?.organizationId;
+    const isSuperAdmin = req.tenant?.isSuperAdmin;
+
+    const studentFilter = req.user.role === 'student'
+      ? { userId: req.user._id }
+      : { _id: req.query.studentId };
+
+    if (!studentFilter.userId && !studentFilter._id) {
+      return res.status(400).json({ success: false, message: 'studentId is required' });
+    }
+    if (!isSuperAdmin && orgId) {
+      studentFilter.organizationId = orgId;
+    }
+
+    const student = await Student.findOne(studentFilter)
+      .select('_id name username roomNo hostel fees securityDeposit studentCode hostelId organizationId')
+      .lean();
+
+    if (!student) {
+      return res.status(404).json({ success: false, message: 'Student profile not found' });
+    }
+
+    const scopedOrgId = !isSuperAdmin ? (orgId || student.organizationId) : (orgId || student.organizationId);
+    const ledgerMatch = {
+      studentId: student._id,
+      ...(scopedOrgId ? { organizationId: new mongoose.Types.ObjectId(scopedOrgId) } : {}),
+    };
+
+    const [feeAgg, paymentAgg, deposits, hostelSettings] = await Promise.all([
+      Fee.aggregate([
+        { $match: ledgerMatch },
+        {
+          $group: {
+            _id: null,
+            totalHostelFeesBilled: {
+              $sum: {
+                $subtract: [
+                  { $add: [{ $ifNull: ['$amount', 0] }, { $ifNull: ['$lateFee', 0] }] },
+                  { $ifNull: ['$discount', 0] },
+                ],
+              },
+            },
+            hostelFeesOutstanding: {
+              $sum: {
+                $max: [
+                  0,
+                  {
+                    $subtract: [
+                      {
+                        $subtract: [
+                          { $add: [{ $ifNull: ['$amount', 0] }, { $ifNull: ['$lateFee', 0] }] },
+                          { $ifNull: ['$discount', 0] },
+                        ],
+                      },
+                      { $ifNull: ['$paidAmount', 0] },
+                    ],
+                  },
+                ],
+              },
+            },
+            unpaidOrPendingWithDueDateCount: {
+              $sum: {
+                $cond: [
+                  { $and: [{ $ne: ['$status', 'paid'] }, { $ne: ['$dueDate', null] }] },
+                  1,
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ]),
+      FeePayment.aggregate([
+        { $match: ledgerMatch },
+        {
+          $group: {
+            _id: null,
+            hostelFeesPaid: { $sum: { $ifNull: ['$amount', 0] } },
+            inlineDepositPaid: { $sum: { $ifNull: ['$securityDeposit', 0] } },
+            totalPayments: { $sum: 1 },
+          },
+        },
+      ]),
+      SecurityDeposit.find(ledgerMatch)
+        .select('receiptNo amount paidAmount paymentMode status collectedDate adminName notes')
+        .sort({ collectedDate: -1, createdAt: -1 })
+        .lean(),
+      Settings.findOne({
+        ...(scopedOrgId ? { organizationId: scopedOrgId } : {}),
+        hostel: student.hostel,
+      })
+        .select('lateFeePerDay gracePeriodDays securityDeposit')
+        .lean(),
+    ]);
+
+    const feeTotals = feeAgg[0] || {};
+    const paymentTotals = paymentAgg[0] || {};
+
+    const totalHostelFeesBilled = Number(feeTotals.totalHostelFeesBilled || 0);
+    const hostelFeesPaid = Number(paymentTotals.hostelFeesPaid || 0);
+    const hostelFeesOutstanding = Number(feeTotals.hostelFeesOutstanding || 0);
+    const inlineDepositPaid = Number(paymentTotals.inlineDepositPaid || 0);
+
+    const securityDepositRequired = Number(
+      deposits[0]?.amount || student.securityDeposit || hostelSettings?.securityDeposit || 5000
+    );
+    const directDepositPaid = deposits.reduce(
+      (sum, d) => sum + (d.status === 'collected' ? Number(d.paidAmount || d.amount || 0) : Number(d.paidAmount || 0)),
+      0
+    );
+    const securityDepositPaid = Math.max(directDepositPaid, inlineDepositPaid);
+    const securityDepositBalance = Math.max(0, securityDepositRequired - securityDepositPaid);
+    const overallAmountCollected = hostelFeesPaid + securityDepositPaid;
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        student: {
+          _id: student._id,
+          name: student.name,
+          username: student.username,
+          roomNo: student.roomNo,
+          hostel: student.hostel,
+          fees: student.fees,
+          securityDeposit: student.securityDeposit,
+          studentCode: student.studentCode,
+        },
+        summary: {
+          totalHostelFeesBilled,
+          hostelFeesPaid,
+          hostelFeesOutstanding,
+          securityDepositRequired,
+          securityDepositPaid,
+          securityDepositBalance,
+          inlineDepositPaid,
+          overallAmountCollected,
+          totalPayments: Number(paymentTotals.totalPayments || 0),
+        },
+        deposits,
+        settings: {
+          lateFeePerDay: hostelSettings?.lateFeePerDay ?? 20,
+          gracePeriodDays: hostelSettings?.gracePeriodDays ?? 5,
+        },
+        hasLateFeeNotice: Number(feeTotals.unpaidOrPendingWithDueDateCount || 0) > 0,
+      },
+    });
+  } catch (error) {
+    console.error('getStudentFeeSummary error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Failed to load fee summary' });
+  }
+};
+
 // @desc    Get fees (admin: all/by student; student: own)
 // @route   GET /api/fees
 const getFees = async (req, res) => {
   try {
-    const { studentId, hostel, month, status, page = 1, limit = 50 } = req.query;
+    const { studentId, hostel, month, status, search, page = 1, limit = 50 } = req.query;
     const query = {};
 
     const orgId = req.organizationId || req.tenant?.organizationId;
@@ -80,8 +237,9 @@ const getFees = async (req, res) => {
       query.organizationId = orgId;
     }
 
-    if (req.user.role === 'student') {
-      const student = await Student.findOne({ userId: req.user._id }).lean();
+    const isStudentRole = req.user.role === 'student';
+    if (isStudentRole) {
+      const student = await Student.findOne({ userId: req.user._id }).select('_id').lean();
       if (!student) return res.status(404).json({ success: false, message: 'Student profile not found' });
       query.studentId = student._id;
     } else {
@@ -94,20 +252,30 @@ const getFees = async (req, res) => {
     }
 
     if (month) query.month = month;
-    if (status) query.status = status;
+    if (status && status !== 'all') query.status = status;
+    if (search && String(search).trim()) {
+      const safeRegex = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      query.$or = [{ month: safeRegex }, { receiptNo: safeRegex }];
+    }
 
     const pageNum = Math.max(parseInt(page) || 1, 1);
     const limitAmount = Math.min(Math.max(parseInt(limit) || 50, 1), 100);
     const skip = (pageNum - 1) * limitAmount;
 
+    const feeQuery = Fee.find(query)
+      .sort({ month: -1, _id: -1 })
+      .skip(skip)
+      .limit(limitAmount);
+
+    if (isStudentRole) {
+      feeQuery.select('month amount paidDate paymentMode status lateFee discount paidAmount dueDate receiptNo');
+    } else {
+      feeQuery.populate('studentId', 'name username roomNo hostel');
+    }
+
     const [total, fees] = await Promise.all([
       Fee.countDocuments(query),
-      Fee.find(query)
-        .populate('studentId', 'name username roomNo hostel')
-        .sort({ month: -1, _id: -1 })
-        .skip(skip)
-        .limit(limitAmount)
-        .lean()
+      feeQuery.lean(),
     ]);
 
     return res.status(200).json({ 
@@ -322,7 +490,7 @@ const generateMonthlyFees = async (req, res) => {
 // @route   GET /api/fees/payments
 const getFeePayments = async (req, res) => {
   try {
-    const { studentId, hostel, page = 1, limit = 50 } = req.query;
+    const { studentId, hostel, paymentMode, search, page = 1, limit = 50 } = req.query;
     const query = {};
 
     const orgId = req.organizationId || req.tenant?.organizationId;
@@ -335,8 +503,9 @@ const getFeePayments = async (req, res) => {
       query.organizationId = orgId;
     }
 
-    if (req.user.role === 'student') {
-      const student = await Student.findOne({ userId: req.user._id }).lean();
+    const isStudentRole = req.user.role === 'student';
+    if (isStudentRole) {
+      const student = await Student.findOne({ userId: req.user._id }).select('_id').lean();
       if (!student) return res.status(404).json({ success: false, message: 'Student not found' });
       query.studentId = student._id;
     } else {
@@ -348,18 +517,32 @@ const getFeePayments = async (req, res) => {
       }
     }
 
+    if (paymentMode && paymentMode !== 'all') {
+      query.paymentMode = paymentMode;
+    }
+    if (search && String(search).trim()) {
+      const safeRegex = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      query.$or = [{ receiptNo: safeRegex }, { month: safeRegex }, { notes: safeRegex }];
+    }
+
     const pageNum = Math.max(parseInt(page) || 1, 1);
     const limitAmount = Math.min(Math.max(parseInt(limit) || 50, 1), 100);
     const skip = (pageNum - 1) * limitAmount;
 
+    const paymentsQuery = FeePayment.find(query)
+      .sort({ paymentDate: -1, _id: -1 })
+      .skip(skip)
+      .limit(limitAmount);
+
+    if (isStudentRole) {
+      paymentsQuery.select('receiptNo amount lateFee discount securityDeposit paymentMode paymentDate month adminName notes receiptUrl');
+    } else {
+      paymentsQuery.populate('studentId', 'name username');
+    }
+
     const [total, payments] = await Promise.all([
       FeePayment.countDocuments(query),
-      FeePayment.find(query)
-        .populate('studentId', 'name username')
-        .sort({ paymentDate: -1, _id: -1 })
-        .skip(skip)
-        .limit(limitAmount)
-        .lean()
+      paymentsQuery.lean(),
     ]);
 
     return res.status(200).json({ 
@@ -1031,6 +1214,7 @@ const sendFeeReminderEmail = async (req, res) => {
 module.exports = {
   getFeeManagementDashboard,
   calculatePayableFeeEndpoint,
+  getStudentFeeSummary,
   getFees,
   createFee,
   updateFee,

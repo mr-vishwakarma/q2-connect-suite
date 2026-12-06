@@ -1,36 +1,51 @@
-import { InlineSkeletonList } from '@/components/ui/dashboard-skeleton';
-import { useEffect, useState, useCallback } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { useAuth } from '@/hooks/useAuth';
-import { api } from '@/lib/api';
-import { settingsService } from '@/services/api/settings.service';
+import { feeService, StudentFeeItem, StudentPaymentItem } from '@/services/api/fee.service';
+import { InlineSkeletonList } from '@/components/ui/dashboard-skeleton';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
-import { IndianRupee, Calendar, Check, AlertCircle, Download, Receipt, Eye, Printer } from 'lucide-react';
-import { format, parseISO } from 'date-fns';
+import {
+  IndianRupee,
+  Check,
+  AlertCircle,
+  Download,
+  Receipt,
+  Eye,
+  Printer,
+  FileText,
+  Clock,
+  Shield,
+  Layers,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+} from 'lucide-react';
 import { toast } from 'react-toastify';
-import { downloadReceipt, printFeeReceipt, downloadSecurityDepositReceipt, printSecurityDepositReceipt, downloadHistoryReceipt, ReceiptData, SecurityDepositReceiptData } from '@/lib/receiptPdf';
-import { HostelFeeReceiptModal } from '@/components/receipts/HostelFeeReceiptModal';
-import { Shield, FileCheck, Layers } from 'lucide-react';
+import { formatDateDMY } from '@/utils/dateUtils';
+import type { ReceiptData, SecurityDepositReceiptData } from '@/lib/receiptPdf';
 
-interface Fee {
-  id: string; month: string; amount: number; paid_date: string | null;
-  payment_mode: 'cash' | 'upi' | 'bank'; status: 'paid' | 'unpaid' | 'partial';
-  late_fee: number; discount: number; paid_amount: number;
-  due_date: string | null; receipt_no: string | null;
-}
-
-interface Payment {
-  id: string; receipt_no: string; amount: number; late_fee: number; discount: number;
-  security_deposit: number; payment_mode: 'cash' | 'upi' | 'bank';
-  payment_date: string; month: string; admin_name: string | null; notes: string | null;
-  receiptUrl: string | null;
-}
+const HostelFeeReceiptModal = lazy(() =>
+  import('@/components/receipts/HostelFeeReceiptModal').then((m) => ({
+    default: m.HostelFeeReceiptModal,
+  }))
+);
 
 interface SecurityDepositRecord {
   id: string;
@@ -44,21 +59,25 @@ interface SecurityDepositRecord {
   notes: string | null;
 }
 
-interface StudentData {
-  id: string; name: string; username: string; room_no: string | null;
-  fees: number | null; hostel: string; securityDeposit?: number; studentCode?: string;
-}
+const PAGE_LIMIT = 10;
 
 export default function FeeHistory() {
-  const { user, profile, loading: authLoading, isAdmin } = useAuth();
+  const { user, loading: authLoading, isAdmin } = useAuth();
   const navigate = useNavigate();
-  const [student, setStudent] = useState<StudentData | null>(null);
-  const [fees, setFees] = useState<Fee[]>([]);
-  const [payments, setPayments] = useState<Payment[]>([]);
-  const [deposits, setDeposits] = useState<SecurityDepositRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [payingFeeId, setPayingFeeId] = useState<string | null>(null);
-  const [settings, setSettings] = useState({ lateFeePerDay: 20, gracePeriodDays: 5 });
+
+  // Invoices filters & pagination
+  const [feePage, setFeePage] = useState(1);
+  const [feeStatus, setFeeStatus] = useState<'all' | 'paid' | 'partial' | 'unpaid'>('all');
+  const [feeSearchInput, setFeeSearchInput] = useState('');
+  const [debouncedFeeSearch, setDebouncedFeeSearch] = useState('');
+
+  // Payments filters & pagination
+  const [payPage, setPayPage] = useState(1);
+  const [payMode, setPayMode] = useState<'all' | 'cash' | 'upi' | 'bank'>('all');
+  const [paySearchInput, setPaySearchInput] = useState('');
+  const [debouncedPaySearch, setDebouncedPaySearch] = useState('');
+
+  // Receipt modal state
   const [previewReceiptNo, setPreviewReceiptNo] = useState<string | null>(null);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
 
@@ -67,193 +86,207 @@ export default function FeeHistory() {
     if (!authLoading && isAdmin) navigate('/admin/dashboard');
   }, [user, authLoading, isAdmin, navigate]);
 
-  const fetchAll = useCallback(async () => {
-    try {
-      const studentHostel = profile?.hostel || '';
-      const [sRes, fRes, pRes, dRes, settingsRes] = await Promise.all([
-        api.get('/students/me'),
-        api.get('/fees'),
-        api.get('/fees/payments'),
-        api.get('/fees/deposits').catch(() => ({ data: { success: false, data: [] } })),
-        studentHostel
-          ? settingsService.getHostelSettings(studentHostel).catch(() => ({ success: false, data: null }))
-          : Promise.resolve({ success: false, data: null }),
-      ]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedFeeSearch(feeSearchInput.trim());
+      setFeePage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [feeSearchInput]);
 
-      if (sRes.data?.success) {
-        const studentData = sRes.data.data;
-        setStudent({
-          id: studentData._id,
-          name: studentData.name,
-          username: studentData.username,
-          room_no: studentData.roomNo,
-          fees: studentData.fees,
-          hostel: studentData.hostel,
-          securityDeposit: studentData.securityDeposit,
-          studentCode: studentData.studentCode,
-        });
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedPaySearch(paySearchInput.trim());
+      setPayPage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [paySearchInput]);
 
-        if (studentData.hostel && studentData.hostel !== studentHostel) {
-          const freshSettings = await settingsService.getHostelSettings(studentData.hostel).catch(() => ({ success: false, data: null }));
-          if (freshSettings.success && freshSettings.data) {
-            setSettings({
-              lateFeePerDay: freshSettings.data.lateFeePerDay ?? 20,
-              gracePeriodDays: freshSettings.data.gracePeriodDays ?? 5,
-            });
-          }
-        } else if (settingsRes.success && settingsRes.data) {
-          setSettings({
-            lateFeePerDay: settingsRes.data.lateFeePerDay ?? 20,
-            gracePeriodDays: settingsRes.data.gracePeriodDays ?? 5,
-          });
-        }
-      } else {
-        setStudent(null);
+  const tenantScopeReady = Boolean(user?.id) && !isAdmin;
+
+  const summaryQuery = useQuery({
+    queryKey: ['student-fee-summary', user?.id, user?.organizationId],
+    queryFn: async () => {
+      const res = await feeService.getStudentFeeSummary();
+      if (!res.success || !res.data) {
+        throw new Error(res.message || 'Failed to load financial summary');
       }
+      return res.data;
+    },
+    enabled: tenantScopeReady,
+    staleTime: 60 * 1000,
+  });
 
-      if (fRes.data?.success) {
-        setFees((fRes.data.data as Array<{ _id: string; month: string; amount: number; paidDate: string | null; paymentMode: Fee['payment_mode']; status: Fee['status']; lateFee: number; discount: number; paidAmount: number; dueDate: string | null; receiptNo: string | null }>).map((f) => ({
-          id: f._id, month: f.month, amount: f.amount, paid_date: f.paidDate,
-          payment_mode: f.paymentMode, status: f.status, late_fee: f.lateFee,
-          discount: f.discount, paid_amount: f.paidAmount, due_date: f.dueDate,
-          receipt_no: f.receiptNo
-        })));
-      }
+  const feesQuery = useQuery({
+    queryKey: ['student-fees', user?.id, user?.organizationId, feePage, feeStatus, debouncedFeeSearch],
+    queryFn: () =>
+      feeService.getMyFees({
+        page: feePage,
+        limit: PAGE_LIMIT,
+        status: feeStatus !== 'all' ? feeStatus : undefined,
+        search: debouncedFeeSearch || undefined,
+      }),
+    enabled: tenantScopeReady,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
 
-      if (pRes.data?.success) {
-        setPayments((pRes.data.data as Array<{ _id: string; receiptNo: string; amount: number; lateFee: number; discount: number; securityDeposit: number; paymentMode: Payment['payment_mode']; paymentDate: string; month: string; adminName: string | null; notes: string | null; receiptUrl?: string | null }>).map((p) => ({
-          id: p._id, receipt_no: p.receiptNo, amount: p.amount, late_fee: p.lateFee,
-          discount: p.discount, security_deposit: p.securityDeposit, payment_mode: p.paymentMode,
-          payment_date: p.paymentDate, month: p.month, admin_name: p.adminName, notes: p.notes,
-          receiptUrl: p.receiptUrl || null
-        })));
-      }
+  const paymentsQuery = useQuery({
+    queryKey: ['student-payments', user?.id, user?.organizationId, payPage, payMode, debouncedPaySearch],
+    queryFn: () =>
+      feeService.getMyPayments({
+        page: payPage,
+        limit: PAGE_LIMIT,
+        paymentMode: payMode !== 'all' ? payMode : undefined,
+        search: debouncedPaySearch || undefined,
+      }),
+    enabled: tenantScopeReady,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
+  });
 
-      if (dRes.data?.success && Array.isArray(dRes.data.data)) {
-        setDeposits((dRes.data.data as Array<{ _id: string; receiptNo?: string; amount?: number; paidAmount?: number; paymentMode?: SecurityDepositRecord['payment_mode']; status?: SecurityDepositRecord['status']; collectedDate?: string; adminName?: string; notes?: string }>).map((d) => ({
-          id: d._id,
-          receipt_no: d.receiptNo || null,
-          amount: Number(d.amount) || 0,
-          paid_amount: Number(d.paidAmount) || 0,
-          payment_mode: d.paymentMode || 'cash',
-          status: d.status || 'pending',
-          collected_date: d.collectedDate || null,
-          admin_name: d.adminName || null,
-          notes: d.notes || null,
-        })));
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  }, [profile?.hostel]);
+  const student = summaryQuery.data?.student ?? null;
+  const summary = summaryQuery.data?.summary ?? null;
+  const settings = summaryQuery.data?.settings ?? { lateFeePerDay: 20, gracePeriodDays: 5 };
+  const hasLateFeeNotice = summaryQuery.data?.hasLateFeeNotice ?? false;
 
-  useEffect(() => { if (user) fetchAll(); }, [user, fetchAll]);
+  const deposits: SecurityDepositRecord[] = useMemo(
+    () =>
+      (summaryQuery.data?.deposits ?? []).map((d) => ({
+        id: d._id,
+        receipt_no: d.receiptNo || null,
+        amount: Number(d.amount) || 0,
+        paid_amount: Number(d.paidAmount) || 0,
+        payment_mode: d.paymentMode || 'cash',
+        status: d.status || 'pending',
+        collected_date: d.collectedDate || null,
+        admin_name: d.adminName || null,
+        notes: d.notes || null,
+      })),
+    [summaryQuery.data?.deposits]
+  );
 
-  // Distinct Financial Accounting Totals
-  const totalHostelFeesBilled = fees.reduce((s, f) => s + Number(f.amount) + Number(f.late_fee || 0) - Number(f.discount || 0), 0);
-  const hostelFeesPaid = payments.reduce((s, p) => s + Number(p.amount), 0);
-  const hostelFeesOutstanding = fees.reduce((s, f) => s + Math.max(0, Number(f.amount) + Number(f.late_fee || 0) - Number(f.discount || 0) - Number(f.paid_amount || 0)), 0);
+  const fees: StudentFeeItem[] = feesQuery.data?.data ?? [];
+  const feeTotalPages = Math.max(feesQuery.data?.totalPages ?? 1, 1);
+  const feeTotal = feesQuery.data?.total ?? 0;
 
-  const depositRecord = deposits[0];
-  const securityDepositRequired = depositRecord?.amount || student?.securityDeposit || 5000;
-  const directDepositPaid = deposits.reduce((s, d) => s + (d.status === 'collected' ? (d.paid_amount || d.amount) : (d.paid_amount || 0)), 0);
-  const inlineDepositPaid = payments.reduce((s, p) => s + Number(p.security_deposit || 0), 0);
-  const securityDepositPaid = Math.max(directDepositPaid, inlineDepositPaid);
-  const securityDepositBalance = Math.max(0, securityDepositRequired - securityDepositPaid);
+  const payments: StudentPaymentItem[] = paymentsQuery.data?.data ?? [];
+  const payTotalPages = Math.max(paymentsQuery.data?.totalPages ?? 1, 1);
+  const payTotal = paymentsQuery.data?.total ?? 0;
 
-  const overallAmountCollected = hostelFeesPaid + securityDepositPaid;
-  const lastPayment = payments[0];
-
-  const downloadFor = async (p: Payment) => {
-    if (p.receiptUrl) {
-      window.open(p.receiptUrl, '_blank');
-      return;
-    }
-    
-    if (!student) return;
-    const d: ReceiptData = {
-      receipt_no: p.receipt_no, payment_date: p.payment_date,
-      student_name: student.name, username: student.username, room_no: student.room_no,
-      hostel: student.hostel, month: p.month, monthly_fee: p.amount,
-      late_fee: p.late_fee, discount: p.discount, security_deposit: p.security_deposit,
-      amount_paid: Number(p.amount) + Number(p.security_deposit),
-      payment_mode: p.payment_mode, admin_name: p.admin_name, notes: p.notes,
+  const buildFeeReceiptData = (p: StudentPaymentItem): ReceiptData | null => {
+    if (!student) return null;
+    return {
+      receipt_no: p.receiptNo,
+      payment_date: p.paymentDate,
+      student_name: student.name,
+      username: student.username,
+      room_no: student.roomNo,
+      hostel: student.hostel,
+      month: p.month,
+      monthly_fee: p.amount,
+      late_fee: p.lateFee,
+      discount: p.discount,
+      security_deposit: p.securityDeposit,
+      amount_paid: Number(p.amount) + Number(p.securityDeposit || 0),
+      payment_mode: p.paymentMode,
+      admin_name: p.adminName,
+      notes: p.notes,
     };
-    await downloadReceipt(d);
   };
 
-  const printFor = async (p: Payment) => {
-    if (!student) return;
-    const d: ReceiptData = {
-      receipt_no: p.receipt_no, payment_date: p.payment_date,
-      student_name: student.name, username: student.username, room_no: student.room_no,
-      hostel: student.hostel, month: p.month, monthly_fee: p.amount,
-      late_fee: p.late_fee, discount: p.discount, security_deposit: p.security_deposit,
-      amount_paid: Number(p.amount) + Number(p.security_deposit),
-      payment_mode: p.payment_mode, admin_name: p.admin_name, notes: p.notes,
+  const buildDepositReceiptData = (d: SecurityDepositRecord): SecurityDepositReceiptData | null => {
+    if (!student) return null;
+    return {
+      receipt_no: d.receipt_no || `SD-${student.username}`,
+      payment_date: d.collected_date || new Date().toISOString(),
+      student_name: student.name,
+      username: student.username,
+      student_code: student.studentCode,
+      room_no: student.roomNo,
+      hostel: student.hostel,
+      deposit_amount: d.paid_amount || d.amount,
+      total_required: d.amount,
+      previously_paid: 0,
+      remaining_balance: Math.max(0, d.amount - (d.paid_amount || d.amount)),
+      payment_mode: (d.payment_mode || 'cash').toUpperCase(),
+      admin_name: d.admin_name,
+      notes: d.notes,
     };
-    await printFeeReceipt(d);
+  };
+
+  const downloadFor = async (p: StudentPaymentItem) => {
+    if (p.receiptUrl) {
+      window.open(p.receiptUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const receiptData = buildFeeReceiptData(p);
+    if (!receiptData) return;
+    try {
+      const { downloadReceipt } = await import('@/lib/receiptPdf');
+      await downloadReceipt(receiptData);
+    } catch (err) {
+      console.error('Failed to download receipt PDF:', err);
+      toast.error('Failed to generate receipt PDF');
+    }
+  };
+
+  const printFor = async (p: StudentPaymentItem) => {
+    const receiptData = buildFeeReceiptData(p);
+    if (!receiptData) return;
+    try {
+      const { printFeeReceipt } = await import('@/lib/receiptPdf');
+      await printFeeReceipt(receiptData);
+    } catch (err) {
+      console.error('Failed to print fee receipt:', err);
+      toast.error('Failed to prepare receipt for printing');
+    }
   };
 
   const downloadDepositFor = async (d: SecurityDepositRecord) => {
-    if (!student) return;
-    const rec: SecurityDepositReceiptData = {
-      receipt_no: d.receipt_no || `SD-${student.username}`,
-      payment_date: d.collected_date || new Date().toISOString(),
-      student_name: student.name,
-      username: student.username,
-      student_code: student.studentCode,
-      room_no: student.room_no,
-      hostel: student.hostel,
-      deposit_amount: d.paid_amount || d.amount,
-      total_required: d.amount,
-      previously_paid: 0,
-      remaining_balance: Math.max(0, d.amount - (d.paid_amount || d.amount)),
-      payment_mode: (d.payment_mode || 'cash').toUpperCase(),
-      admin_name: d.admin_name,
-      notes: d.notes,
-    };
-    await downloadSecurityDepositReceipt(rec);
+    const rec = buildDepositReceiptData(d);
+    if (!rec) return;
+    try {
+      const { downloadSecurityDepositReceipt } = await import('@/lib/receiptPdf');
+      await downloadSecurityDepositReceipt(rec);
+    } catch (err) {
+      console.error('Failed to download security deposit PDF:', err);
+      toast.error('Failed to generate security deposit PDF');
+    }
   };
 
   const printDepositFor = async (d: SecurityDepositRecord) => {
-    if (!student) return;
-    const rec: SecurityDepositReceiptData = {
-      receipt_no: d.receipt_no || `SD-${student.username}`,
-      payment_date: d.collected_date || new Date().toISOString(),
-      student_name: student.name,
-      username: student.username,
-      student_code: student.studentCode,
-      room_no: student.room_no,
-      hostel: student.hostel,
-      deposit_amount: d.paid_amount || d.amount,
-      total_required: d.amount,
-      previously_paid: 0,
-      remaining_balance: Math.max(0, d.amount - (d.paid_amount || d.amount)),
-      payment_mode: (d.payment_mode || 'cash').toUpperCase(),
-      admin_name: d.admin_name,
-      notes: d.notes,
-    };
-    await printSecurityDepositReceipt(rec);
+    const rec = buildDepositReceiptData(d);
+    if (!rec) return;
+    try {
+      const { printSecurityDepositReceipt } = await import('@/lib/receiptPdf');
+      await printSecurityDepositReceipt(rec);
+    } catch (err) {
+      console.error('Failed to print deposit receipt:', err);
+      toast.error('Failed to print security deposit receipt');
+    }
   };
 
   const handleDownloadCombinedStatement = async () => {
     if (!student) return;
     try {
       toast.info('Generating official payment history statement...');
+      const [allPaymentsRes, { downloadHistoryReceipt }] = await Promise.all([
+        feeService.getMyPayments({ page: 1, limit: 100 }),
+        import('@/lib/receiptPdf'),
+      ]);
+      const fullPayments = allPaymentsRes.data ?? payments;
       const historyData = {
         student_name: student.name,
         username: student.username,
-        room_no: student.room_no,
+        room_no: student.roomNo,
         hostel: student.hostel,
-        payments: payments.map((p) => ({
-          payment_date: p.payment_date,
+        payments: fullPayments.map((p) => ({
+          payment_date: p.paymentDate,
           month: p.month,
-          amount: Number(p.amount) + Number(p.security_deposit || 0),
-          payment_mode: p.payment_mode,
-          receipt_no: p.receipt_no,
+          amount: Number(p.amount) + Number(p.securityDeposit || 0),
+          payment_mode: p.paymentMode,
+          receipt_no: p.receiptNo,
         })),
       };
       await downloadHistoryReceipt(historyData);
@@ -264,10 +297,12 @@ export default function FeeHistory() {
     }
   };
 
-  if (authLoading || loading) {
+  if (authLoading) {
     return (
       <DashboardLayout title="My Fees" isAdmin={false}>
-        <div className="py-8"><InlineSkeletonList rows={5} /></div>
+        <div className="py-8">
+          <InlineSkeletonList rows={5} />
+        </div>
       </DashboardLayout>
     );
   }
@@ -290,12 +325,29 @@ export default function FeeHistory() {
             size="sm"
             variant="outline"
             onClick={handleDownloadCombinedStatement}
+            disabled={!student}
             className="gap-2 text-xs h-9 border-primary/30 hover:bg-primary/10 text-primary"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Download Combined Statement</span>
           </Button>
         </div>
+
+        {/* Summary Error Banner */}
+        {summaryQuery.isError && (
+          <Card className="border-destructive/30 bg-destructive/5">
+            <CardContent className="p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-sm text-destructive">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>Could not load your financial summary. Please retry.</span>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => summaryQuery.refetch()} className="gap-1.5">
+                <RefreshCw className="w-3.5 h-3.5" />
+                Retry
+              </Button>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Section 1: Hostel Rent & Operating Fees */}
         <div className="space-y-2">
@@ -312,7 +364,13 @@ export default function FeeHistory() {
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Total Invoiced Fees</p>
-                    <p className="text-xl font-bold text-foreground">₹{totalHostelFeesBilled.toLocaleString('en-IN')}</p>
+                    {summaryQuery.isLoading ? (
+                      <Skeleton className="h-7 w-24 mt-1" />
+                    ) : (
+                      <p className="text-xl font-bold text-foreground">
+                        ₹{(summary?.totalHostelFeesBilled ?? 0).toLocaleString('en-IN')}
+                      </p>
+                    )}
                   </div>
                 </div>
               </CardContent>
@@ -326,7 +384,13 @@ export default function FeeHistory() {
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Hostel Fees Paid</p>
-                    <p className="text-xl font-bold text-emerald-600">₹{hostelFeesPaid.toLocaleString('en-IN')}</p>
+                    {summaryQuery.isLoading ? (
+                      <Skeleton className="h-7 w-24 mt-1" />
+                    ) : (
+                      <p className="text-xl font-bold text-emerald-600">
+                        ₹{(summary?.hostelFeesPaid ?? 0).toLocaleString('en-IN')}
+                      </p>
+                    )}
                   </div>
                 </div>
               </CardContent>
@@ -340,7 +404,13 @@ export default function FeeHistory() {
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Hostel Fees Outstanding</p>
-                    <p className="text-xl font-bold text-destructive">₹{hostelFeesOutstanding.toLocaleString('en-IN')}</p>
+                    {summaryQuery.isLoading ? (
+                      <Skeleton className="h-7 w-24 mt-1" />
+                    ) : (
+                      <p className="text-xl font-bold text-destructive">
+                        ₹{(summary?.hostelFeesOutstanding ?? 0).toLocaleString('en-IN')}
+                      </p>
+                    )}
                   </div>
                 </div>
               </CardContent>
@@ -363,7 +433,13 @@ export default function FeeHistory() {
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Deposit Required</p>
-                    <p className="text-xl font-bold text-foreground">₹{securityDepositRequired.toLocaleString('en-IN')}</p>
+                    {summaryQuery.isLoading ? (
+                      <Skeleton className="h-7 w-24 mt-1" />
+                    ) : (
+                      <p className="text-xl font-bold text-foreground">
+                        ₹{(summary?.securityDepositRequired ?? 0).toLocaleString('en-IN')}
+                      </p>
+                    )}
                   </div>
                 </div>
               </CardContent>
@@ -377,7 +453,13 @@ export default function FeeHistory() {
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Security Deposit Paid</p>
-                    <p className="text-xl font-bold text-emerald-600">₹{securityDepositPaid.toLocaleString('en-IN')}</p>
+                    {summaryQuery.isLoading ? (
+                      <Skeleton className="h-7 w-24 mt-1" />
+                    ) : (
+                      <p className="text-xl font-bold text-emerald-600">
+                        ₹{(summary?.securityDepositPaid ?? 0).toLocaleString('en-IN')}
+                      </p>
+                    )}
                   </div>
                 </div>
               </CardContent>
@@ -391,7 +473,13 @@ export default function FeeHistory() {
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Deposit Remaining Balance</p>
-                    <p className="text-xl font-bold text-amber-600">₹{securityDepositBalance.toLocaleString('en-IN')}</p>
+                    {summaryQuery.isLoading ? (
+                      <Skeleton className="h-7 w-24 mt-1" />
+                    ) : (
+                      <p className="text-xl font-bold text-amber-600">
+                        ₹{(summary?.securityDepositBalance ?? 0).toLocaleString('en-IN')}
+                      </p>
+                    )}
                   </div>
                 </div>
               </CardContent>
@@ -404,97 +492,199 @@ export default function FeeHistory() {
           <div className="space-y-0.5">
             <span className="font-semibold text-foreground text-sm">Overall Amount Collected to Date:</span>
             <div className="text-muted-foreground">
-              Comprises <strong className="text-foreground">₹{hostelFeesPaid.toLocaleString('en-IN')}</strong> in monthly fees and <strong className="text-foreground">₹{securityDepositPaid.toLocaleString('en-IN')}</strong> in refundable deposits.
+              {summaryQuery.isLoading ? (
+                <Skeleton className="h-4 w-72 mt-1" />
+              ) : (
+                <>
+                  Comprises{' '}
+                  <strong className="text-foreground">
+                    ₹{(summary?.hostelFeesPaid ?? 0).toLocaleString('en-IN')}
+                  </strong>{' '}
+                  in monthly fees and{' '}
+                  <strong className="text-foreground">
+                    ₹{(summary?.securityDepositPaid ?? 0).toLocaleString('en-IN')}
+                  </strong>{' '}
+                  in refundable deposits.
+                </>
+              )}
             </div>
           </div>
           <div className="text-right">
             <span className="text-xs text-muted-foreground block">Verified Total</span>
-            <span className="text-xl font-black font-mono text-purple-700 dark:text-purple-400">
-              ₹{overallAmountCollected.toLocaleString('en-IN')}
-            </span>
+            {summaryQuery.isLoading ? (
+              <Skeleton className="h-7 w-28 ml-auto mt-1" />
+            ) : (
+              <span className="text-xl font-black font-mono text-purple-700 dark:text-purple-400">
+                ₹{(summary?.overallAmountCollected ?? 0).toLocaleString('en-IN')}
+              </span>
+            )}
           </div>
         </div>
 
         {/* Monthly Fee Invoices Table */}
         <Card className="bg-card border-border">
-          <CardHeader>
-            <CardTitle className="text-foreground flex items-center gap-2">
-              <IndianRupee className="w-5 h-5 text-primary" />
-              Monthly Fee Invoices & Status
-            </CardTitle>
+          <CardHeader className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <CardTitle className="text-foreground flex items-center gap-2">
+                <IndianRupee className="w-5 h-5 text-primary" />
+                Monthly Fee Invoices & Status
+                {feeTotal > 0 && (
+                  <Badge variant="secondary" className="text-xs font-normal">
+                    {feeTotal}
+                  </Badge>
+                )}
+              </CardTitle>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <Input
+                    value={feeSearchInput}
+                    onChange={(e) => setFeeSearchInput(e.target.value)}
+                    placeholder="Search month or receipt..."
+                    className="h-8 pl-8 text-xs w-full sm:w-48"
+                  />
+                </div>
+                <Select
+                  value={feeStatus}
+                  onValueChange={(val: 'all' | 'paid' | 'partial' | 'unpaid') => {
+                    setFeeStatus(val);
+                    setFeePage(1);
+                  }}
+                >
+                  <SelectTrigger className="h-8 text-xs w-full sm:w-32">
+                    <SelectValue placeholder="Status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Statuses</SelectItem>
+                    <SelectItem value="paid">Paid</SelectItem>
+                    <SelectItem value="partial">Partial</SelectItem>
+                    <SelectItem value="unpaid">Unpaid</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
           </CardHeader>
           <CardContent>
-            {fees.length === 0 ? (
-              <div className="text-center py-8 text-muted-foreground">No fee records yet</div>
-            ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Month</TableHead>
-                      <TableHead>Base Fee</TableHead>
-                      <TableHead>Late Surcharge</TableHead>
-                      <TableHead>Discount</TableHead>
-                      <TableHead>Amount Paid</TableHead>
-                      <TableHead>Due Balance</TableHead>
-                      <TableHead>Due Date</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead className="text-right">Action</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {fees.map((f) => {
-                      const bal = Math.max(0, f.amount + (f.late_fee || 0) - (f.discount || 0) - (f.paid_amount || 0));
-                      return (
-                        <TableRow key={f.id}>
-                          <TableCell className="text-foreground font-medium">{f.month}</TableCell>
-                          <TableCell className="text-foreground">₹{f.amount.toLocaleString('en-IN')}</TableCell>
-                          <TableCell className="text-foreground">₹{(f.late_fee || 0).toLocaleString('en-IN')}</TableCell>
-                          <TableCell className="text-foreground">₹{(f.discount || 0).toLocaleString('en-IN')}</TableCell>
-                          <TableCell className="text-foreground">₹{(f.paid_amount || 0).toLocaleString('en-IN')}</TableCell>
-                          <TableCell className="text-foreground font-bold">₹{bal.toLocaleString('en-IN')}</TableCell>
-                          <TableCell className="text-foreground text-xs">
-                            {f.due_date ? format(parseISO(f.due_date), 'dd MMM yyyy') : '-'}
-                          </TableCell>
-                          <TableCell>
-                            {f.status === 'paid' ? (
-                              <Badge className="bg-green-500/20 text-green-500 border-green-500/30">Paid</Badge>
-                            ) : f.status === 'partial' ? (
-                              <Badge className="bg-amber-500/20 text-amber-500 border-amber-500/30">Partial</Badge>
-                            ) : (
-                              <Badge variant="destructive">Unpaid</Badge>
-                            )}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {f.status !== 'paid' && bal > 0 ? (
-                              <Badge variant="outline" className="text-amber-500 border-amber-500/30 bg-amber-500/10 text-xs font-medium">
-                                Pending Offline
-                              </Badge>
-                            ) : (
-                              <span className="text-xs text-muted-foreground font-medium flex items-center justify-end gap-1">
-                                <Check className="w-3.5 h-3.5 text-green-500" /> Settled
-                              </span>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
+            {feesQuery.isLoading ? (
+              <InlineSkeletonList rows={4} />
+            ) : feesQuery.isError ? (
+              <div className="text-center py-6 text-sm text-destructive space-y-2">
+                <p>Failed to load fee invoices.</p>
+                <Button size="sm" variant="outline" onClick={() => feesQuery.refetch()}>
+                  Retry
+                </Button>
               </div>
+            ) : fees.length === 0 ? (
+              <div className="text-center py-8 text-muted-foreground">No fee records found</div>
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Month</TableHead>
+                        <TableHead>Base Fee</TableHead>
+                        <TableHead>Late Surcharge</TableHead>
+                        <TableHead>Discount</TableHead>
+                        <TableHead>Amount Paid</TableHead>
+                        <TableHead>Due Balance</TableHead>
+                        <TableHead>Due Date</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="text-right">Action</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {fees.map((f) => {
+                        const bal = Math.max(
+                          0,
+                          Number(f.amount || 0) +
+                            Number(f.lateFee || 0) -
+                            Number(f.discount || 0) -
+                            Number(f.paidAmount || 0)
+                        );
+                        return (
+                          <TableRow key={f._id}>
+                            <TableCell className="text-foreground font-medium">{f.month}</TableCell>
+                            <TableCell className="text-foreground">₹{Number(f.amount || 0).toLocaleString('en-IN')}</TableCell>
+                            <TableCell className="text-foreground">₹{Number(f.lateFee || 0).toLocaleString('en-IN')}</TableCell>
+                            <TableCell className="text-foreground">₹{Number(f.discount || 0).toLocaleString('en-IN')}</TableCell>
+                            <TableCell className="text-foreground">₹{Number(f.paidAmount || 0).toLocaleString('en-IN')}</TableCell>
+                            <TableCell className="text-foreground font-bold">₹{bal.toLocaleString('en-IN')}</TableCell>
+                            <TableCell className="text-foreground text-xs">
+                              {formatDateDMY(f.dueDate, '-')}
+                            </TableCell>
+                            <TableCell>
+                              {f.status === 'paid' ? (
+                                <Badge className="bg-green-500/20 text-green-500 border-green-500/30">Paid</Badge>
+                              ) : f.status === 'partial' ? (
+                                <Badge className="bg-amber-500/20 text-amber-500 border-amber-500/30">Partial</Badge>
+                              ) : (
+                                <Badge variant="destructive">Unpaid</Badge>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {f.status !== 'paid' && bal > 0 ? (
+                                <Badge
+                                  variant="outline"
+                                  className="text-amber-500 border-amber-500/30 bg-amber-500/10 text-xs font-medium"
+                                >
+                                  Pending Offline
+                                </Badge>
+                              ) : (
+                                <span className="text-xs text-muted-foreground font-medium flex items-center justify-end gap-1">
+                                  <Check className="w-3.5 h-3.5 text-green-500" /> Settled
+                                </span>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+
+                {feeTotalPages > 1 && (
+                  <div className="flex items-center justify-between pt-4 text-xs text-muted-foreground">
+                    <span>
+                      Page {feePage} of {feeTotalPages}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2"
+                        disabled={feePage <= 1 || feesQuery.isFetching}
+                        onClick={() => setFeePage((p) => Math.max(1, p - 1))}
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2"
+                        disabled={feePage >= feeTotalPages || feesQuery.isFetching}
+                        onClick={() => setFeePage((p) => Math.min(feeTotalPages, p + 1))}
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </CardContent>
         </Card>
 
         {/* Late Fee Notice */}
-        {fees.some((f) => f.status !== 'paid' && f.due_date) && (
+        {(hasLateFeeNotice || fees.some((f) => f.status !== 'paid' && f.dueDate)) && (
           <div className="bg-primary/5 border border-primary/20 rounded-lg p-4 text-sm text-foreground/80 flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-primary shrink-0 mt-0.5" />
             <div>
               <p className="font-semibold text-primary mb-1">Important Note About Late Fees</p>
               <p>
                 You are granted a <strong>{settings.gracePeriodDays}-day grace period</strong> after your fee due date.
-                If the fee is not paid by the end of this grace period, a late fee of <strong>₹{settings.lateFeePerDay} per day</strong> will be dynamically applied to your pending balance starting from the following day.
+                If the fee is not paid by the end of this grace period, a late fee of{' '}
+                <strong>₹{settings.lateFeePerDay} per day</strong> will be dynamically applied to your pending balance starting from the following day.
               </p>
             </div>
           </div>
@@ -502,77 +692,153 @@ export default function FeeHistory() {
 
         {/* Official Fee Receipts Table */}
         <Card className="bg-card border-border">
-          <CardHeader>
-            <CardTitle className="text-foreground flex items-center gap-2">
-              <Receipt className="w-5 h-5 text-purple-600" />
-              Monthly Hostel Fee Payment Receipts
-            </CardTitle>
+          <CardHeader className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <CardTitle className="text-foreground flex items-center gap-2">
+                <Receipt className="w-5 h-5 text-purple-600" />
+                Monthly Hostel Fee Payment Receipts
+                {payTotal > 0 && (
+                  <Badge variant="secondary" className="text-xs font-normal">
+                    {payTotal}
+                  </Badge>
+                )}
+              </CardTitle>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <Input
+                    value={paySearchInput}
+                    onChange={(e) => setPaySearchInput(e.target.value)}
+                    placeholder="Search receipt # or month..."
+                    className="h-8 pl-8 text-xs w-full sm:w-52"
+                  />
+                </div>
+                <Select
+                  value={payMode}
+                  onValueChange={(val: 'all' | 'cash' | 'upi' | 'bank') => {
+                    setPayMode(val);
+                    setPayPage(1);
+                  }}
+                >
+                  <SelectTrigger className="h-8 text-xs w-full sm:w-32">
+                    <SelectValue placeholder="Mode" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Modes</SelectItem>
+                    <SelectItem value="upi">UPI</SelectItem>
+                    <SelectItem value="cash">Cash</SelectItem>
+                    <SelectItem value="bank">Bank</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
           </CardHeader>
           <CardContent>
-            {payments.length === 0 ? (
+            {paymentsQuery.isLoading ? (
+              <InlineSkeletonList rows={4} />
+            ) : paymentsQuery.isError ? (
+              <div className="text-center py-6 text-sm text-destructive space-y-2">
+                <p>Failed to load payment receipts.</p>
+                <Button size="sm" variant="outline" onClick={() => paymentsQuery.refetch()}>
+                  Retry
+                </Button>
+              </div>
+            ) : payments.length === 0 ? (
               <div className="text-center py-8 text-muted-foreground">No payments recorded yet</div>
             ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Payment Date</TableHead>
-                      <TableHead>Receipt No</TableHead>
-                      <TableHead>Fee Month</TableHead>
-                      <TableHead>Amount Paid</TableHead>
-                      <TableHead>Payment Mode</TableHead>
-                      <TableHead className="text-right">Receipt Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {payments.map((p) => (
-                      <TableRow key={p.id}>
-                        <TableCell className="text-foreground">{format(parseISO(p.payment_date), 'dd MMM yyyy')}</TableCell>
-                        <TableCell className="text-foreground font-mono text-xs font-semibold">{p.receipt_no}</TableCell>
-                        <TableCell className="text-foreground">{p.month}</TableCell>
-                        <TableCell className="text-foreground font-bold font-mono">₹{Number(p.amount).toLocaleString('en-IN')}</TableCell>
-                        <TableCell className="text-foreground uppercase text-xs font-mono">{p.payment_mode}</TableCell>
-                        <TableCell>
-                          <div className="flex items-center justify-end gap-1.5">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 px-2.5 text-xs gap-1 hover:bg-purple-500/10 hover:text-purple-600 hover:border-purple-300"
-                              onClick={() => {
-                                setPreviewReceiptNo(p.receipt_no);
-                                setShowReceiptModal(true);
-                              }}
-                              title="Preview Official Receipt"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>View</span>
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 px-2 text-xs gap-1"
-                              onClick={() => downloadFor(p)}
-                              title="Download PDF Receipt"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span className="hidden sm:inline">PDF</span>
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 w-7 p-0"
-                              onClick={() => printFor(p)}
-                              title="Print Receipt"
-                            >
-                              <Printer className="w-3.5 h-3.5" />
-                            </Button>
-                          </div>
-                        </TableCell>
+              <>
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Payment Date</TableHead>
+                        <TableHead>Receipt No</TableHead>
+                        <TableHead>Fee Month</TableHead>
+                        <TableHead>Amount Paid</TableHead>
+                        <TableHead>Payment Mode</TableHead>
+                        <TableHead className="text-right">Receipt Actions</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                    </TableHeader>
+                    <TableBody>
+                      {payments.map((p) => (
+                        <TableRow key={p._id}>
+                          <TableCell className="text-foreground">{formatDateDMY(p.paymentDate, '-')}</TableCell>
+                          <TableCell className="text-foreground font-mono text-xs font-semibold">{p.receiptNo}</TableCell>
+                          <TableCell className="text-foreground">{p.month}</TableCell>
+                          <TableCell className="text-foreground font-bold font-mono">
+                            ₹{Number(p.amount || 0).toLocaleString('en-IN')}
+                          </TableCell>
+                          <TableCell className="text-foreground uppercase text-xs font-mono">{p.paymentMode}</TableCell>
+                          <TableCell>
+                            <div className="flex items-center justify-end gap-1.5">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 px-2.5 text-xs gap-1 hover:bg-purple-500/10 hover:text-purple-600 hover:border-purple-300"
+                                onClick={() => {
+                                  setPreviewReceiptNo(p.receiptNo);
+                                  setShowReceiptModal(true);
+                                }}
+                                title="Preview Official Receipt"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>View</span>
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2 text-xs gap-1"
+                                onClick={() => downloadFor(p)}
+                                title="Download PDF Receipt"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span className="hidden sm:inline">PDF</span>
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 w-7 p-0"
+                                onClick={() => printFor(p)}
+                                title="Print Receipt"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+
+                {payTotalPages > 1 && (
+                  <div className="flex items-center justify-between pt-4 text-xs text-muted-foreground">
+                    <span>
+                      Page {payPage} of {payTotalPages}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2"
+                        disabled={payPage <= 1 || paymentsQuery.isFetching}
+                        onClick={() => setPayPage((p) => Math.max(1, p - 1))}
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2"
+                        disabled={payPage >= payTotalPages || paymentsQuery.isFetching}
+                        onClick={() => setPayPage((p) => Math.min(payTotalPages, p + 1))}
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </CardContent>
         </Card>
@@ -591,10 +857,14 @@ export default function FeeHistory() {
             </div>
           </CardHeader>
           <CardContent>
-            {deposits.length === 0 && inlineDepositPaid === 0 ? (
+            {summaryQuery.isLoading ? (
+              <InlineSkeletonList rows={2} />
+            ) : deposits.length === 0 && (summary?.inlineDepositPaid ?? 0) === 0 ? (
               <div className="text-center py-8 text-muted-foreground">
                 <p>No separate security deposit records recorded.</p>
-                <p className="text-xs pt-1">Required refundable deposit: ₹{securityDepositRequired.toLocaleString('en-IN')}</p>
+                <p className="text-xs pt-1">
+                  Required refundable deposit: ₹{(summary?.securityDepositRequired ?? 0).toLocaleString('en-IN')}
+                </p>
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -614,7 +884,7 @@ export default function FeeHistory() {
                     {deposits.map((d) => (
                       <TableRow key={d.id}>
                         <TableCell className="text-foreground">
-                          {d.collected_date ? format(parseISO(d.collected_date), 'dd MMM yyyy') : 'Pending'}
+                          {d.collected_date ? formatDateDMY(d.collected_date, 'Pending') : 'Pending'}
                         </TableCell>
                         <TableCell className="text-foreground font-mono text-xs font-semibold">
                           {d.receipt_no || `SD-${student?.username || 'DEP'}`}
@@ -623,14 +893,20 @@ export default function FeeHistory() {
                         <TableCell className="text-foreground font-bold font-mono text-teal-700">
                           ₹{(d.status === 'collected' ? d.amount : d.paid_amount).toLocaleString('en-IN')}
                         </TableCell>
-                        <TableCell className="text-foreground uppercase text-xs font-mono">{d.payment_mode || 'CASH'}</TableCell>
+                        <TableCell className="text-foreground uppercase text-xs font-mono">
+                          {d.payment_mode || 'CASH'}
+                        </TableCell>
                         <TableCell>
                           {d.status === 'collected' ? (
-                            <Badge className="bg-emerald-500/20 text-emerald-600 border-emerald-500/30">Fully Settled</Badge>
+                            <Badge className="bg-emerald-500/20 text-emerald-600 border-emerald-500/30">
+                              Fully Settled
+                            </Badge>
                           ) : d.status === 'pending' ? (
                             <Badge variant="destructive">Pending</Badge>
                           ) : (
-                            <Badge className="bg-amber-500/20 text-amber-600 border-amber-500/30">Partially Paid</Badge>
+                            <Badge className="bg-amber-500/20 text-amber-600 border-amber-500/30">
+                              Partially Paid
+                            </Badge>
                           )}
                         </TableCell>
                         <TableCell>
@@ -666,11 +942,15 @@ export default function FeeHistory() {
         </Card>
       </div>
 
-      <HostelFeeReceiptModal
-        open={showReceiptModal}
-        onOpenChange={setShowReceiptModal}
-        receiptNo={previewReceiptNo}
-      />
+      {showReceiptModal && (
+        <Suspense fallback={null}>
+          <HostelFeeReceiptModal
+            open={showReceiptModal}
+            onOpenChange={setShowReceiptModal}
+            receiptNo={previewReceiptNo}
+          />
+        </Suspense>
+      )}
     </DashboardLayout>
   );
 }

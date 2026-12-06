@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { api, getSocket } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -10,7 +11,7 @@ import {
 } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Bell, AlertTriangle, Info, CheckCircle } from 'lucide-react';
-import { format } from 'date-fns';
+import { formatDateTimeSafe } from '@/utils/dateUtils';
 
 interface Notification {
   id: string;
@@ -32,37 +33,33 @@ interface BackendNotification {
 
 export function NotificationBell() {
   const { user } = useAuth();
-  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const qc = useQueryClient();
   const [open, setOpen] = useState(false);
 
-  const fetchNotifications = useCallback(async () => {
-    if (!user) return;
+  const queryKey = useMemo(() => ['notifications', user?.id, user?.organizationId], [user?.id, user?.organizationId]);
 
-    try {
+  const { data: notifications = [] } = useQuery<Notification[]>({
+    queryKey,
+    queryFn: async () => {
       const response = await api.get('/notifications');
-      if (response.data?.success) {
-        const items: BackendNotification[] = Array.isArray(response.data.data) ? response.data.data : [];
-        const mapped = items.map((n) => ({
-          id: n._id,
-          title: n.title,
-          message: n.message,
-          type: n.type || 'info',
-          is_read: n.isRead,
-          created_at: n.createdAt,
-        }));
-        setNotifications(mapped);
-      }
-    } catch (err) {
-      console.error('Unexpected error:', err);
-      setNotifications([]);
-    }
-  }, [user]);
+      if (!response.data?.success) return [];
+      const items: BackendNotification[] = Array.isArray(response.data.data) ? response.data.data : [];
+      return items.map((n) => ({
+        id: n._id,
+        title: n.title,
+        message: n.message,
+        type: n.type || 'info',
+        is_read: n.isRead,
+        created_at: n.createdAt,
+      }));
+    },
+    enabled: Boolean(user),
+    staleTime: 30 * 1000,
+    gcTime: 5 * 60 * 1000,
+    retry: 1,
+  });
 
-  useEffect(() => {
-    fetchNotifications();
-  }, [fetchNotifications]);
-
-  // Real-time subscription using Socket.io
+  // Real-time subscription using Socket.io updates query cache directly
   useEffect(() => {
     if (!user) return;
 
@@ -77,7 +74,7 @@ export function NotificationBell() {
         is_read: notification.isRead,
         created_at: notification.createdAt,
       };
-      setNotifications(prev => [newNotif, ...prev]);
+      qc.setQueryData<Notification[]>(queryKey, (prev = []) => [newNotif, ...prev]);
     };
 
     socket.on('notification', handleNewNotification);
@@ -85,36 +82,32 @@ export function NotificationBell() {
     return () => {
       socket.off('notification', handleNewNotification);
     };
-  }, [user]);
+  }, [user, qc, queryKey]);
 
   const markAsRead = useCallback(async (id: string) => {
-    // Optimistic update — no refetch needed
-    setNotifications(prev =>
-      prev.map(n => n.id === id ? { ...n, is_read: true } : n)
+    qc.setQueryData<Notification[]>(queryKey, (prev = []) =>
+      prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
     );
     try {
       await api.put(`/notifications/${id}/read`);
     } catch (err) {
-      // Rollback on failure
-      setNotifications(prev =>
-        prev.map(n => n.id === id ? { ...n, is_read: false } : n)
+      qc.setQueryData<Notification[]>(queryKey, (prev = []) =>
+        prev.map((n) => (n.id === id ? { ...n, is_read: false } : n))
       );
       console.error('Error marking read:', err);
     }
-  }, []);
+  }, [qc, queryKey]);
 
   const markAllAsRead = useCallback(async () => {
     if (!user) return;
-    // Optimistic update — no refetch needed
-    setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
+    qc.setQueryData<Notification[]>(queryKey, (prev = []) => prev.map((n) => ({ ...n, is_read: true })));
     try {
       await api.put('/notifications/read-all');
     } catch (err) {
-      // Rollback: refetch to get true state
-      fetchNotifications();
+      qc.invalidateQueries({ queryKey });
       console.error('Error marking all read:', err);
     }
-  }, [user, fetchNotifications]);
+  }, [user, qc, queryKey]);
 
   const getTypeIcon = useMemo(() => (type: string) => {
     switch (type) {
@@ -129,12 +122,12 @@ export function NotificationBell() {
     }
   }, []);
 
-  const unreadCount = useMemo(() => notifications.filter(n => !n.is_read).length, [notifications]);
+  const unreadCount = useMemo(() => notifications.filter((n) => !n.is_read).length, [notifications]);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" className="relative">
+        <Button variant="ghost" size="icon" className="relative" aria-label="Notifications">
           <Bell className="w-5 h-5" />
           {unreadCount > 0 && (
             <Badge
@@ -190,7 +183,7 @@ export function NotificationBell() {
                         {notification.message}
                       </p>
                       <p className="text-xs text-muted-foreground mt-1">
-                        {format(new Date(notification.created_at), 'MMM dd, HH:mm')}
+                        {formatDateTimeSafe(notification.created_at, 'Recent')}
                       </p>
                     </div>
                   </div>

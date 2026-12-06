@@ -4,10 +4,12 @@ import { useNavigate } from 'react-router-dom';
 import { HostelSelector } from './HostelSelector';
 import { Bell, Settings, Menu } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { Skeleton } from '@/components/ui/skeleton';
 
 interface AdminTopBarProps {
   title: string;
   subtitle?: string;
+  isTitleLoading?: boolean;
   onMenuToggle?: () => void;
   isMenuOpen?: boolean;
   showMenu?: boolean;
@@ -16,6 +18,7 @@ interface AdminTopBarProps {
 function AdminTopBarInner({
   title,
   subtitle,
+  isTitleLoading = false,
   onMenuToggle,
   isMenuOpen = false,
   showMenu = true,
@@ -38,13 +41,22 @@ function AdminTopBarInner({
           </button>
         )}
         <div className="flex flex-col min-w-0">
-          <h1 className="text-sm sm:text-lg font-bold text-foreground truncate max-w-[150px] sm:max-w-none leading-tight">
-            {title}
-          </h1>
-          {subtitle && (
-            <span className="text-[11px] sm:text-xs text-muted-foreground font-normal leading-tight">
-              {subtitle}
-            </span>
+          {isTitleLoading ? (
+            <div className="space-y-1.5 py-0.5" aria-label="Loading hostel branch">
+              <Skeleton className="h-4 sm:h-5 w-32 sm:w-44 rounded-md" />
+              {subtitle && <Skeleton className="h-3 w-24 rounded-md" />}
+            </div>
+          ) : (
+            <>
+              <h1 className="text-sm sm:text-lg font-bold text-foreground truncate max-w-[150px] sm:max-w-none leading-tight">
+                {title}
+              </h1>
+              {subtitle && (
+                <span className="text-[11px] sm:text-xs text-muted-foreground font-normal leading-tight">
+                  {subtitle}
+                </span>
+              )}
+            </>
           )}
         </div>
       </div>

@@ -1,42 +1,68 @@
-import { useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react';
 import { api } from '@/lib/api';
+import { queryClient } from '@/lib/queryClient';
+import { useAuth } from '@/hooks/useAuth';
 import { getErrorMessage } from '@/utils/errorHandling';
 import { HostelBranch, HostelContext } from './hostelContextInstance';
 
+function getCurrentAuthScope(userId?: string, orgId?: string | null): string | null {
+  if (!userId) return localStorage.getItem('current_auth_scope');
+  return `${userId}:${orgId || 'none'}`;
+}
+
+function readScopedBranches(expectedScope: string | null): HostelBranch[] {
+  try {
+    const token = localStorage.getItem('accessToken');
+    const cachedScope = localStorage.getItem('cached_hostel_scope');
+    if (!token || !expectedScope || cachedScope !== expectedScope) return [];
+    const cached = localStorage.getItem('cached_hostel_branches');
+    return cached ? JSON.parse(cached) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function HostelProvider({ children }: { children: ReactNode }) {
+  const { user, loading: authLoading } = useAuth();
+  const isStaffOrAdmin = Boolean(user && user.role !== 'student');
+  const authScope = useMemo(
+    () => (isStaffOrAdmin ? getCurrentAuthScope(user?.id, user?.organizationId) : null),
+    [isStaffOrAdmin, user?.id, user?.organizationId]
+  );
+
   const [branches, setBranches] = useState<HostelBranch[]>(() => {
-    try {
-      const cached = localStorage.getItem('cached_hostel_branches');
-      return cached ? JSON.parse(cached) : [];
-    } catch {
-      return [];
-    }
+    const initialScope = getCurrentAuthScope();
+    return readScopedBranches(initialScope);
   });
 
   const [selectedHostelId, setSelectedHostelIdState] = useState<string | null>(() => {
+    const initialScope = getCurrentAuthScope();
+    const cachedScope = localStorage.getItem('cached_hostel_scope');
+    if (!initialScope || cachedScope !== initialScope) return null;
     return sessionStorage.getItem('selectedHostelId') || localStorage.getItem('selectedHostelId') || null;
   });
 
   const [selectedHostelCode, setSelectedHostelCode] = useState<string>(() => {
+    const initialScope = getCurrentAuthScope();
+    const cachedScope = localStorage.getItem('cached_hostel_scope');
+    if (!initialScope || cachedScope !== initialScope) return '';
     const saved = sessionStorage.getItem('selectedHostel');
     if (saved) return saved;
-    try {
-      const cached = localStorage.getItem('cached_hostel_branches');
-      const parsed: HostelBranch[] = cached ? JSON.parse(cached) : [];
-      const savedId = sessionStorage.getItem('selectedHostelId') || localStorage.getItem('selectedHostelId');
-      const matched = parsed.find((b) => b._id === savedId) || parsed.find((b) => b.status === 'ACTIVE') || parsed[0];
-      return matched?.code || '';
-    } catch {
-      return '';
-    }
+    const parsed = readScopedBranches(initialScope);
+    const savedId = sessionStorage.getItem('selectedHostelId') || localStorage.getItem('selectedHostelId');
+    const matched = parsed.find((b) => b._id === savedId) || parsed.find((b) => b.status === 'ACTIVE') || parsed[0];
+    return matched?.code || '';
   });
 
   const [isLoading, setIsLoading] = useState<boolean>(() => {
-    return Boolean(localStorage.getItem('accessToken') && !sessionStorage.getItem('selectedHostel'));
+    return Boolean(localStorage.getItem('accessToken'));
   });
   const [error, setError] = useState<string | null>(null);
 
-  // Fetch branches dynamically from API
+  const fetchSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Fetch branches dynamically from API (strictly scoped to staff/admin sessions)
   const fetchBranches = useCallback(async () => {
     const token = localStorage.getItem('accessToken');
     if (!token) {
@@ -44,27 +70,53 @@ export function HostelProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    // Wait for auth context if still resolving initial profile
+    if (authLoading) return;
+
+    // Students do not use branch switching or /hostels directory
+    if (!user || user.role === 'student') {
+      setBranches([]);
+      setSelectedHostelIdState(null);
+      setSelectedHostelCode('');
+      setIsLoading(false);
+      return;
+    }
+
+    const requestSeq = ++fetchSeqRef.current;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const currentScope = getCurrentAuthScope(user.id, user.organizationId) || '';
+
     try {
       setIsLoading(true);
       setError(null);
-      const res = await api.get('/hostels');
+      const res = await api.get('/hostels', { signal: controller.signal });
+      if (requestSeq !== fetchSeqRef.current) return;
+
       if (res.data?.success && Array.isArray(res.data.data)) {
         const fetchedBranches: HostelBranch[] = res.data.data;
         setBranches(fetchedBranches);
-        localStorage.setItem('cached_hostel_branches', JSON.stringify(fetchedBranches));
 
-        // Reconcile selected hostel
+        if (currentScope) {
+          localStorage.setItem('cached_hostel_scope', currentScope);
+          localStorage.setItem('cached_hostel_branches', JSON.stringify(fetchedBranches));
+        }
+
+        // Reconcile selected hostel only against authorized fetched branches
         const storedId = sessionStorage.getItem('selectedHostelId') || localStorage.getItem('selectedHostelId');
         const storedCode = sessionStorage.getItem('selectedHostel');
 
         let matched = fetchedBranches.find((b) => b._id === storedId);
+        if (!matched && user.activeHostelId) {
+          matched = fetchedBranches.find((b) => b._id === user.activeHostelId);
+        }
         if (!matched && storedCode) {
           matched = fetchedBranches.find(
             (b) => b.code.toUpperCase() === storedCode.toUpperCase() || b.name.toLowerCase() === storedCode.toLowerCase()
           );
         }
-
-        // Fallback to first active branch or first available branch
         if (!matched && fetchedBranches.length > 0) {
           matched = fetchedBranches.find((b) => b.status === 'ACTIVE') || fetchedBranches[0];
         }
@@ -76,27 +128,57 @@ export function HostelProvider({ children }: { children: ReactNode }) {
           sessionStorage.setItem('selectedHostel', matched.code || matched.name);
           localStorage.setItem('selectedHostelId', matched._id);
         } else {
-          // Safe fallback if organization has no explicit branches returned
           setSelectedHostelIdState(null);
-          const fallbackCode = storedCode || 'MAIN';
-          setSelectedHostelCode(fallbackCode);
+          setSelectedHostelCode('');
+          sessionStorage.removeItem('selectedHostelId');
+          sessionStorage.removeItem('selectedHostel');
+          localStorage.removeItem('selectedHostelId');
         }
       }
     } catch (err: unknown) {
+      if (controller.signal.aborted || requestSeq !== fetchSeqRef.current) return;
       const msg = getErrorMessage(err, 'Failed to fetch hostel branches');
       console.warn('Could not fetch hostel branches from backend:', msg);
       setError(msg);
     } finally {
-      setIsLoading(false);
+      if (requestSeq === fetchSeqRef.current) {
+        setIsLoading(false);
+      }
     }
-  }, []);
+  }, [authLoading, user]);
 
-  // Initial load on mount and when auth token changes
+  // Reset & re-fetch when authenticated user / org changes
   useEffect(() => {
-    fetchBranches();
+    if (authLoading) return;
 
-    const handleAuthChange = () => fetchBranches();
+    if (!user || user.role === 'student') {
+      setBranches([]);
+      setSelectedHostelIdState(null);
+      setSelectedHostelCode('');
+      setIsLoading(false);
+      return;
+    }
+
+    // Clear stale tenant state immediately if cached scope belongs to another account/org
+    const cachedScope = localStorage.getItem('cached_hostel_scope');
+    if (authScope && cachedScope && cachedScope !== authScope) {
+      setBranches([]);
+      setSelectedHostelIdState(null);
+      setSelectedHostelCode('');
+      sessionStorage.removeItem('selectedHostelId');
+      sessionStorage.removeItem('selectedHostel');
+      localStorage.removeItem('selectedHostelId');
+      localStorage.removeItem('cached_hostel_branches');
+      localStorage.removeItem('cached_hostel_scope');
+    }
+
+    fetchBranches();
+  }, [authLoading, user, authScope, fetchBranches]);
+
+  useEffect(() => {
     const handleAuthLogout = () => {
+      abortControllerRef.current?.abort();
+      fetchSeqRef.current++;
       setBranches([]);
       setSelectedHostelIdState(null);
       setSelectedHostelCode('');
@@ -104,18 +186,15 @@ export function HostelProvider({ children }: { children: ReactNode }) {
       setIsLoading(false);
     };
 
-    window.addEventListener('storage', handleAuthChange);
-    window.addEventListener('auth:login_success', handleAuthChange);
     window.addEventListener('auth:logout', handleAuthLogout);
     window.addEventListener('auth:unauthorized', handleAuthLogout);
 
     return () => {
-      window.removeEventListener('storage', handleAuthChange);
-      window.removeEventListener('auth:login_success', handleAuthChange);
+      abortControllerRef.current?.abort();
       window.removeEventListener('auth:logout', handleAuthLogout);
       window.removeEventListener('auth:unauthorized', handleAuthLogout);
     };
-  }, [fetchBranches]);
+  }, []);
 
   // Set by canonical branch ID
   const setSelectedHostelId = useCallback((id: string) => {
@@ -129,32 +208,29 @@ export function HostelProvider({ children }: { children: ReactNode }) {
       setSelectedHostelCode(code);
       sessionStorage.setItem('selectedHostel', code);
     }
+    // Invalidate branch-scoped admin queries so stale previous-branch metrics never overwrite the new branch
+    queryClient.invalidateQueries({ queryKey: ['adminDashboard'] });
   }, [branches]);
 
   // Set by code / name or ID (backward-compatible)
   const setSelectedHostel = useCallback((identifier: string) => {
     const clean = identifier.trim();
-    // Try matching by ID first
     let branch = branches.find((b) => b._id === clean);
     if (!branch) {
-      // Try matching by code (e.g. 'Q2', 'Q2.0', 'Q2.1')
       branch = branches.find((b) => b.code.toUpperCase() === clean.toUpperCase());
     }
     if (!branch) {
-      // Try matching by name
       branch = branches.find((b) => b.name.toLowerCase() === clean.toLowerCase());
     }
 
     if (branch) {
       setSelectedHostelId(branch._id);
     } else {
-      // Fallback for temporary local state
       setSelectedHostelCode(clean);
       sessionStorage.setItem('selectedHostel', clean);
     }
   }, [branches, setSelectedHostelId]);
 
-  // Compute active branch object
   const currentBranch = useMemo(() => {
     if (!selectedHostelId) {
       if (!selectedHostelCode) return null;
@@ -169,13 +245,13 @@ export function HostelProvider({ children }: { children: ReactNode }) {
       selectedHostel: currentBranch?.code || selectedHostelCode || '',
       currentBranch,
       branches,
-      isLoading,
+      isLoading: authLoading || isLoading,
       error,
       refetchBranches: fetchBranches,
       setSelectedHostelId,
       setSelectedHostel,
     }),
-    [selectedHostelId, selectedHostelCode, currentBranch, branches, isLoading, error, fetchBranches, setSelectedHostelId, setSelectedHostel]
+    [selectedHostelId, selectedHostelCode, currentBranch, branches, authLoading, isLoading, error, fetchBranches, setSelectedHostelId, setSelectedHostel]
   );
 
   return (
@@ -184,4 +260,3 @@ export function HostelProvider({ children }: { children: ReactNode }) {
     </HostelContext.Provider>
   );
 }
-

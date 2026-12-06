@@ -3,7 +3,8 @@ import { Toaster } from "@/components/ui/toaster";
 import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { queryClient } from "@/lib/queryClient";
 import { BrowserRouter, Routes, Route, Outlet, Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useHostel } from "@/contexts/HostelContext";
@@ -13,6 +14,7 @@ import { ProtectedAdminRoute } from "@/components/auth/ProtectedAdminRoute";
 import { AdminLayout } from "@/components/admin/AdminLayout";
 import ScrollToTop from "@/components/ScrollToTop";
 import { GlobalErrorBoundary } from "@/components/common/GlobalErrorBoundary";
+import { PageErrorBoundary } from "@/components/common/PageErrorBoundary";
 import { OfflineBanner } from "@/components/common/OfflineBanner";
 
 function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
@@ -94,17 +96,6 @@ const PlatformReports = lazy(() => import("./pages/super-admin/PlatformReports")
 const PlatformSettings = lazy(() => import("./pages/super-admin/PlatformSettings"));
 const VerifyReceiptPage = lazy(() => import("./pages/verify/VerifyReceiptPage"));
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 60 * 1000,
-      gcTime: 5 * 60 * 1000,
-      refetchOnWindowFocus: false,
-      retry: 1,
-    },
-  },
-});
-
 const adminTitles: Record<string, string> = {
   "/admin/dashboard": "",
   "/admin/analytics": "Analytics",
@@ -146,26 +137,35 @@ import { ProtectedSuperAdminRoute } from "@/components/auth/ProtectedSuperAdminR
 import { SuperAdminLayout } from "@/components/super-admin/SuperAdminLayout";
 
 function StudentShell() {
+  const location = useLocation();
   return (
     <ProtectedStudentRoute>
-      <Outlet />
+      <PageErrorBoundary key={location.pathname} pageName="Student Portal">
+        <Outlet />
+      </PageErrorBoundary>
     </ProtectedStudentRoute>
   );
 }
 
 function AdminShell() {
   const location = useLocation();
-  const { selectedHostel } = useHostel();
+  const { selectedHostel, currentBranch, isLoading: hostelLoading } = useHostel();
   const isDashboard = location.pathname === "/admin/dashboard";
-  const title = isDashboard 
-    ? `${selectedHostel || 'Q2'} Hostel` 
+  const isTitleLoading = isDashboard && hostelLoading && !currentBranch;
+  const resolvedBranchTitle = currentBranch
+    ? (currentBranch.name?.trim() || currentBranch.code || "Branch name not configured")
+    : (selectedHostel || "Branch not assigned");
+  const title = isDashboard
+    ? resolvedBranchTitle
     : (adminTitles[location.pathname] ?? "Admin Panel");
   const subtitle = isDashboard ? "Manager Dashboard" : undefined;
 
   return (
     <ProtectedAdminRoute>
-      <AdminLayout title={title} subtitle={subtitle}>
-        <Outlet />
+      <AdminLayout title={title} subtitle={subtitle} isTitleLoading={isTitleLoading}>
+        <PageErrorBoundary key={location.pathname} pageName="Admin Portal">
+          <Outlet />
+        </PageErrorBoundary>
       </AdminLayout>
     </ProtectedAdminRoute>
   );
@@ -178,7 +178,9 @@ function SuperAdminShell() {
   return (
     <ProtectedSuperAdminRoute>
       <SuperAdminLayout title={title}>
-        <Outlet />
+        <PageErrorBoundary key={location.pathname} pageName="Super Admin Portal">
+          <Outlet />
+        </PageErrorBoundary>
       </SuperAdminLayout>
     </ProtectedSuperAdminRoute>
   );

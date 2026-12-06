@@ -3,6 +3,7 @@ import { useEffect, useState, useCallback, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { useAuth } from '@/hooks/useAuth';
+import { useStudentProfile } from '@/hooks/useStudentProfile';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -37,7 +38,8 @@ const ACCEPTED_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf
 const MAX_SIZE = 1024 * 1024; // 1 MB
 
 export default function MessOff() {
-  const { user, loading, isAdmin } = useAuth();
+  const { user, profile, loading, isAdmin } = useAuth();
+  const { data: studentProfile } = useStudentProfile();
   const navigate = useNavigate();
   const [leavingDate, setLeavingDate] = useState<Date>();
   const [returnDate, setReturnDate] = useState<Date>();
@@ -45,7 +47,7 @@ export default function MessOff() {
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
-  const [studentHostel, setStudentHostel] = useState<'Q2' | 'Q2.0' | 'Q2.1' | null>(null);
+  const studentHostel = studentProfile?.hostel ?? profile?.hostel ?? null;
   const [historyOpen, setHistoryOpen] = useState(false);
 
   useEffect(() => {
@@ -55,14 +57,7 @@ export default function MessOff() {
 
   const fetchAll = useCallback(async () => {
     try {
-      const [studentRes, requestsRes] = await Promise.all([
-        api.get('/students/me').catch(e => e.response),
-        api.get('/mess-requests')
-      ]);
-
-      if (studentRes?.data?.success) {
-        setStudentHostel(studentRes.data.data.hostel);
-      }
+      const requestsRes = await api.get('/mess-requests');
       
       if (requestsRes?.data?.success) {
         setRequests((requestsRes.data.data as Array<{ _id: string; leavingDate: string; returnDate: string; reason: string | null; status: string; adminMessage: string | null; documentUrl: string | null; documentName: string | null; createdAt: string; approvedDate: string | null }>).map((r) => ({

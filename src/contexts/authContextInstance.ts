@@ -9,6 +9,15 @@ export interface User {
   role: 'super_admin' | 'admin' | 'student' | 'warden' | string;
   isSuperAdmin?: boolean;
   isAdmin?: boolean;
+  organizationId?: string | null;
+  organizationName?: string | null;
+  activeHostelId?: string | null;
+}
+
+export interface PolicyStatusSummary {
+  allAccepted: boolean;
+  notReadyBypass?: boolean;
+  pendingCount?: number;
 }
 
 export interface Profile {
@@ -21,6 +30,8 @@ export interface Profile {
   room_no?: string | null;
   fees?: number | null;
   hostel?: string | null;
+  hostelId?: string | null;
+  organizationId?: string | null;
 }
 
 export interface AuthActionError extends Error {
@@ -63,6 +74,7 @@ export interface AuthContextType {
   isSuperAdmin: boolean;
   isPrimaryAdmin: boolean;
   profile: Profile | null;
+  policyStatus: PolicyStatusSummary | null;
   features: Record<string, boolean>;
   hasFeature: (featureKey: string) => boolean;
   signIn: (

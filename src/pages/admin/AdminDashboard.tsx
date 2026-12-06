@@ -64,7 +64,7 @@ interface RecentSuggestion {
 
 export default function AdminDashboard() {
   const { user, profile, isAdmin } = useAuth();
-  const { selectedHostel } = useHostel();
+  const { selectedHostel, currentBranch, isLoading: hostelLoading } = useHostel();
   const navigate = useNavigate();
 
   const { data: dashboardData, isLoading, isError, refetch } = useQuery({
@@ -161,7 +161,9 @@ export default function AdminDashboard() {
               Welcome back, <span className="text-red-500 font-extrabold">{managerName}</span>! 👋
             </h1>
             <p className="text-[11px] sm:text-xs md:text-sm text-zinc-400 mt-0.5 truncate">
-              Manager, {selectedHostel || 'Hosteliq'} Hostel
+              {hostelLoading && !currentBranch
+                ? 'Loading branch details...'
+                : `Manager, ${currentBranch?.name?.trim() || selectedHostel || 'Branch not configured'}`}
             </p>
             <p className="text-[9px] sm:text-[11px] md:text-xs text-zinc-500 italic mt-1 line-clamp-1 sm:line-clamp-none">
               “A well-managed hostel builds brighter futures.”

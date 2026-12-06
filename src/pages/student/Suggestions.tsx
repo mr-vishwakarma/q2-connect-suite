@@ -3,6 +3,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { useAuth } from '@/hooks/useAuth';
+import { useStudentProfile } from '@/hooks/useStudentProfile';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -24,13 +25,14 @@ interface Suggestion {
 }
 
 export default function Suggestions() {
-  const { user, loading, isAdmin } = useAuth();
+  const { user, profile, loading, isAdmin } = useAuth();
+  const { data: studentProfile } = useStudentProfile();
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
-  const [studentHostel, setStudentHostel] = useState<'Q2' | 'Q2.0' | 'Q2.1' | null>(null);
+  const studentHostel = studentProfile?.hostel ?? profile?.hostel ?? null;
 
   useEffect(() => {
     if (!loading && !user) {
@@ -43,14 +45,7 @@ export default function Suggestions() {
 
   const fetchAll = useCallback(async () => {
     try {
-      const [studentRes, suggestionsRes] = await Promise.all([
-        api.get('/students/me').catch(e => e.response),
-        api.get('/suggestions')
-      ]);
-
-      if (studentRes?.data?.success) {
-        setStudentHostel(studentRes.data.data.hostel);
-      }
+      const suggestionsRes = await api.get('/suggestions');
       
       if (suggestionsRes?.data?.success) {
         setSuggestions((suggestionsRes.data.data as Array<{ _id: string; title: string; description: string; status: string; createdAt: string }>).map((s) => ({

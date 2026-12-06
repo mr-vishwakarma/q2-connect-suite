@@ -9,6 +9,8 @@ import { api } from '@/lib/api';
 import { toast } from 'react-toastify';
 import { Loader2, Camera, User, Mail, Phone, Home, Calendar, LogOut, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
+import { useStudentProfile } from '@/hooks/useStudentProfile';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 
 import { uploadMedia } from '@/utils/uploadService';
@@ -19,8 +21,9 @@ import { getErrorMessage } from '@/utils/errorHandling';
 
 export default function Profile() {
   const { profile: authProfile, refreshProfile, signOut } = useAuth();
+  const queryClient = useQueryClient();
+  const { data: student, isLoading: loading } = useStudentProfile();
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -44,38 +47,25 @@ export default function Profile() {
   });
 
   useEffect(() => {
-    const fetchProfile = async () => {
-      try {
-        const response = await api.get('/students/me');
-        if (response.data?.success && response.data.data) {
-          const student = response.data.data;
-          setFormData({
-            name: student.name || '',
-            username: student.username || '',
-            email: student.email || '',
-            phone: student.phone || '',
-            parentPhone: student.parentPhone || '',
-            roomNo: student.roomNo || '',
-            hostel: student.hostel || '',
-            fees: student.fees || 0,
-            startDate: student.startDate ? new Date(student.startDate).toISOString().split('T')[0] : '',
-            validDate: student.validDate ? new Date(student.validDate).toISOString().split('T')[0] : '',
-            address: student.address || '',
-            dob: student.dob ? new Date(student.dob).toISOString().split('T')[0] : '',
-            studentCode: student.studentCode || '',
-            profilePhoto: student.profilePhoto || '',
-            profilePhotoFileId: student.profilePhotoFileId || '',
-          });
-        }
-      } catch (error) {
-        console.error('Error fetching profile:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchProfile();
-  }, []);
+    if (!student) return;
+    setFormData({
+      name: student.name || '',
+      username: student.username || '',
+      email: student.email || '',
+      phone: student.phone || '',
+      parentPhone: student.parentPhone || '',
+      roomNo: student.roomNo || '',
+      hostel: student.hostel || '',
+      fees: student.fees || 0,
+      startDate: student.startDate ? new Date(student.startDate).toISOString().split('T')[0] : '',
+      validDate: student.validDate ? new Date(student.validDate).toISOString().split('T')[0] : '',
+      address: student.address || '',
+      dob: student.dob ? new Date(student.dob).toISOString().split('T')[0] : '',
+      studentCode: student.studentCode || '',
+      profilePhoto: student.profilePhoto || '',
+      profilePhotoFileId: student.profilePhotoFileId || '',
+    });
+  }, [student]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
@@ -86,7 +76,10 @@ export default function Profile() {
     setSaving(true);
     try {
       await api.put('/students/profile', formData);
-      await refreshProfile();
+      await Promise.all([
+        refreshProfile(),
+        queryClient.invalidateQueries({ queryKey: ['student-me'] }),
+      ]);
       toast.success('Profile updated successfully!');
     } catch (error: unknown) {
       toast.error(getErrorMessage(error, 'Failed to update profile'));
@@ -114,7 +107,10 @@ export default function Profile() {
 
       // Auto-save the photo update
       await api.put('/students/profile', { ...formData, profilePhoto: url, profilePhotoFileId: fileId });
-      await refreshProfile();
+      await Promise.all([
+        refreshProfile(),
+        queryClient.invalidateQueries({ queryKey: ['student-me'] }),
+      ]);
       toast.success('Profile photo updated!');
     } catch (error: unknown) {
       toast.error(getErrorMessage(error, 'Failed to upload photo'));
