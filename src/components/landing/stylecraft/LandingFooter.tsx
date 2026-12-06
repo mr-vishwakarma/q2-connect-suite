@@ -1,0 +1,199 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Separator } from '@/components/ui/separator';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+
+export function LandingFooter() {
+  const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | null>(null);
+
+  const handleSectionScroll = (e: React.MouseEvent<HTMLAnchorElement>, id: string) => {
+    const el = document.getElementById(id);
+    if (el) {
+      e.preventDefault();
+      const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+    }
+  };
+
+  return (
+    <footer className="w-full bg-white border-t border-slate-200/80 text-slate-600">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-12 sm:py-16">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-8 lg:gap-10">
+          {/* Column 1: Brand */}
+          <div className="col-span-2 sm:col-span-3 lg:col-span-1 space-y-3">
+            <Link to="/" className="inline-flex items-center gap-2.5 group" aria-label="Hostel IQ Home">
+              <img
+                src="/hosteliq-logo.png"
+                alt="Hostel IQ Logo"
+                width={36}
+                height={36}
+                loading="lazy"
+                decoding="async"
+                className="h-9 w-auto object-contain"
+              />
+              <span className="font-extrabold text-lg text-slate-950 tracking-tight">
+                Hostel IQ
+              </span>
+            </Link>
+            <p className="text-xs text-slate-500 leading-relaxed max-w-xs">
+              A simpler way to manage hostel life.
+            </p>
+          </div>
+
+          {/* Column 2: Platform */}
+          <div className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-950">
+              Platform
+            </h3>
+            <ul className="space-y-2 text-xs">
+              <li>
+                <a
+                  href="#platform"
+                  onClick={(e) => handleSectionScroll(e, 'platform')}
+                  className="hover:text-slate-950 transition-colors"
+                >
+                  Platform
+                </a>
+              </li>
+              <li>
+                <a
+                  href="#features"
+                  onClick={(e) => handleSectionScroll(e, 'features')}
+                  className="hover:text-slate-950 transition-colors"
+                >
+                  Features
+                </a>
+              </li>
+            </ul>
+          </div>
+
+          {/* Column 3: Company */}
+          <div className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-950">
+              Company
+            </h3>
+            <ul className="space-y-2 text-xs">
+              <li>
+                <a
+                  href="#about"
+                  onClick={(e) => handleSectionScroll(e, 'about')}
+                  className="hover:text-slate-950 transition-colors"
+                >
+                  About
+                </a>
+              </li>
+              <li>
+                <Link to="/connect" className="hover:text-slate-950 transition-colors">
+                  Connect With Us
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          {/* Column 4: Account */}
+          <div className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-950">
+              Account
+            </h3>
+            <ul className="space-y-2 text-xs">
+              <li>
+                <Link to="/login" className="hover:text-slate-950 transition-colors">
+                  Login
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          {/* Column 5: Legal */}
+          <div className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-950">
+              Legal
+            </h3>
+            <ul className="space-y-2 text-xs">
+              <li>
+                <button
+                  type="button"
+                  onClick={() => setLegalModal('privacy')}
+                  className="hover:text-slate-950 transition-colors text-left"
+                >
+                  Privacy Policy
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => setLegalModal('terms')}
+                  className="hover:text-slate-950 transition-colors text-left"
+                >
+                  Terms &amp; Conditions
+                </button>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <Separator className="my-8 bg-slate-200/80" />
+
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-500">
+          <p>&copy; {new Date().getFullYear()} Hosteliq. All rights reserved.</p>
+          <a
+            href="mailto:support@mrvishwakarma.in"
+            className="hover:text-slate-900 transition-colors"
+          >
+            support@mrvishwakarma.in
+          </a>
+        </div>
+      </div>
+
+      {/* Concise Legal Summary Modal */}
+      <Dialog
+        open={legalModal !== null}
+        onOpenChange={(open) => {
+          if (!open) setLegalModal(null);
+        }}
+      >
+        <DialogContent className="bg-white border border-slate-200 text-slate-800 max-w-lg rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-slate-950 text-lg">
+              {legalModal === 'terms' ? 'Hostel IQ Terms & Conditions' : 'Hostel IQ Privacy Policy'}
+            </DialogTitle>
+            <DialogDescription className="text-slate-500 text-xs">
+              {legalModal === 'terms'
+                ? 'Platform onboarding and workspace evaluation terms'
+                : 'How Hosteliq protects enquiry and account information'}
+            </DialogDescription>
+          </DialogHeader>
+          {legalModal === 'terms' ? (
+            <div className="space-y-3 text-xs text-slate-600 leading-relaxed">
+              <p>
+                Submitting an enquiry via Connect With Us initiates a consultative onboarding discussion with the Hosteliq team. No paid subscription is created until an authorized administrator completes tenant setup.
+              </p>
+              <p>
+                Tenant workspaces, resident data isolation, and feature entitlements are governed by your organization&apos;s activated Hosteliq subscription plan.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3 text-xs text-slate-600 leading-relaxed">
+              <p>
+                We collect contact details submitted through our enquiry forms solely to respond to onboarding requests and assist with configuring your Hosteliq workspace.
+              </p>
+              <p>
+                For privacy or data removal inquiries, reach out to{' '}
+                <a href="mailto:support@mrvishwakarma.in" className="text-[#E8503A] underline">
+                  support@mrvishwakarma.in
+                </a>
+                .
+              </p>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </footer>
+  );
+}

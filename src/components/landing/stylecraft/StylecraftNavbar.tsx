@@ -22,10 +22,19 @@ export function StylecraftNavbar({ onConnect }: StylecraftNavbarProps) {
 
   const navLinks = [
     { label: 'Platform', href: '#platform' },
-    { label: 'Solutions', href: '#solutions' },
     { label: 'Features', href: '#features' },
     { label: 'About', href: '#about' },
   ];
+
+  const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    const id = href.replace('#', '');
+    const target = document.getElementById(id);
+    if (target) {
+      e.preventDefault();
+      const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      target.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+    }
+  };
 
   return (
     <header className="relative w-full z-30 select-none">
@@ -102,15 +111,16 @@ export function StylecraftNavbar({ onConnect }: StylecraftNavbarProps) {
         */}
         <div className="justify-self-center flex items-center px-1 xs:px-2">
           <nav
-            className="grid grid-cols-4 items-center gap-1 xs:gap-1.5 sm:gap-3 md:gap-4 bg-black/50 backdrop-blur-md border border-white/10 rounded-full px-3 xs:px-4 sm:px-6 lg:px-8 py-1.5 xs:py-2 sm:py-2.5 shadow-[0_4px_24px_rgba(0,0,0,0.3)]"
-            style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}
+            className="grid grid-cols-3 items-center gap-1.5 xs:gap-2 sm:gap-4 md:gap-6 bg-black/50 backdrop-blur-md border border-white/10 rounded-full px-3.5 xs:px-5 sm:px-7 lg:px-9 py-1.5 xs:py-2 sm:py-2.5 shadow-[0_4px_24px_rgba(0,0,0,0.3)]"
+            style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}
             aria-label="Main Navigation"
           >
             {navLinks.map((item) => (
               <a
                 key={item.label}
                 href={item.href}
-                className="text-white/85 hover:text-white text-[11px] xs:text-[12px] sm:text-xs lg:text-sm font-semibold tracking-normal sm:tracking-wide transition-colors duration-200 py-0.5 sm:py-1 px-1.5 xs:px-2 sm:px-3.5 lg:px-4 text-center whitespace-nowrap hover:drop-shadow-[0_2px_8px_rgba(255,255,255,0.35)]"
+                onClick={(e) => handleAnchorClick(e, item.href)}
+                className="text-white/85 hover:text-white text-[11px] xs:text-[12px] sm:text-xs lg:text-sm font-semibold tracking-normal sm:tracking-wide transition-colors duration-200 py-0.5 sm:py-1 px-2 xs:px-2.5 sm:px-4 lg:px-5 text-center whitespace-nowrap hover:drop-shadow-[0_2px_8px_rgba(255,255,255,0.35)]"
               >
                 {item.label}
               </a>
