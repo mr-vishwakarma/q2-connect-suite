@@ -65,6 +65,14 @@ function initScheduledWorker() {
     scheduledWorker = new Worker(QUEUES.SCHEDULED, processScheduledJob, {
       connection,
       concurrency: 1, // Single job at a time per worker instance
+      drainDelay: Math.max(10, Number(process.env.BULLMQ_SCHEDULED_DRAIN_DELAY_SEC || 120)),
+      stalledInterval: Math.max(30000, Number(process.env.BULLMQ_STALLED_INTERVAL_MS || 300000)),
+      lockDuration: 60000,
+    });
+    const maxBlockSec = Math.max(10, Number(process.env.BULLMQ_SCHEDULED_MAX_BLOCK_SEC || 60));
+    Object.defineProperty(scheduledWorker, 'maximumBlockTimeout', {
+      get: () => maxBlockSec,
+      configurable: true,
     });
 
     scheduledWorker.on('completed', (job, result) => {

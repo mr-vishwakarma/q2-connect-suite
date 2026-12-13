@@ -3,6 +3,7 @@ import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { MobileBottomNav } from './MobileBottomNav';
 import { useSidebarDrawer } from '@/hooks/useSidebarDrawer';
+import { useAuth } from '@/hooks/useAuth';
 import { SmartChatbot } from '@/components/chatbot/SmartChatbot';
 
 interface DashboardLayoutProps {
@@ -13,9 +14,11 @@ interface DashboardLayoutProps {
 
 export function DashboardLayout({ children, title, isAdmin = false }: DashboardLayoutProps) {
   const { isCollapsed, toggleCollapse } = useSidebarDrawer();
+  const { user, hasFeature } = useAuth();
+  const canUseAssistant = Boolean(!isAdmin && user?.role === 'student' && hasFeature('student_help_assistant'));
 
   return (
-    <div className="min-h-screen bg-background md:pb-0 pb-16">
+    <div className="min-h-screen bg-background md:pb-0 pb-20">
       {/* Desktop Sidebar */}
       <div className={`hidden md:block fixed left-0 top-0 h-screen transition-all duration-300 z-30 ${isCollapsed ? 'w-20' : 'w-64'}`}>
         <Sidebar isAdmin={isAdmin} isCollapsed={isCollapsed} onToggleCollapse={toggleCollapse} />
@@ -31,7 +34,7 @@ export function DashboardLayout({ children, title, isAdmin = false }: DashboardL
       {/* Mobile Bottom Navigation */}
       <MobileBottomNav />
       
-      <SmartChatbot isAdmin={isAdmin} />
+      {canUseAssistant && <SmartChatbot isAdmin={false} />}
     </div>
   );
 }

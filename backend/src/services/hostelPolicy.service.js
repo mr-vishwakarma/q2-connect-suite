@@ -7,8 +7,19 @@ const Hostel = require('../models/Hostel');
 const {
   extractAndProcessPdf,
   computeContentHash,
-  splitCombinedTextIntoCategories,
+  structureDocumentText,
 } = require('./policyExtraction.service');
+const {
+  validatePolicyImageFiles,
+  normalizeStructuredContent,
+  serializeStructuredContentToText,
+  extractStructuredDocumentFromImages,
+} = require('./geminiDocument.service');
+const {
+  storePolicyAssets,
+  fetchPolicyAssetBuffer,
+} = require('./policyAssetStorage.service');
+const cacheService = require('./cache.service');
 const { logAuditAction } = require('../middleware/audit.middleware');
 
 const MANDATORY_CATEGORIES = [
@@ -22,15 +33,18 @@ const CATEGORY_METADATA = {
     title: 'Terms & Conditions',
     description: 'General legal terms of residence, liability, and occupancy rules.',
   },
-  RULES_AND_REGULATIONS: {
-    title: 'Hostel Rules & Regulations',
-    description: 'Code of conduct, curfew hours, visitor policies, and discipline.',
-  },
   HOSTEL_POLICIES: {
     title: 'Hostel Policies',
     description: 'Fee schedules, refunds, laundry, mess rebates, and operational guidelines.',
   },
+  RULES_AND_REGULATIONS: {
+    title: 'Rules & Regulations',
+    description: 'Code of conduct, curfew hours, visitor policies, and discipline.',
+  },
 };
+
+const LIGHT_VERSION_PROJECTION =
+  '_id documentId organizationId hostelId category versionNumber versionLabel title effectiveDate contentHash status sourceType publishedAt isImmutable';
 
 const isValidObjectIdHex = (val) => {
   if (!val) return false;
@@ -38,10 +52,25 @@ const isValidObjectIdHex = (val) => {
   return /^[0-9a-fA-F]{24}$/.test(String(val).trim());
 };
 
+const safeAuditLog = async ({ req, action, entityType = 'HostelPolicyVersion', entityId = null, actor = null, metadata = null, newValue = null }) => {
+  if (!req) return;
+  try {
+    await logAuditAction({
+      req,
+      action,
+      entityType,
+      entityId,
+      actor: actor || req.user,
+      newValue: newValue || metadata,
+    });
+  } catch {
+    // Non-fatal diagnostic audit log
+  }
+};
+
 /**
  * Resolves any hostel identifier (canonical ObjectId, branch code like "MAIN",
  * branch name, or "all"/"null") into a safe ObjectId or null (organization-wide scope).
- * Prevents Mongoose CastError when a branch code string is supplied as hostelId.
  */
 const resolveCanonicalHostelId = async (organizationId, hostelIdentifier) => {
   if (!hostelIdentifier) return null;
@@ -80,55 +109,83 @@ const resolveCanonicalHostelId = async (organizationId, hostelIdentifier) => {
   return null;
 };
 
-/**
- * Resolves the applicable published versions for a given organization and optional branch.
- * Hierarchical resolution:
- * 1. Branch-specific override if published (hostelId = specific branch)
- * 2. Organization-wide default if published (hostelId = null)
- */
-const resolveApplicablePolicies = async (organizationId, hostelId = null) => {
-  const resolvedHostelId = await resolveCanonicalHostelId(organizationId, hostelId);
-  const result = {};
-
-  for (const category of MANDATORY_CATEGORIES) {
-    let publishedVersion = null;
-
-    // 1. Check branch-specific override if resolvedHostelId provided
-    if (resolvedHostelId) {
-      publishedVersion = await HostelPolicyVersion.findOne({
-        organizationId,
-        hostelId: resolvedHostelId,
-        category,
-        status: 'PUBLISHED',
-      })
-        .populate('publishedBy', 'name email')
-        .lean();
-    }
-
-    // 2. Fall back to organization-wide default
-    if (!publishedVersion) {
-      publishedVersion = await HostelPolicyVersion.findOne({
-        organizationId,
-        hostelId: null,
-        category,
-        status: 'PUBLISHED',
-      })
-        .populate('publishedBy', 'name email')
-        .lean();
-    }
-
-    result[category] = publishedVersion || null;
+const invalidatePolicyCacheForOrg = async (organizationId, hostelId = null) => {
+  if (!organizationId) return;
+  cacheService.invalidatePrefix(`policy:meta:${String(organizationId)}:`);
+  const keys = [cacheService.CACHE_KEYS.policyMeta(organizationId, 'org')];
+  if (hostelId) {
+    keys.push(cacheService.CACHE_KEYS.policyMeta(organizationId, String(hostelId)));
   }
-
-  return result;
+  try {
+    const branches = await Hostel.find({ organizationId }).select('_id').lean();
+    for (const b of branches) {
+      if (b?._id) keys.push(cacheService.CACHE_KEYS.policyMeta(organizationId, String(b._id)));
+    }
+  } catch {
+    // Best-effort branch enumeration for Redis key invalidation
+  }
+  await cacheService.invalidateKeys([...new Set(keys)]);
 };
 
 /**
- * Evaluates the policy readiness for a hostel branch / organization.
- * Ready = All 3 mandatory categories have an active published version.
+ * Resolves the applicable published versions for a given organization and optional branch.
+ * - Uses parallel DB lookups (not sequential loops).
+ * - Uses lightweight projection & selective cache when includeContent === false (e.g. policyGate).
  */
-const getHostelPolicyReadiness = async (organizationId, hostelId = null) => {
-  const resolved = await resolveApplicablePolicies(organizationId, hostelId);
+const resolveApplicablePolicies = async (
+  organizationId,
+  hostelId = null,
+  { includeContent = true } = {}
+) => {
+  const resolvedHostelId = await resolveCanonicalHostelId(organizationId, hostelId);
+
+  const loadFromDb = async (withFullContent) => {
+    const queryFilter = {
+      organizationId,
+      category: { $in: MANDATORY_CATEGORIES },
+      status: 'PUBLISHED',
+      hostelId: resolvedHostelId ? { $in: [resolvedHostelId, null] } : null,
+    };
+
+    let q = HostelPolicyVersion.find(queryFilter).sort({ versionNumber: -1 });
+    if (!withFullContent) {
+      q = q.select(LIGHT_VERSION_PROJECTION);
+    }
+
+    const candidates = await q.lean();
+    const result = {};
+
+    for (const category of MANDATORY_CATEGORIES) {
+      let chosen = null;
+      if (resolvedHostelId) {
+        chosen = candidates.find(
+          (v) =>
+            v.category === category &&
+            v.hostelId &&
+            String(v.hostelId) === String(resolvedHostelId)
+        );
+      }
+      if (!chosen) {
+        chosen = candidates.find((v) => v.category === category && !v.hostelId) || null;
+      }
+      result[category] = chosen;
+    }
+
+    return result;
+  };
+
+  if (!includeContent && organizationId) {
+    const cacheKey = cacheService.CACHE_KEYS.policyMeta(
+      organizationId,
+      resolvedHostelId ? String(resolvedHostelId) : 'org'
+    );
+    return await cacheService.getOrSet(cacheKey, 300, () => loadFromDb(false));
+  }
+
+  return await loadFromDb(true);
+};
+
+const buildReadinessFromResolved = (resolved) => {
   const missingCategories = [];
   let publishedCount = 0;
 
@@ -140,10 +197,8 @@ const getHostelPolicyReadiness = async (organizationId, hostelId = null) => {
     }
   }
 
-  const isReady = missingCategories.length === 0;
-
   return {
-    isReady,
+    isReady: missingCategories.length === 0,
     totalRequired: MANDATORY_CATEGORIES.length,
     publishedCount,
     missingCategories,
@@ -159,6 +214,7 @@ const getHostelPolicyReadiness = async (organizationId, hostelId = null) => {
             title: resolved[cat].title,
             effectiveDate: resolved[cat].effectiveDate,
             publishedAt: resolved[cat].publishedAt,
+            sourceType: resolved[cat].sourceType || 'PDF',
             isBranchOverride: Boolean(resolved[cat].hostelId),
           }
         : null,
@@ -167,51 +223,147 @@ const getHostelPolicyReadiness = async (organizationId, hostelId = null) => {
 };
 
 /**
- * Lists all documents and status for an organization and branch.
+ * Evaluates the policy readiness for a hostel branch / organization.
+ * Ready = All 3 mandatory categories have an active published version.
+ */
+const getHostelPolicyReadiness = async (organizationId, hostelId = null) => {
+  const resolved = await resolveApplicablePolicies(organizationId, hostelId, { includeContent: false });
+  return buildReadinessFromResolved(resolved);
+};
+
+/**
+ * Lists all documents, status, readiness, and student acceptance progress for Admin Settings.
  */
 const listDocuments = async (organizationId, hostelId = null) => {
   const resolvedHostelId = await resolveCanonicalHostelId(organizationId, hostelId);
   const readiness = await getHostelPolicyReadiness(organizationId, resolvedHostelId);
 
-  // Retrieve existing document records
-  const query = { organizationId };
-  if (resolvedHostelId) {
-    query.$or = [{ hostelId: resolvedHostelId }, { hostelId: null }];
-  } else {
-    query.hostelId = null;
-  }
+  const docQuery = {
+    organizationId,
+    hostelId: resolvedHostelId ? { $in: [resolvedHostelId, null] } : null,
+  };
 
-  const docs = await HostelPolicyDocument.find(query)
-    .populate('currentPublishedVersionId')
-    .populate('draftVersionId')
-    .lean();
+  const studentScopeFilter = {
+    organizationId,
+    isActive: true,
+    isDeleted: { $ne: true },
+    ...(resolvedHostelId ? { hostelId: resolvedHostelId } : {}),
+  };
 
+  const [docs, totalStudents] = await Promise.all([
+    HostelPolicyDocument.find(docQuery)
+      .populate('currentPublishedVersionId')
+      .populate('draftVersionId')
+      .lean(),
+    Student.countDocuments(studentScopeFilter),
+  ]);
+
+  const publishedVersionIds = [];
   const documentsByCategory = {};
+
   MANDATORY_CATEGORIES.forEach((cat) => {
-    // Find branch-specific first, then org-level
     const branchDoc = resolvedHostelId
       ? docs.find((d) => d.category === cat && d.hostelId && String(d.hostelId) === String(resolvedHostelId))
       : null;
-    const orgDoc = docs.find((d) => d.category === cat && !d.hostelId);
+    const orgDoc = docs.find((d) => d.category === cat && !d.hostelId) || null;
     const chosenDoc = branchDoc || orgDoc || null;
+
+    if (chosenDoc?.currentPublishedVersionId?._id) {
+      publishedVersionIds.push(chosenDoc.currentPublishedVersionId._id);
+    }
 
     documentsByCategory[cat] = {
       category: cat,
       defaultTitle: CATEGORY_METADATA[cat]?.title,
       description: CATEGORY_METADATA[cat]?.description,
       document: chosenDoc,
+      orgDocument: orgDoc,
+      branchDocument: branchDoc,
       isBranchOverride: Boolean(branchDoc),
+      acceptanceProgress: {
+        acceptedCount: 0,
+        totalStudents,
+        percentage: 0,
+      },
     };
   });
 
+  if (publishedVersionIds.length > 0 && totalStudents > 0) {
+    const acceptanceCounts = await HostelPolicyAcceptance.aggregate([
+      {
+        $match: {
+          organizationId: new mongoose.Types.ObjectId(organizationId),
+          versionId: { $in: publishedVersionIds },
+        },
+      },
+      {
+        $group: {
+          _id: '$versionId',
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+
+    const countMap = new Map(acceptanceCounts.map((row) => [String(row._id), row.count]));
+    MANDATORY_CATEGORIES.forEach((cat) => {
+      const pubId = documentsByCategory[cat].document?.currentPublishedVersionId?._id;
+      if (pubId) {
+        const accepted = countMap.get(String(pubId)) || 0;
+        documentsByCategory[cat].acceptanceProgress = {
+          acceptedCount: Math.min(accepted, totalStudents),
+          totalStudents,
+          percentage: Math.min(100, Math.round((accepted / totalStudents) * 100)),
+        };
+      }
+    });
+  }
+
   return {
     readiness,
+    totalStudents,
     categories: documentsByCategory,
   };
 };
 
+async function findOrCreateParentDocument({ organizationId, hostelId = null, category, title, userId }) {
+  let document = await HostelPolicyDocument.findOne({
+    organizationId,
+    hostelId: hostelId || null,
+    category,
+  });
+
+  if (!document) {
+    document = await HostelPolicyDocument.create({
+      organizationId,
+      hostelId: hostelId || null,
+      category,
+      title: title || CATEGORY_METADATA[category]?.title,
+      description: CATEGORY_METADATA[category]?.description,
+      status: 'REVIEW_REQUIRED',
+      createdBy: userId,
+      updatedBy: userId,
+    });
+  }
+
+  // Cleanly archive stale unlinked/superseded draft if owner replaces draft before publishing
+  if (document.draftVersionId) {
+    await HostelPolicyVersion.updateOne(
+      { _id: document.draftVersionId, status: { $in: ['DRAFT', 'REVIEW_REQUIRED', 'PROCESSING'] } },
+      { $set: { status: 'ARCHIVED', updatedBy: userId } }
+    );
+  }
+
+  const latestVersion = await HostelPolicyVersion.findOne({ documentId: document._id })
+    .sort({ versionNumber: -1 })
+    .select('versionNumber')
+    .lean();
+
+  const nextVersionNumber = latestVersion ? latestVersion.versionNumber + 1 : 1;
+  return { document, nextVersionNumber };
+}
+
 /**
- * Uploads a PDF, extracts its text, structures it, and creates or updates a DRAFT version.
+ * Legacy-compatible PDF upload & text extraction draft creation.
  */
 const uploadAndCreateDraft = async ({
   organizationId,
@@ -225,6 +377,7 @@ const uploadAndCreateDraft = async ({
   fileSize,
   mimeType,
   userId,
+  req = null,
 }) => {
   if (!MANDATORY_CATEGORIES.includes(category)) {
     const error = new Error(`Invalid category '${category}'. Must be one of: ${MANDATORY_CATEGORIES.join(', ')}`);
@@ -233,42 +386,18 @@ const uploadAndCreateDraft = async ({
   }
 
   const resolvedHostelId = await resolveCanonicalHostelId(organizationId, hostelId);
-
-  // Extract and process text
   const extractionResult = await extractAndProcessPdf(fileBuffer, {
     defaultTitle: title || CATEGORY_METADATA[category]?.title,
   });
 
-  // Find or create parent HostelPolicyDocument
-  let document = await HostelPolicyDocument.findOne({
+  const { document, nextVersionNumber } = await findOrCreateParentDocument({
     organizationId,
-    hostelId: resolvedHostelId || null,
+    hostelId: resolvedHostelId,
     category,
+    title,
+    userId,
   });
 
-  if (!document) {
-    document = await HostelPolicyDocument.create({
-      organizationId,
-      hostelId: resolvedHostelId || null,
-      category,
-      title: title || CATEGORY_METADATA[category]?.title,
-      description: CATEGORY_METADATA[category]?.description,
-      status: 'REVIEW_REQUIRED',
-      createdBy: userId,
-      updatedBy: userId,
-    });
-  }
-
-  // Determine next version number
-  const latestVersion = await HostelPolicyVersion.findOne({
-    documentId: document._id,
-  })
-    .sort({ versionNumber: -1 })
-    .lean();
-
-  const nextVersionNumber = latestVersion ? latestVersion.versionNumber + 1 : 1;
-
-  // Create new draft version
   const draftVersion = await HostelPolicyVersion.create({
     documentId: document._id,
     organizationId,
@@ -279,9 +408,21 @@ const uploadAndCreateDraft = async ({
     title: title || extractionResult.structuredContent.title || CATEGORY_METADATA[category]?.title,
     effectiveDate: effectiveDate ? new Date(effectiveDate) : new Date(),
     status: 'REVIEW_REQUIRED',
+    sourceType: 'PDF',
     rawText: extractionResult.rawText,
-    structuredContent: extractionResult.structuredContent,
+    structuredContent: normalizeStructuredContent(extractionResult.structuredContent, {
+      defaultTitle: title || CATEGORY_METADATA[category]?.title,
+      category,
+    }),
     contentHash: extractionResult.contentHash,
+    extractionMetadata: {
+      provider: 'PDF_PARSE',
+      model: 'pdf-parse',
+      extractedAt: new Date(),
+      status: extractionResult.isScanned ? 'PARTIAL_WARNING' : 'SUCCESS',
+      warnings: extractionResult.isScanned ? [extractionResult.extractionNotes] : [],
+      uncertainPassages: [],
+    },
     file: {
       originalFileName: fileName,
       fileSize: fileSize || fileBuffer.length,
@@ -298,11 +439,37 @@ const uploadAndCreateDraft = async ({
     updatedBy: userId,
   });
 
-  // Link draft to document
+  // Store PDF privately via ImageKit when possible (non-blocking if degraded)
+  try {
+    const refs = await storePolicyAssets({
+      files: [{ pageNumber: 1, buffer: fileBuffer, originalName: fileName, mimeType: mimeType || 'application/pdf', sizeBytes: fileBuffer.length }],
+      organizationId,
+      hostelId: resolvedHostelId,
+      category,
+      versionId: draftVersion._id,
+      userId,
+    });
+    if (refs[0]) {
+      draftVersion.originalAssetReferences = refs;
+      draftVersion.file.fileKey = refs[0].fileKey;
+      draftVersion.file.fileUrl = `/api/policies/asset/${draftVersion._id}/0`;
+      await draftVersion.save();
+    }
+  } catch {
+    // Non-fatal asset fallback
+  }
+
   document.draftVersionId = draftVersion._id;
   document.status = 'REVIEW_REQUIRED';
   document.updatedBy = userId;
   await document.save();
+
+  await safeAuditLog({
+    req,
+    action: 'POLICY_DOCUMENT_UPLOADED',
+    entityId: draftVersion._id,
+    newValue: { category, sourceType: 'PDF', versionNumber: nextVersionNumber },
+  });
 
   return {
     document,
@@ -318,7 +485,355 @@ const uploadAndCreateDraft = async ({
 };
 
 /**
- * Updates draft content and metadata during admin review.
+ * Uploads multi-page document images, persists private assets in ImageKit,
+ * extracts structured JSON via Gemini API (server-side only), and creates a REVIEW_REQUIRED draft.
+ */
+const uploadImagesAndCreateDraft = async ({
+  organizationId,
+  hostelId = null,
+  category,
+  title,
+  versionLabel,
+  effectiveDate,
+  files,
+  userId,
+  req = null,
+  mockExtractor = null,
+}) => {
+  if (!MANDATORY_CATEGORIES.includes(category)) {
+    const error = new Error(`Invalid category '${category}'. Must be one of: ${MANDATORY_CATEGORIES.join(', ')}`);
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const validatedImages = validatePolicyImageFiles(files);
+  const resolvedHostelId = await resolveCanonicalHostelId(organizationId, hostelId);
+  const categoryTitle = CATEGORY_METADATA[category]?.title || category;
+
+  const { document, nextVersionNumber } = await findOrCreateParentDocument({
+    organizationId,
+    hostelId: resolvedHostelId,
+    category,
+    title: title || categoryTitle,
+    userId,
+  });
+
+  const tempVersionId = new mongoose.Types.ObjectId();
+
+  // 1. Store original uploaded images privately outside MongoDB
+  const assetRefs = await storePolicyAssets({
+    files: validatedImages,
+    organizationId,
+    hostelId: resolvedHostelId,
+    category,
+    versionId: tempVersionId,
+    userId,
+  });
+
+  await safeAuditLog({
+    req,
+    action: 'POLICY_IMAGE_UPLOADED',
+    entityId: tempVersionId,
+    newValue: { category, pageCount: validatedImages.length, versionNumber: nextVersionNumber },
+  });
+
+  await safeAuditLog({
+    req,
+    action: 'POLICY_GEMINI_EXTRACTION_REQUESTED',
+    entityId: tempVersionId,
+    newValue: { category, pageCount: validatedImages.length },
+  });
+
+  // 2. Run server-side Gemini extraction + Zod verification
+  let geminiOutput;
+  try {
+    geminiOutput = await extractStructuredDocumentFromImages(validatedImages, {
+      category,
+      categoryLabel: categoryTitle,
+      expectedTitle: title || categoryTitle,
+      mockExtractor,
+    });
+  } catch (err) {
+    await safeAuditLog({
+      req,
+      action: 'POLICY_GEMINI_EXTRACTION_FAILED',
+      entityId: tempVersionId,
+      newValue: { category, error: err.message },
+    });
+    throw err;
+  }
+
+  const { structuredContent, rawText, extractionMetadata } = geminiOutput;
+  const contentHash = computeContentHash({ rawText, structuredContent });
+  const hasWarnings =
+    extractionMetadata.status === 'PARTIAL_WARNING' ||
+    (extractionMetadata.uncertainPassages?.length || 0) > 0;
+
+  const draftVersion = await HostelPolicyVersion.create({
+    _id: tempVersionId,
+    documentId: document._id,
+    organizationId,
+    hostelId: resolvedHostelId || null,
+    category,
+    versionNumber: nextVersionNumber,
+    versionLabel: versionLabel || `v${nextVersionNumber}.0`,
+    title: title || structuredContent.title || categoryTitle,
+    effectiveDate: effectiveDate ? new Date(effectiveDate) : new Date(),
+    status: 'REVIEW_REQUIRED',
+    sourceType: 'IMAGE',
+    rawText,
+    structuredContent,
+    contentHash,
+    originalAssetReferences: assetRefs,
+    extractionMetadata,
+    file: {
+      originalFileName: validatedImages[0].originalName,
+      fileSize: validatedImages.reduce((sum, img) => sum + img.sizeBytes, 0),
+      mimeType: validatedImages[0].mimeType,
+      fileUrl: assetRefs[0] ? `/api/policies/asset/${tempVersionId}/0` : '',
+      fileKey: assetRefs[0]?.fileKey || '',
+      pageCount: validatedImages.length,
+      isScanned: false,
+      extractionStatus: hasWarnings ? 'SCANNED_WARNING' : 'SUCCESS',
+      extractionNotes: hasWarnings
+        ? `Extracted ${validatedImages.length} page(s) with ${extractionMetadata.uncertainPassages.length} flagged passage(s) for review.`
+        : `Extracted ${validatedImages.length} page(s) cleanly via Gemini.`,
+    },
+    requiresAcceptance: true,
+    requiresReacceptance: true,
+    isImmutable: false,
+    createdBy: userId,
+    updatedBy: userId,
+  });
+
+  document.draftVersionId = draftVersion._id;
+  document.status = 'REVIEW_REQUIRED';
+  document.updatedBy = userId;
+  await document.save();
+
+  await safeAuditLog({
+    req,
+    action: 'POLICY_GEMINI_EXTRACTION_COMPLETED',
+    entityId: draftVersion._id,
+    newValue: {
+      category,
+      model: extractionMetadata.model,
+      status: extractionMetadata.status,
+      durationMs: extractionMetadata.durationMs,
+      uncertainCount: extractionMetadata.uncertainPassages?.length || 0,
+    },
+  });
+
+  return {
+    document,
+    version: draftVersion,
+    extraction: extractionMetadata,
+  };
+};
+
+/**
+ * Re-runs Gemini extraction ONLY when the owner explicitly triggers re-extraction on an existing image draft.
+ */
+const reextractImageDraft = async ({
+  versionId,
+  organizationId,
+  userId,
+  pageOrder = null,
+  req = null,
+  mockExtractor = null,
+}) => {
+  const version = await HostelPolicyVersion.findOne({ _id: versionId, organizationId });
+  if (!version) {
+    const err = new Error('Document version not found');
+    err.statusCode = 404;
+    throw err;
+  }
+  if (version.isImmutable || version.status === 'PUBLISHED' || version.status === 'SUPERSEDED') {
+    const err = new Error('Cannot re-extract an immutable published or superseded version. Create a new draft instead.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!Array.isArray(version.originalAssetReferences) || version.originalAssetReferences.length === 0) {
+    const err = new Error('No source images stored on this draft to re-extract.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  let orderedRefs = [...version.originalAssetReferences];
+  if (Array.isArray(pageOrder) && pageOrder.length > 0) {
+    const byFileId = new Map(orderedRefs.map((r) => [String(r.fileId), r]));
+    const reordered = pageOrder.map((fid, idx) => {
+      const ref = byFileId.get(String(fid));
+      return ref ? { ...ref.toObject?.() || ref, pageNumber: idx + 1 } : null;
+    }).filter(Boolean);
+    if (reordered.length > 0) {
+      orderedRefs = reordered;
+    }
+  }
+
+  const imageInputs = [];
+  for (let i = 0; i < orderedRefs.length; i++) {
+    const ref = orderedRefs[i];
+    const buffer = await fetchPolicyAssetBuffer(ref);
+    imageInputs.push({
+      pageNumber: i + 1,
+      buffer,
+      mimeType: ref.mimeType || 'image/jpeg',
+      originalName: ref.fileName || `page_${i + 1}.jpg`,
+      sizeBytes: buffer.length,
+    });
+  }
+
+  await safeAuditLog({
+    req,
+    action: 'POLICY_GEMINI_EXTRACTION_REQUESTED',
+    entityId: version._id,
+    newValue: { category: version.category, reextract: true, pageCount: imageInputs.length },
+  });
+
+  const { structuredContent, rawText, extractionMetadata } = await extractStructuredDocumentFromImages(
+    imageInputs,
+    {
+      category: version.category,
+      categoryLabel: CATEGORY_METADATA[version.category]?.title || version.category,
+      expectedTitle: version.title,
+      mockExtractor,
+    }
+  );
+
+  version.originalAssetReferences = orderedRefs;
+  version.structuredContent = structuredContent;
+  version.rawText = rawText;
+  version.contentHash = computeContentHash({ rawText, structuredContent });
+  version.extractionMetadata = extractionMetadata;
+  version.status = 'REVIEW_REQUIRED';
+  version.updatedBy = userId;
+  await version.save();
+
+  await safeAuditLog({
+    req,
+    action: 'POLICY_GEMINI_EXTRACTION_COMPLETED',
+    entityId: version._id,
+    newValue: { category: version.category, reextract: true, status: extractionMetadata.status },
+  });
+
+  return version;
+};
+
+/**
+ * Creates a MANUAL_TEXT draft directly from structured content or manual editor text WITHOUT calling Gemini.
+ */
+const createManualDraft = async ({
+  organizationId,
+  hostelId = null,
+  category,
+  title,
+  versionLabel,
+  effectiveDate,
+  structuredContent,
+  rawText,
+  userId,
+  req = null,
+}) => {
+  if (!MANDATORY_CATEGORIES.includes(category)) {
+    const error = new Error(`Invalid category '${category}'. Must be one of: ${MANDATORY_CATEGORIES.join(', ')}`);
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const resolvedHostelId = await resolveCanonicalHostelId(organizationId, hostelId);
+  const defaultTitle = title || CATEGORY_METADATA[category]?.title || 'Hostel Document';
+
+  let normalizedStruct;
+  let canonicalText;
+
+  if (structuredContent && Array.isArray(structuredContent.sections) && structuredContent.sections.length > 0) {
+    normalizedStruct = normalizeStructuredContent(
+      { ...structuredContent, title: title || structuredContent.title || defaultTitle, category },
+      { defaultTitle, category }
+    );
+    canonicalText = rawText && rawText.trim() ? rawText.trim() : serializeStructuredContentToText(normalizedStruct);
+  } else if (rawText && rawText.trim()) {
+    canonicalText = rawText.trim();
+    normalizedStruct = normalizeStructuredContent(
+      structureDocumentText(canonicalText, defaultTitle, category),
+      { defaultTitle, category }
+    );
+  } else {
+    const err = new Error('Please enter document sections or text content before saving a manual draft.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const { document, nextVersionNumber } = await findOrCreateParentDocument({
+    organizationId,
+    hostelId: resolvedHostelId,
+    category,
+    title: defaultTitle,
+    userId,
+  });
+
+  const contentHash = computeContentHash({ rawText: canonicalText, structuredContent: normalizedStruct });
+
+  const draftVersion = await HostelPolicyVersion.create({
+    documentId: document._id,
+    organizationId,
+    hostelId: resolvedHostelId || null,
+    category,
+    versionNumber: nextVersionNumber,
+    versionLabel: versionLabel || `v${nextVersionNumber}.0`,
+    title: normalizedStruct.title,
+    effectiveDate: effectiveDate ? new Date(effectiveDate) : new Date(),
+    status: 'REVIEW_REQUIRED',
+    sourceType: 'MANUAL_TEXT',
+    rawText: canonicalText,
+    structuredContent: normalizedStruct,
+    contentHash,
+    originalAssetReferences: [],
+    extractionMetadata: {
+      provider: 'MANUAL',
+      model: '',
+      extractedAt: new Date(),
+      status: 'NOT_APPLICABLE',
+      uncertainPassages: [],
+      warnings: [],
+    },
+    file: {
+      originalFileName: `${category.toLowerCase()}_manual.txt`,
+      fileSize: Buffer.byteLength(canonicalText, 'utf8'),
+      mimeType: 'text/plain',
+      pageCount: 1,
+      isScanned: false,
+      extractionStatus: 'SUCCESS',
+      extractionNotes: 'Created directly via manual structured editor.',
+    },
+    requiresAcceptance: true,
+    requiresReacceptance: true,
+    isImmutable: false,
+    createdBy: userId,
+    updatedBy: userId,
+  });
+
+  document.draftVersionId = draftVersion._id;
+  document.status = 'REVIEW_REQUIRED';
+  document.updatedBy = userId;
+  await document.save();
+
+  await safeAuditLog({
+    req,
+    action: 'POLICY_MANUAL_DRAFT_CREATED',
+    entityId: draftVersion._id,
+    newValue: { category, sourceType: 'MANUAL_TEXT', versionNumber: nextVersionNumber },
+  });
+
+  return {
+    document,
+    version: draftVersion,
+  };
+};
+
+/**
+ * Updates draft content and keeps structuredContent <-> rawText strictly synchronized.
  */
 const updateDraftContent = async ({
   versionId,
@@ -329,6 +844,7 @@ const updateDraftContent = async ({
   rawText,
   structuredContent,
   userId,
+  req = null,
 }) => {
   const version = await HostelPolicyVersion.findOne({
     _id: versionId,
@@ -350,10 +866,23 @@ const updateDraftContent = async ({
   if (title) version.title = title.trim();
   if (versionLabel) version.versionLabel = versionLabel.trim();
   if (effectiveDate) version.effectiveDate = new Date(effectiveDate);
-  if (rawText !== undefined) version.rawText = rawText;
-  if (structuredContent !== undefined) version.structuredContent = structuredContent;
 
-  // Recompute content hash
+  if (structuredContent !== undefined && structuredContent !== null) {
+    const normalized = normalizeStructuredContent(
+      { ...structuredContent, title: version.title || structuredContent.title, category: version.category },
+      { defaultTitle: version.title, category: version.category }
+    );
+    version.structuredContent = normalized;
+    version.rawText = rawText !== undefined && rawText !== '' ? String(rawText) : serializeStructuredContentToText(normalized);
+  } else if (rawText !== undefined) {
+    version.rawText = String(rawText);
+    // Regenerate structuredContent whenever owner edits rawText so PolicyDocumentViewer renders edits accurately!
+    version.structuredContent = normalizeStructuredContent(
+      structureDocumentText(version.rawText, version.title, version.category),
+      { defaultTitle: version.title, category: version.category }
+    );
+  }
+
   version.contentHash = computeContentHash({
     rawText: version.rawText,
     structuredContent: version.structuredContent,
@@ -362,13 +891,20 @@ const updateDraftContent = async ({
 
   await version.save();
 
+  await safeAuditLog({
+    req,
+    action: 'POLICY_DRAFT_EDITED',
+    entityId: version._id,
+    newValue: { category: version.category, versionNumber: version.versionNumber, contentHash: version.contentHash },
+  });
+
   return version;
 };
 
 /**
  * Publishes a reviewed draft version.
- * Marks any previous published version as SUPERSEDED.
- * Marks the new version as PUBLISHED and isImmutable = true.
+ * Marks any previous published version as SUPERSEDED (without ever overwriting it).
+ * Invalidates policy metadata cache for the organization.
  */
 const publishVersion = async ({ versionId, organizationId, userId, req = null }) => {
   const version = await HostelPolicyVersion.findOne({
@@ -383,17 +919,15 @@ const publishVersion = async ({ versionId, organizationId, userId, req = null })
   }
 
   if (version.status === 'PUBLISHED') {
-    return version; // Already published
+    return version;
   }
 
-  // Verify non-empty content
   if (!version.rawText || !version.rawText.trim()) {
     const error = new Error('Cannot publish an empty document version. Please review the extracted content.');
     error.statusCode = 400;
     throw error;
   }
 
-  // Ensure content hash is populated
   if (!version.contentHash) {
     version.contentHash = computeContentHash({
       rawText: version.rawText,
@@ -408,8 +942,27 @@ const publishVersion = async ({ versionId, organizationId, userId, req = null })
     throw error;
   }
 
-  // Supersede currently published version if exists
   if (document.currentPublishedVersionId) {
+    const currentPublished = await HostelPolicyVersion.findById(document.currentPublishedVersionId);
+    if (
+      currentPublished &&
+      currentPublished.status === 'PUBLISHED' &&
+      currentPublished.contentHash === version.contentHash
+    ) {
+      // Identical content: avoid creating redundant version bump / unnecessary student reacceptance
+      version.status = 'ARCHIVED';
+      version.updatedBy = userId;
+      await version.save();
+
+      document.draftVersionId = null;
+      document.status = 'PUBLISHED';
+      document.updatedBy = userId;
+      await document.save();
+
+      await invalidatePolicyCacheForOrg(organizationId);
+      return currentPublished;
+    }
+
     await HostelPolicyVersion.findByIdAndUpdate(document.currentPublishedVersionId, {
       $set: {
         status: 'SUPERSEDED',
@@ -419,7 +972,6 @@ const publishVersion = async ({ versionId, organizationId, userId, req = null })
     });
   }
 
-  // Publish this version
   version.status = 'PUBLISHED';
   version.isImmutable = true;
   version.publishedAt = new Date();
@@ -427,34 +979,27 @@ const publishVersion = async ({ versionId, organizationId, userId, req = null })
   version.updatedBy = userId;
   await version.save();
 
-  // Update parent document
   document.currentPublishedVersionId = version._id;
   document.draftVersionId = null;
   document.status = 'PUBLISHED';
   document.updatedBy = userId;
   await document.save();
 
-  // Audit log
-  if (req) {
-    try {
-      await logAuditAction({
-        req,
-        action: 'POLICY_DOCUMENT_PUBLISHED',
-        entityType: 'HostelPolicyVersion',
-        entityId: version._id,
-        actor: req.user,
-        newValue: {
-          category: version.category,
-          versionNumber: version.versionNumber,
-          versionLabel: version.versionLabel,
-          title: version.title,
-          contentHash: version.contentHash,
-        },
-      });
-    } catch (e) {
-      // non-fatal
-    }
-  }
+  await invalidatePolicyCacheForOrg(organizationId);
+
+  await safeAuditLog({
+    req,
+    action: 'POLICY_DOCUMENT_PUBLISHED',
+    entityId: version._id,
+    newValue: {
+      category: version.category,
+      versionNumber: version.versionNumber,
+      versionLabel: version.versionLabel,
+      title: version.title,
+      contentHash: version.contentHash,
+      sourceType: version.sourceType,
+    },
+  });
 
   return version;
 };
@@ -463,10 +1008,10 @@ const publishVersion = async ({ versionId, organizationId, userId, req = null })
  * Retrieves version history for a document.
  */
 const getVersionHistory = async (documentId, organizationId) => {
-  const versions = await HostelPolicyVersion.find({
-    documentId,
-    organizationId,
-  })
+  const filter = { documentId };
+  if (organizationId) filter.organizationId = organizationId;
+
+  const versions = await HostelPolicyVersion.find(filter)
     .sort({ versionNumber: -1 })
     .populate('publishedBy', 'name email')
     .populate('createdBy', 'name email')
@@ -477,17 +1022,20 @@ const getVersionHistory = async (documentId, organizationId) => {
 
 /**
  * Retrieves applicable policies for a student and verifies their acceptance status.
+ * Set `light = true` on API gate checks to eliminate heavy text payloads and duplicate DB queries.
  */
-const getStudentPolicyStatus = async (user, studentDoc = null) => {
+const getStudentPolicyStatus = async (user, studentDoc = null, { light = false } = {}) => {
   let student = studentDoc;
   if (!student) {
-    student = await Student.findOne({ userId: user._id }).lean();
+    student = await Student.findOne({ userId: user._id })
+      .select('_id organizationId hostelId hostel')
+      .lean();
   }
 
   if (!student) {
     return {
       hasStudentProfile: false,
-      allAccepted: true, // No student profile linked yet
+      allAccepted: true,
       pendingCategories: [],
       applicableVersions: [],
       readiness: { isReady: false },
@@ -497,26 +1045,63 @@ const getStudentPolicyStatus = async (user, studentDoc = null) => {
   const organizationId = student.organizationId || user.activeOrganizationId;
   const hostelId = student.hostelId || user.activeHostelId || student.hostel || null;
 
-  // Resolve readiness and applicable versions
-  const readiness = await getHostelPolicyReadiness(organizationId, hostelId);
-  const resolvedVersions = await resolveApplicablePolicies(organizationId, hostelId);
+  // Resolve once (light projection for gate checks, full content for viewer/acceptance screen)
+  const resolvedVersions = await resolveApplicablePolicies(organizationId, hostelId, {
+    includeContent: !light,
+  });
+  const readiness = buildReadinessFromResolved(resolvedVersions);
 
-  // If hostel is not ready, policy acceptance gate cannot be satisfied yet
+  // If hostel hasn't finished publishing all 3 required documents, allow partial viewing while bypassing hard gate
   if (!readiness.isReady) {
+    const partialVersions = [];
+    if (!light) {
+      for (const category of MANDATORY_CATEGORIES) {
+        const version = resolvedVersions[category];
+        if (!version) continue;
+        partialVersions.push({
+          documentId: version.documentId,
+          versionId: version._id,
+          category: version.category,
+          categoryLabel: CATEGORY_METADATA[version.category]?.title || version.category,
+          title: version.title,
+          versionNumber: version.versionNumber,
+          versionLabel: version.versionLabel,
+          effectiveDate: version.effectiveDate,
+          publishedAt: version.publishedAt,
+          sourceType: version.sourceType || 'PDF',
+          contentHash: version.contentHash,
+          structuredContent: version.structuredContent,
+          rawText: version.rawText,
+          originalAssetReferences: (version.originalAssetReferences || []).map((r, idx) => ({
+            pageNumber: r.pageNumber || idx + 1,
+            fileName: r.fileName,
+            mimeType: r.mimeType,
+            endpointUrl: `/api/policies/asset/${version._id}/${idx}`,
+          })),
+          file: version.file,
+          isAccepted: false,
+          acceptedAt: null,
+        });
+      }
+    }
+
     return {
       hasStudentProfile: true,
-      allAccepted: true, // Do not block if hostel hasn't finished setup
+      allAccepted: true,
       notReadyBypass: true,
       readiness,
       pendingCategories: [],
-      applicableVersions: [],
+      applicableVersions: partialVersions,
     };
   }
 
-  // Retrieve student's acceptances
+  const versionIds = MANDATORY_CATEGORIES.map((cat) => resolvedVersions[cat]?._id).filter(Boolean);
   const acceptances = await HostelPolicyAcceptance.find({
     studentId: student._id,
-  }).lean();
+    versionId: { $in: versionIds },
+  })
+    .select('versionId acceptedContentHash acceptedAt')
+    .lean();
 
   const acceptanceMap = new Map();
   acceptances.forEach((a) => {
@@ -539,29 +1124,51 @@ const getStudentPolicyStatus = async (user, studentDoc = null) => {
       pendingCategories.push(category);
     }
 
-    applicableVersions.push({
-      documentId: version.documentId,
-      versionId: version._id,
-      category: version.category,
-      categoryLabel: CATEGORY_METADATA[version.category]?.title || version.category,
-      title: version.title,
-      versionNumber: version.versionNumber,
-      versionLabel: version.versionLabel,
-      effectiveDate: version.effectiveDate,
-      contentHash: version.contentHash,
-      structuredContent: version.structuredContent,
-      rawText: version.rawText,
-      file: version.file,
-      isAccepted,
-      acceptedAt: existingAcceptance?.acceptedAt || null,
-    });
+    if (light) {
+      applicableVersions.push({
+        documentId: version.documentId,
+        versionId: version._id,
+        category: version.category,
+        categoryLabel: CATEGORY_METADATA[version.category]?.title || version.category,
+        title: version.title,
+        versionNumber: version.versionNumber,
+        versionLabel: version.versionLabel,
+        effectiveDate: version.effectiveDate,
+        publishedAt: version.publishedAt,
+        isAccepted,
+        acceptedAt: existingAcceptance?.acceptedAt || null,
+      });
+    } else {
+      applicableVersions.push({
+        documentId: version.documentId,
+        versionId: version._id,
+        category: version.category,
+        categoryLabel: CATEGORY_METADATA[version.category]?.title || version.category,
+        title: version.title,
+        versionNumber: version.versionNumber,
+        versionLabel: version.versionLabel,
+        effectiveDate: version.effectiveDate,
+        publishedAt: version.publishedAt,
+        sourceType: version.sourceType || 'PDF',
+        contentHash: version.contentHash,
+        structuredContent: version.structuredContent,
+        rawText: version.rawText,
+        originalAssetReferences: (version.originalAssetReferences || []).map((r, idx) => ({
+          pageNumber: r.pageNumber || idx + 1,
+          fileName: r.fileName,
+          mimeType: r.mimeType,
+          endpointUrl: `/api/policies/asset/${version._id}/${idx}`,
+        })),
+        file: version.file,
+        isAccepted,
+        acceptedAt: existingAcceptance?.acceptedAt || null,
+      });
+    }
   }
-
-  const allAccepted = pendingCategories.length === 0;
 
   return {
     hasStudentProfile: true,
-    allAccepted,
+    allAccepted: pendingCategories.length === 0,
     notReadyBypass: false,
     readiness,
     pendingCategories,
@@ -570,14 +1177,15 @@ const getStudentPolicyStatus = async (user, studentDoc = null) => {
 };
 
 /**
- * Records student acceptance for one or more policy versions.
- * Enforces atomic and idempotent persistence.
+ * Records student acceptance for one or more policy versions idempotently.
  */
 const recordStudentAcceptance = async ({
   user,
   studentDoc,
   documentVersions, // [{ documentId, versionId, contentHash }]
+  acceptedVia = 'FIRST_LOGIN_GATE',
   userAgent = '',
+  req = null,
 }) => {
   if (!Array.isArray(documentVersions) || documentVersions.length === 0) {
     const error = new Error('No document versions provided for acceptance');
@@ -599,8 +1207,7 @@ const recordStudentAcceptance = async ({
   const organizationId = student.organizationId || user.activeOrganizationId;
   const hostelId = student.hostelId || user.activeHostelId || student.hostel || null;
 
-  // Retrieve applicable versions to verify authenticity
-  const resolved = await resolveApplicablePolicies(organizationId, hostelId);
+  const resolved = await resolveApplicablePolicies(organizationId, hostelId, { includeContent: false });
   const applicableMap = new Map();
   Object.values(resolved).forEach((v) => {
     if (v) applicableMap.set(String(v._id), v);
@@ -619,7 +1226,6 @@ const recordStudentAcceptance = async ({
       throw error;
     }
 
-    // Verify content hash match
     if (contentHash && applicableVersion.contentHash && contentHash !== applicableVersion.contentHash) {
       const error = new Error(
         `Content integrity verification failed for '${applicableVersion.title}'. The document has been updated. Please review the current version.`
@@ -641,11 +1247,11 @@ const recordStudentAcceptance = async ({
       acceptedContentHash: applicableVersion.contentHash,
       acceptedAt: new Date(),
       actionType: 'EXPLICIT_ACCEPTANCE',
-      userAgent,
+      acceptedVia,
+      userAgent: String(userAgent || '').slice(0, 180),
     });
   }
 
-  // Idempotent upsert to avoid duplicate key errors on retry
   const results = [];
   for (const record of recordsToInsert) {
     const res = await HostelPolicyAcceptance.findOneAndUpdate(
@@ -656,7 +1262,17 @@ const recordStudentAcceptance = async ({
     results.push(res);
   }
 
-  // Re-verify acceptance state
+  await safeAuditLog({
+    req,
+    action: 'POLICY_DOCUMENT_ACCEPTED',
+    entityType: 'HostelPolicyAcceptance',
+    entityId: student._id,
+    newValue: {
+      acceptedCount: results.length,
+      versions: recordsToInsert.map((r) => ({ category: r.category, versionNumber: r.versionNumber })),
+    },
+  });
+
   const updatedStatus = await getStudentPolicyStatus(user, student);
 
   return {
@@ -667,24 +1283,31 @@ const recordStudentAcceptance = async ({
 };
 
 /**
- * Retrieves student acceptance history.
+ * Retrieves complete student acceptance history including readable document content links.
  */
 const getStudentAcceptanceHistory = async (studentId) => {
   const history = await HostelPolicyAcceptance.find({ studentId })
     .sort({ acceptedAt: -1 })
-    .populate('versionId', 'title versionLabel effectiveDate structuredContent')
+    .populate('versionId', 'title versionLabel effectiveDate publishedAt structuredContent rawText sourceType status')
     .lean();
 
   return history.map((h) => ({
     acceptanceId: h._id,
+    versionId: h.versionId?._id || h.versionId,
     category: h.category,
     categoryTitle: CATEGORY_METADATA[h.category]?.title || h.category,
     versionNumber: h.versionNumber,
     versionLabel: h.versionLabel,
     acceptedAt: h.acceptedAt,
+    acceptedVia: h.acceptedVia || 'FIRST_LOGIN_GATE',
     contentHash: h.acceptedContentHash,
     documentTitle: h.versionId?.title || CATEGORY_METADATA[h.category]?.title,
     effectiveDate: h.versionId?.effectiveDate,
+    publishedAt: h.versionId?.publishedAt,
+    versionStatus: h.versionId?.status,
+    sourceType: h.versionId?.sourceType || 'PDF',
+    structuredContent: h.versionId?.structuredContent,
+    rawText: h.versionId?.rawText,
   }));
 };
 
@@ -696,6 +1319,9 @@ module.exports = {
   getHostelPolicyReadiness,
   listDocuments,
   uploadAndCreateDraft,
+  uploadImagesAndCreateDraft,
+  reextractImageDraft,
+  createManualDraft,
   updateDraftContent,
   publishVersion,
   getVersionHistory,
@@ -703,4 +1329,3 @@ module.exports = {
   recordStudentAcceptance,
   getStudentAcceptanceHistory,
 };
-

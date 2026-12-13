@@ -35,11 +35,15 @@ const computeContentHash = (content) => {
  * - Numbered clauses
  * - Bullet lists
  */
-const structureDocumentText = (rawText, defaultTitle = 'Hostel Document') => {
+const structureDocumentText = (rawText, defaultTitle = 'Hostel Document', category = '') => {
   if (!rawText || !rawText.trim()) {
     return {
       title: defaultTitle,
+      category,
+      introduction: '',
       summary: '',
+      importantNotices: [],
+      effectiveDate: '',
       sections: [],
     };
   }
@@ -50,26 +54,28 @@ const structureDocumentText = (rawText, defaultTitle = 'Hostel Document') => {
 
   let docTitle = defaultTitle;
   const sections = [];
+  const importantNotices = [];
+  let inNoticeSection = false;
   let currentSection = {
     heading: 'General Overview',
     subheading: '',
     paragraphs: [],
+    numberedPoints: [],
+    bulletPoints: [],
     clauses: [],
     pageNumber: 1,
   };
 
-  // Regular expression patterns for structure recognition
-  const sectionHeadingRegex = /^(section\s+[0-9]+|article\s+[0-9ivxlcdm]+|chapter\s+[0-9]+|[0-9]+\.\s+[A-Z0-9\s]{3,})/i;
-  const uppercaseHeadingRegex = /^[A-Z0-9\s,:\-–—]{4,60}$/;
-  const clauseRegex = /^([0-9]+\.[0-9]+(\.[0-9]+)?|\([a-z0-9ivx]+\)|[a-z0-9]\))\s+(.+)/i;
-  const bulletRegex = /^([•\-\*\u2022\u25E6]|o\s)\s*(.+)/;
+  const sectionHeadingRegex = /^(section\s+[0-9]+|article\s+[0-9ivxlcdm]+|chapter\s+[0-9]+|[0-9]+\.\s+\S.{2,})/i;
+  const uppercaseHeadingRegex = /^[A-Z0-9\s,:\-–—&()]{4,64}$/;
+  const numberedPointRegex = /^([0-9]+\.[0-9]+(\.[0-9]+)?|[0-9]+[.)]|\([a-z0-9ivx]+\)|[a-z]\))\s+(.+)/i;
+  const bulletRegex = /^([•\-*\u2022\u25E6]|o\s)\s*(.+)/;
 
   let isFirstSubstantialLine = true;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
-    // Detect document title from very first prominent heading
     if (isFirstSubstantialLine && (uppercaseHeadingRegex.test(line) || line.length < 80)) {
       docTitle = line;
       isFirstSubstantialLine = false;
@@ -77,40 +83,53 @@ const structureDocumentText = (rawText, defaultTitle = 'Hostel Document') => {
     }
     isFirstSubstantialLine = false;
 
-    // Detect section headings
+    if (/^important\s+notices?:?$/i.test(line)) {
+      inNoticeSection = true;
+      continue;
+    }
+
     const isExplicitSection = sectionHeadingRegex.test(line);
-    const isAllCapsShort = uppercaseHeadingRegex.test(line) && !line.endsWith('.') && line.length > 3 && line.length < 60;
+    const isAllCapsShort = uppercaseHeadingRegex.test(line) && !line.endsWith('.') && line.length > 3 && line.length < 64;
 
     if (isExplicitSection || isAllCapsShort) {
-      // If current section has content, flush it
-      if (currentSection.paragraphs.length > 0 || currentSection.clauses.length > 0) {
+      inNoticeSection = false;
+      if (
+        currentSection.paragraphs.length > 0 ||
+        currentSection.numberedPoints.length > 0 ||
+        currentSection.bulletPoints.length > 0
+      ) {
+        currentSection.clauses = [...currentSection.numberedPoints, ...currentSection.bulletPoints];
         sections.push(currentSection);
       }
       currentSection = {
-        heading: line,
+        heading: line.replace(/^\d+\.\s+/, ''),
         subheading: '',
         paragraphs: [],
+        numberedPoints: [],
+        bulletPoints: [],
         clauses: [],
         pageNumber: 1,
       };
       continue;
     }
 
-    // Detect numbered clauses
-    if (clauseRegex.test(line)) {
-      currentSection.clauses.push(line);
+    if (inNoticeSection) {
+      importantNotices.push(line.replace(/^[•\-*]\s*/, ''));
       continue;
     }
 
-    // Detect bullet points
+    if (numberedPointRegex.test(line)) {
+      currentSection.numberedPoints.push(line);
+      continue;
+    }
+
     if (bulletRegex.test(line)) {
-      currentSection.clauses.push(line);
+      const m = line.match(bulletRegex);
+      currentSection.bulletPoints.push(m?.[2] ? m[2].trim() : line);
       continue;
     }
 
-    // Regular paragraph line: concatenate or append
-    if (currentSection.paragraphs.length > 0 && !line.match(/^[A-Z]/)) {
-      // Append continuation to previous paragraph
+    if (currentSection.paragraphs.length > 0 && !line.match(/^[A-Z0-9]/)) {
       const lastIndex = currentSection.paragraphs.length - 1;
       currentSection.paragraphs[lastIndex] += ' ' + line;
     } else {
@@ -118,25 +137,35 @@ const structureDocumentText = (rawText, defaultTitle = 'Hostel Document') => {
     }
   }
 
-  // Push final section
-  if (currentSection.paragraphs.length > 0 || currentSection.clauses.length > 0) {
+  if (
+    currentSection.paragraphs.length > 0 ||
+    currentSection.numberedPoints.length > 0 ||
+    currentSection.bulletPoints.length > 0
+  ) {
+    currentSection.clauses = [...currentSection.numberedPoints, ...currentSection.bulletPoints];
     sections.push(currentSection);
   }
 
-  // Fallback if no sections detected
   if (sections.length === 0) {
     sections.push({
       heading: 'General Provisions',
       subheading: '',
       paragraphs: lines,
+      numberedPoints: [],
+      bulletPoints: [],
       clauses: [],
       pageNumber: 1,
     });
   }
 
+  const intro = sections[0]?.paragraphs[0]?.slice(0, 240) || '';
   return {
     title: docTitle,
-    summary: sections[0]?.paragraphs[0]?.slice(0, 200) || '',
+    category,
+    introduction: intro,
+    summary: intro,
+    importantNotices,
+    effectiveDate: '',
     sections,
   };
 };

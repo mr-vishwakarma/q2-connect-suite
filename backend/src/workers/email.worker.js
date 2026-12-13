@@ -231,6 +231,9 @@ function initEmailWorker() {
     emailWorker = new Worker(QUEUES.EMAIL, processEmailJob, {
       connection,
       concurrency: 5, // Bounded concurrency: max 5 parallel email tasks per node instance
+      drainDelay: Math.max(5, Number(process.env.BULLMQ_EMAIL_DRAIN_DELAY_SEC || 90)),
+      stalledInterval: Math.max(30000, Number(process.env.BULLMQ_STALLED_INTERVAL_MS || 300000)),
+      lockDuration: 60000,
       limiter: {
         max: 10,       // Max 10 emails
         duration: 1000 // per second

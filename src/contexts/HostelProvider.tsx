@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react';
 import { api } from '@/lib/api';
+import { hasRecoverableSession } from '@/lib/authTokenStore';
 import { queryClient } from '@/lib/queryClient';
 import { useAuth } from '@/hooks/useAuth';
 import { getErrorMessage } from '@/utils/errorHandling';
@@ -12,9 +13,8 @@ function getCurrentAuthScope(userId?: string, orgId?: string | null): string | n
 
 function readScopedBranches(expectedScope: string | null): HostelBranch[] {
   try {
-    const token = localStorage.getItem('accessToken');
     const cachedScope = localStorage.getItem('cached_hostel_scope');
-    if (!token || !expectedScope || cachedScope !== expectedScope) return [];
+    if (!hasRecoverableSession() || !expectedScope || cachedScope !== expectedScope) return [];
     const cached = localStorage.getItem('cached_hostel_branches');
     return cached ? JSON.parse(cached) : [];
   } catch {
@@ -55,7 +55,7 @@ export function HostelProvider({ children }: { children: ReactNode }) {
   });
 
   const [isLoading, setIsLoading] = useState<boolean>(() => {
-    return Boolean(localStorage.getItem('accessToken'));
+    return hasRecoverableSession();
   });
   const [error, setError] = useState<string | null>(null);
 
@@ -64,8 +64,7 @@ export function HostelProvider({ children }: { children: ReactNode }) {
 
   // Fetch branches dynamically from API (strictly scoped to staff/admin sessions)
   const fetchBranches = useCallback(async () => {
-    const token = localStorage.getItem('accessToken');
-    if (!token) {
+    if (!hasRecoverableSession()) {
       setIsLoading(false);
       return;
     }

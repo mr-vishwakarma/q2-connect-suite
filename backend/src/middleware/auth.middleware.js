@@ -14,13 +14,18 @@ const protect = async (req, res, next) => {
       return res.status(401).json({ success: false, message: 'Not authorized, no token' });
     }
 
-    // Verify token
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    // Get user from DB (without password)
-    const user = await User.findById(decoded.id).select('-password -refreshTokens');
-    if (!user) {
-      return res.status(401).json({ success: false, message: 'User not found' });
+    // Reuse pre-verified user from upstream verifyPolicyGate if same Bearer token
+    let user = null;
+    if (req.user && req._verifiedBearerToken === token) {
+      user = req.user;
+    } else {
+      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      user = await User.findById(decoded.id).select('-password -refreshTokens').lean();
+      if (!user) {
+        return res.status(401).json({ success: false, message: 'User not found' });
+      }
+      req._jwtDecoded = decoded;
+      req._verifiedBearerToken = token;
     }
 
     if (!user.isActive) {

@@ -12,6 +12,8 @@ const {
   refreshToken,
   logout,
   getMe,
+  getActiveSessions,
+  revokeActiveSession,
   checkAdminExists,
   getAdmins,
   deleteAdmin,
@@ -58,8 +60,10 @@ router.post('/complete-google-setup', authLimiter, completeGoogleSetup);
 router.post('/register', authLimiter, registerStudent);
 router.post('/register-admin', authLimiter, registerAdmin);
 router.post('/refresh', refreshToken);
-router.post('/logout', protect, logout);
+router.post('/logout', logout);
 router.get('/me', protect, getMe);
+router.get('/sessions', protect, getActiveSessions);
+router.delete('/sessions/:sessionId', protect, revokeActiveSession);
 router.get('/admin-exists', checkAdminExists);
 
 // Password Reset (dedicated rate limiter)

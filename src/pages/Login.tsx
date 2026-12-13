@@ -11,6 +11,7 @@ import { GoogleStep2Modal } from '@/components/auth/GoogleStep2Modal';
 import { GoogleInitialDetailsModal } from '@/components/auth/GoogleInitialDetailsModal';
 import { GoogleProfilePreview } from '@/services/api/auth.service';
 import { useAuth } from '@/hooks/useAuth';
+import { setAuthTokens } from '@/lib/authTokenStore';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/utils/errorHandling';
 import { toast } from 'react-toastify';
@@ -103,7 +104,7 @@ export default function Login() {
   const [workspaces] = useState<Workspace[]>([]);
   const [showWorkspaceSelect] = useState(false);
 
-  const { signIn, signInWithGoogle, requestGoogleRegistration, user, isAdmin } = useAuth();
+  const { signIn, signInWithGoogle, requestGoogleRegistration, refreshProfile, user, isAdmin } = useAuth();
   const navigate = useNavigate();
 
   // Sync role when URL search parameter changes
@@ -157,19 +158,18 @@ export default function Login() {
     const returnToParam = searchParams.get('returnTo');
 
     if (tokenParam && refreshParam) {
-      localStorage.setItem('accessToken', tokenParam);
-      localStorage.setItem('refreshToken', refreshParam);
+      setAuthTokens(tokenParam, refreshParam);
 
       window.history.replaceState({}, document.title, window.location.pathname);
       toast.success('Signed in with Google!', { toastId: 'oauth-success' });
 
-      if (returnToParam && returnToParam.startsWith('/')) {
-        navigate(returnToParam, { replace: true });
-      } else {
-        window.location.href = '/';
-      }
+      void refreshProfile().then(() => {
+        if (returnToParam && returnToParam.startsWith('/')) {
+          navigate(returnToParam, { replace: true });
+        }
+      });
     }
-  }, [searchParams, setSearchParams, navigate]);
+  }, [searchParams, setSearchParams, navigate, refreshProfile]);
 
   // Authenticated redirect guard: if already logged in and visiting without query, route to verified portal
   useEffect(() => {

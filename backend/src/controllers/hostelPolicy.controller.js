@@ -2,8 +2,10 @@ const {
   MANDATORY_CATEGORIES,
   resolveCanonicalHostelId,
   listDocuments,
-  getHostelPolicyReadiness,
   uploadAndCreateDraft,
+  uploadImagesAndCreateDraft,
+  reextractImageDraft,
+  createManualDraft,
   updateDraftContent,
   publishVersion,
   getVersionHistory,
@@ -12,12 +14,36 @@ const {
   getStudentAcceptanceHistory,
 } = require('../services/hostelPolicy.service');
 const { splitCombinedTextIntoCategories } = require('../services/policyExtraction.service');
+const { getSignedPolicyAssetUrl } = require('../services/policyAssetStorage.service');
 const HostelPolicyVersion = require('../models/HostelPolicyVersion');
 const Student = require('../models/Student');
+const { logAuditAction } = require('../middleware/audit.middleware');
+
+/**
+ * Helper to resolve optional org or branch scope cleanly.
+ */
+function resolveWriteHostelId(req) {
+  const scope = (req.body.scope || '').toString().toUpperCase();
+  if (scope === 'ORG' || scope === 'ORGANIZATION') {
+    return null;
+  }
+  if (
+    req.body.hostelId &&
+    req.body.hostelId !== 'all' &&
+    req.body.hostelId !== 'null' &&
+    req.body.hostelId !== 'undefined'
+  ) {
+    return req.body.hostelId;
+  }
+  if (scope === 'BRANCH') {
+    return req.headers['x-hostel-id'] || req.tenant?.hostelId || null;
+  }
+  return null;
+}
 
 /**
  * GET /api/policies/settings
- * Admin: List document statuses and readiness for active organization and branch.
+ * Admin: List document statuses, readiness, and student acceptance progress.
  */
 const getPolicySettings = async (req, res) => {
   try {
@@ -39,27 +65,16 @@ const getPolicySettings = async (req, res) => {
 
 /**
  * POST /api/policies/upload-draft
- * Admin: Upload PDF, parse text, and create/update draft version.
+ * Admin: Upload PDF, parse text, and create draft version.
  */
 const uploadPolicyDraft = async (req, res) => {
   try {
     const organizationId = req.organizationId || req.tenant?.organizationId;
-    let rawHostelId = null;
-    if (
-      req.body.hostelId &&
-      req.body.hostelId !== 'all' &&
-      req.body.hostelId !== 'null' &&
-      req.body.hostelId !== 'undefined'
-    ) {
-      rawHostelId = req.body.hostelId;
-    } else if (req.body.scope === 'BRANCH') {
-      rawHostelId = req.headers['x-hostel-id'] || req.tenant?.hostelId || null;
-    }
-
     if (!organizationId) {
       return res.status(403).json({ success: false, message: 'Organization tenant context required' });
     }
 
+    const rawHostelId = resolveWriteHostelId(req);
     const hostelId = await resolveCanonicalHostelId(organizationId, rawHostelId);
 
     if (!req.file || !req.file.buffer) {
@@ -67,7 +82,6 @@ const uploadPolicyDraft = async (req, res) => {
     }
 
     const { category, title, versionLabel, effectiveDate } = req.body;
-
     if (!category) {
       return res.status(400).json({ success: false, message: 'Document category is required' });
     }
@@ -84,6 +98,7 @@ const uploadPolicyDraft = async (req, res) => {
       fileSize: req.file.size,
       mimeType: req.file.mimetype,
       userId: req.user._id,
+      req,
     });
 
     return res.status(201).json({
@@ -98,8 +113,122 @@ const uploadPolicyDraft = async (req, res) => {
 };
 
 /**
+ * POST /api/policies/upload-images
+ * Admin: Upload ordered multi-page JPEG/PNG/WebP images, persist privately, and extract via Gemini API.
+ */
+const uploadPolicyImages = async (req, res) => {
+  try {
+    const organizationId = req.organizationId || req.tenant?.organizationId;
+    if (!organizationId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context required' });
+    }
+
+    const rawHostelId = resolveWriteHostelId(req);
+    const hostelId = await resolveCanonicalHostelId(organizationId, rawHostelId);
+    const { category, title, versionLabel, effectiveDate } = req.body;
+
+    if (!category) {
+      return res.status(400).json({ success: false, message: 'Document category is required' });
+    }
+
+    const files = Array.isArray(req.files) ? req.files : [];
+    const result = await uploadImagesAndCreateDraft({
+      organizationId,
+      hostelId,
+      category,
+      title,
+      versionLabel,
+      effectiveDate,
+      files,
+      userId: req.user._id,
+      req,
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: 'Images uploaded and structured via Gemini for owner review',
+      data: result,
+    });
+  } catch (error) {
+    console.error('uploadPolicyImages error:', error);
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * POST /api/policies/re-extract/:versionId
+ * Admin: Explicitly re-run Gemini extraction on stored draft images (optionally reordered).
+ */
+const reextractPolicyDraft = async (req, res) => {
+  try {
+    const organizationId = req.organizationId || req.tenant?.organizationId;
+    if (!organizationId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context required' });
+    }
+    const { versionId } = req.params;
+    const { pageOrder } = req.body || {};
+
+    const updatedVersion = await reextractImageDraft({
+      versionId,
+      organizationId,
+      userId: req.user._id,
+      pageOrder,
+      req,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Document images re-extracted successfully for review',
+      data: updatedVersion,
+    });
+  } catch (error) {
+    console.error('reextractPolicyDraft error:', error);
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * POST /api/policies/manual-draft
+ * Admin: Create a structured document draft manually without invoking Gemini.
+ */
+const createManualPolicyDraft = async (req, res) => {
+  try {
+    const organizationId = req.organizationId || req.tenant?.organizationId;
+    if (!organizationId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context required' });
+    }
+
+    const rawHostelId = resolveWriteHostelId(req);
+    const hostelId = await resolveCanonicalHostelId(organizationId, rawHostelId);
+    const { category, title, versionLabel, effectiveDate, structuredContent, rawText } = req.body;
+
+    const result = await createManualDraft({
+      organizationId,
+      hostelId,
+      category,
+      title,
+      versionLabel,
+      effectiveDate,
+      structuredContent,
+      rawText,
+      userId: req.user._id,
+      req,
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: 'Manual document draft created for review',
+      data: result,
+    });
+  } catch (error) {
+    console.error('createManualPolicyDraft error:', error);
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+/**
  * PUT /api/policies/draft/:versionId
- * Admin: Review and update draft content before publishing.
+ * Admin: Review and update draft content (structured JSON or raw text) before publishing.
  */
 const updateDraft = async (req, res) => {
   try {
@@ -116,6 +245,7 @@ const updateDraft = async (req, res) => {
       rawText,
       structuredContent,
       userId: req.user._id,
+      req,
     });
 
     return res.status(200).json({
@@ -131,7 +261,7 @@ const updateDraft = async (req, res) => {
 
 /**
  * POST /api/policies/publish/:versionId
- * Admin: Publish reviewed version and archive/supersede previous active version.
+ * Admin: Publish reviewed version and supersede previous active version.
  */
 const publishPolicyVersion = async (req, res) => {
   try {
@@ -162,7 +292,9 @@ const publishPolicyVersion = async (req, res) => {
  */
 const getDocumentHistory = async (req, res) => {
   try {
-    const organizationId = req.organizationId || req.tenant?.organizationId;
+    const organizationId = req.tenant?.isSuperAdmin
+      ? req.query.organizationId || req.organizationId || null
+      : req.organizationId || req.tenant?.organizationId;
     const { documentId } = req.params;
 
     const versions = await getVersionHistory(documentId, organizationId);
@@ -175,7 +307,7 @@ const getDocumentHistory = async (req, res) => {
 
 /**
  * POST /api/policies/split-combined
- * Admin: Splits a combined document text into the 3 categories for review.
+ * Admin: Splits a combined document text into the 3 categories.
  */
 const splitCombinedDocument = async (req, res) => {
   try {
@@ -198,7 +330,7 @@ const splitCombinedDocument = async (req, res) => {
  */
 const getApplicablePolicies = async (req, res) => {
   try {
-    const status = await getStudentPolicyStatus(req.user);
+    const status = await getStudentPolicyStatus(req.user, null, { light: false });
     return res.status(200).json({ success: true, data: status });
   } catch (error) {
     console.error('getApplicablePolicies error:', error);
@@ -208,11 +340,11 @@ const getApplicablePolicies = async (req, res) => {
 
 /**
  * GET /api/policies/student-status
- * Student: Check if user has pending mandatory policy acceptances.
+ * Student: Fast lightweight check if user has pending mandatory policy acceptances.
  */
 const getStudentStatus = async (req, res) => {
   try {
-    const status = await getStudentPolicyStatus(req.user);
+    const status = await getStudentPolicyStatus(req.user, null, { light: true });
     return res.status(200).json({
       success: true,
       allAccepted: status.allAccepted,
@@ -231,13 +363,15 @@ const getStudentStatus = async (req, res) => {
  */
 const acceptPolicies = async (req, res) => {
   try {
-    const { documentVersions } = req.body;
+    const { documentVersions, acceptedVia } = req.body;
     const userAgent = req.headers['user-agent'] || '';
 
     const result = await recordStudentAcceptance({
       user: req.user,
       documentVersions,
+      acceptedVia: acceptedVia || 'FIRST_LOGIN_GATE',
       userAgent,
+      req,
     });
 
     return res.status(200).json({
@@ -252,12 +386,12 @@ const acceptPolicies = async (req, res) => {
 };
 
 /**
- * GET /api/policies/student-history
+ * GET /api/policies/history
  * Student: View personal acceptance history.
  */
 const getStudentHistory = async (req, res) => {
   try {
-    let student = await Student.findOne({ userId: req.user._id });
+    const student = await Student.findOne({ userId: req.user._id }).select('_id').lean();
     if (!student) {
       return res.status(200).json({ success: true, data: [] });
     }
@@ -272,7 +406,7 @@ const getStudentHistory = async (req, res) => {
 
 /**
  * GET /api/policies/view/:versionId
- * Authenticated: View a specific policy version's readable content.
+ * Authenticated: View a specific policy version's readable content (tenant-scoped).
  */
 const viewPolicyVersion = async (req, res) => {
   try {
@@ -283,7 +417,6 @@ const viewPolicyVersion = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Policy document version not found' });
     }
 
-    // Tenant check: ensure version belongs to user's organization (or Super Admin)
     const userOrgId = req.organizationId || req.tenant?.organizationId || req.user.activeOrganizationId;
     if (
       !req.user.isSuperAdmin &&
@@ -291,7 +424,30 @@ const viewPolicyVersion = async (req, res) => {
       userOrgId &&
       String(version.organizationId) !== String(userOrgId)
     ) {
+      try {
+        await logAuditAction({
+          req,
+          action: 'POLICY_UNAUTHORIZED_ACCESS_ATTEMPT',
+          entityType: 'HostelPolicyVersion',
+          entityId: version._id,
+          actor: req.user,
+          newValue: { targetOrg: String(version.organizationId) },
+        });
+      } catch {}
       return res.status(403).json({ success: false, message: 'Access denied to foreign policy document' });
+    }
+
+    if (req.user.role === 'student') {
+      try {
+        await logAuditAction({
+          req,
+          action: 'POLICY_DOCUMENT_OPENED',
+          entityType: 'HostelPolicyVersion',
+          entityId: version._id,
+          actor: req.user,
+          newValue: { category: version.category, versionNumber: version.versionNumber },
+        });
+      } catch {}
     }
 
     return res.status(200).json({
@@ -300,12 +456,21 @@ const viewPolicyVersion = async (req, res) => {
         id: version._id,
         category: version.category,
         title: version.title,
+        versionNumber: version.versionNumber,
         versionLabel: version.versionLabel,
         effectiveDate: version.effectiveDate,
         publishedAt: version.publishedAt,
+        sourceType: version.sourceType || 'PDF',
         structuredContent: version.structuredContent,
         rawText: version.rawText,
         contentHash: version.contentHash,
+        extractionMetadata: version.extractionMetadata,
+        originalAssetReferences: (version.originalAssetReferences || []).map((r, idx) => ({
+          pageNumber: r.pageNumber || idx + 1,
+          fileName: r.fileName,
+          mimeType: r.mimeType,
+          endpointUrl: `/api/policies/asset/${version._id}/${idx}`,
+        })),
         file: {
           originalFileName: version.file?.originalFileName,
           pageCount: version.file?.pageCount,
@@ -318,9 +483,59 @@ const viewPolicyVersion = async (req, res) => {
   }
 };
 
+/**
+ * GET /api/policies/asset/:versionId/:index
+ * Authenticated & tenant-isolated access to private policy source image/PDF via short-lived signed ImageKit URL.
+ */
+const viewPolicyAsset = async (req, res) => {
+  try {
+    const { versionId, index } = req.params;
+    const idx = Number.parseInt(index, 10);
+
+    const version = await HostelPolicyVersion.findById(versionId)
+      .select('organizationId originalAssetReferences')
+      .lean();
+    if (!version) {
+      return res.status(404).json({ success: false, message: 'Policy document version not found' });
+    }
+
+    const userOrgId = req.organizationId || req.tenant?.organizationId || req.user.activeOrganizationId;
+    if (
+      !req.user.isSuperAdmin &&
+      req.user.role !== 'super_admin' &&
+      userOrgId &&
+      String(version.organizationId) !== String(userOrgId)
+    ) {
+      return res.status(403).json({ success: false, message: 'Access denied to foreign policy asset' });
+    }
+
+    const ref = Array.isArray(version.originalAssetReferences) ? version.originalAssetReferences[idx] : null;
+    if (!ref) {
+      return res.status(404).json({ success: false, message: 'Requested document page asset not found' });
+    }
+
+    const signedUrl = getSignedPolicyAssetUrl(ref, 300);
+    if (!signedUrl) {
+      return res.status(404).json({ success: false, message: 'Asset URL unavailable' });
+    }
+
+    if (req.query.format === 'json') {
+      return res.status(200).json({ success: true, url: signedUrl, mimeType: ref.mimeType, fileName: ref.fileName });
+    }
+
+    return res.redirect(302, signedUrl);
+  } catch (error) {
+    console.error('viewPolicyAsset error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 module.exports = {
   getPolicySettings,
   uploadPolicyDraft,
+  uploadPolicyImages,
+  reextractPolicyDraft,
+  createManualPolicyDraft,
   updateDraft,
   publishPolicyVersion,
   getDocumentHistory,
@@ -330,4 +545,5 @@ module.exports = {
   acceptPolicies,
   getStudentHistory,
   viewPolicyVersion,
+  viewPolicyAsset,
 };

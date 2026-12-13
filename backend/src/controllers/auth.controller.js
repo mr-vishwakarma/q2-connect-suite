@@ -7,27 +7,38 @@ const { sendPasswordResetEmail, isRoutableEmail, getTrustedFrontendUrl } = requi
 const { getBackendBaseUrl } = require('../config/domains');
 const { PORTALS, normalizePortal, isRoleAllowedForPortal } = require('../utils/portalAccess');
 const { logAuditAction } = require('../middleware/audit.middleware');
+const {
+  issueLoginSession,
+  rotateRefreshSession,
+  revokeSessionByToken,
+  revokeAllUserSessions,
+  extractRefreshTokenFromRequest,
+  listUserActiveSessions,
+  revokeSpecificUserSession,
+  signAccessToken,
+  signRefreshToken,
+} = require('../services/session.service');
 
-// Helper: generate tokens
+// Helper: generate tokens (backward-compatible wrapper preserving 15m / 7d defaults)
 const generateTokens = (userId) => {
-  const accessToken = jwt.sign({ id: userId }, process.env.JWT_SECRET, {
-    expiresIn: process.env.JWT_EXPIRES_IN || '15m',
-  });
-  const refreshToken = jwt.sign({ id: userId }, process.env.JWT_REFRESH_SECRET, {
-    expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
-  });
+  const accessToken = signAccessToken(userId);
+  const sid = crypto.randomBytes(8).toString('hex');
+  const refreshToken = signRefreshToken(userId, sid);
   return { accessToken, refreshToken };
 };
 
 /**
- * Resolves active organization and enabled features for a given user.
+ * Resolves active organization and enabled features for any user (including students without Membership rows).
  */
-const resolveUserFeaturesAndOrg = async (userId) => {
+const resolveUserFeaturesAndOrg = async (userId, fallbackOrganizationId = null) => {
   const Membership = require('../models/Membership');
+  const Organization = require('../models/Organization');
   const OrganizationFeature = require('../models/OrganizationFeature');
+  const { checkFeatureEntitlement } = require('../services/assistantEntitlement.service');
 
   let featuresMap = {};
   let organization = null;
+  let isPrimaryMembership = false;
 
   try {
     const membership = await Membership.findOne({ userId, status: 'ACTIVE' })
@@ -36,18 +47,37 @@ const resolveUserFeaturesAndOrg = async (userId) => {
 
     if (membership && membership.organizationId) {
       organization = membership.organizationId;
-      const orgFeatures = await OrganizationFeature.find({ organizationId: organization._id, enabled: true })
-        .select('featureKey')
-        .lean();
+      isPrimaryMembership = membership.role === 'ORGANIZATION_OWNER';
+    } else if (fallbackOrganizationId) {
+      organization = await Organization.findById(fallbackOrganizationId).lean();
+    } else {
+      const studentDoc = await Student.findOne({ userId }).select('organizationId').lean();
+      if (studentDoc?.organizationId) {
+        organization = await Organization.findById(studentDoc.organizationId).lean();
+      }
+    }
+
+    if (organization?._id) {
+      const [orgFeatures, assistantEntitled] = await Promise.all([
+        OrganizationFeature.find({ organizationId: organization._id, enabled: true })
+          .select('featureKey')
+          .lean(),
+        checkFeatureEntitlement(organization._id, 'student_help_assistant').catch(() => false),
+      ]);
       orgFeatures.forEach((f) => {
         featuresMap[f.featureKey] = true;
       });
+      if (assistantEntitled) {
+        featuresMap.student_help_assistant = true;
+      } else {
+        delete featuresMap.student_help_assistant;
+      }
     }
   } catch (err) {
     console.error('Error resolving user features and organization:', err);
   }
 
-  return { organization, features: featuresMap };
+  return { organization, features: featuresMap, isPrimaryMembership };
 };
 
 /**
@@ -101,15 +131,24 @@ const handleUnifiedLogin = async (req, res, defaultPortal) => {
 
     // Determine authoritative portal for this endpoint (defaultPortal takes precedence to prevent client-side spoofing)
     const requestedPortal = defaultPortal || normalizePortal(req.body.portal) || PORTALS.STUDENT;
+    const lowerIdentifier = rawIdentifier.toLowerCase();
 
-    // Find by username or email (case-insensitive)
-    const escaped = rawIdentifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const user = await User.findOne({
+    // Fast indexed lookup via usernameLower / email / exact username first
+    let user = await User.findOne({
       $or: [
-        { username: new RegExp('^' + escaped + '$', 'i') },
-        { email: rawIdentifier.toLowerCase() }
+        { usernameLower: lowerIdentifier },
+        { email: lowerIdentifier },
+        { username: rawIdentifier },
       ],
     });
+
+    // Legacy fallback only for older accounts created before usernameLower existed
+    if (!user) {
+      const escaped = rawIdentifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      user = await User.findOne({
+        username: new RegExp('^' + escaped + '$', 'i'),
+      });
+    }
 
     if (!user) {
       return res.status(401).json({ success: false, message: 'Invalid credentials' });
@@ -177,75 +216,81 @@ const handleUnifiedLogin = async (req, res, defaultPortal) => {
       });
     }
 
-    // Reset lockout upon successful login
+    // Reset lockout & sync normalized username index if needed
+    let shouldSaveUser = false;
     if (user.failedLoginAttempts > 0 || user.lockUntil) {
       user.failedLoginAttempts = 0;
       user.lockUntil = null;
+      shouldSaveUser = true;
+    }
+    if (user.username && !user.usernameLower) {
+      user.usernameLower = user.username.trim().toLowerCase();
+      shouldSaveUser = true;
     }
 
-    // Authoritative check: Prevent suspended organization or deactivated hostel access
-    if (user.role !== 'super_admin' && !user.isSuperAdmin) {
-      const Organization = require('../models/Organization');
-      const Hostel = require('../models/Hostel');
+    // Run independent tenant status, org features, student profile, and primary-admin resolution in parallel
+    const Organization = require('../models/Organization');
+    const Hostel = require('../models/Hostel');
+    const { isUserPrimaryAdmin } = require('./adminManagement.controller');
 
-      if (user.activeOrganizationId) {
-        const orgDoc = await Organization.findById(user.activeOrganizationId).select('status name').lean();
-        if (orgDoc && orgDoc.status === 'SUSPENDED') {
-          return res.status(403).json({
-            success: false,
-            code: 'TENANT_SUSPENDED',
-            message: 'This organization account has been suspended. Please contact platform administration.',
-          });
-        }
-      }
+    const checkOrgStatus =
+      user.role !== 'super_admin' && !user.isSuperAdmin && user.activeOrganizationId
+        ? Organization.findById(user.activeOrganizationId).select('status name').lean()
+        : Promise.resolve(null);
 
-      if (user.role !== 'admin' && user.activeHostelId) {
-        const hostelDoc = await Hostel.findById(user.activeHostelId).select('status name').lean();
-        if (hostelDoc && (hostelDoc.status === 'SUSPENDED' || hostelDoc.status === 'INACTIVE' || hostelDoc.status === 'ARCHIVED')) {
-          return res.status(403).json({
-            success: false,
-            code: 'HOSTEL_SUSPENDED',
-            message: 'This hostel property has been deactivated or suspended. Please contact administration.',
-          });
-        }
-      }
-    }
+    const checkHostelStatus =
+      user.role !== 'super_admin' && !user.isSuperAdmin && user.role !== 'admin' && user.activeHostelId
+        ? Hostel.findById(user.activeHostelId).select('status name').lean()
+        : Promise.resolve(null);
 
-    const { accessToken, refreshToken } = generateTokens(user._id);
-
-    // Store refresh token
-    user.refreshTokens.push(refreshToken);
-    if (user.refreshTokens.length > 5) user.refreshTokens.shift(); // keep latest 5
-    await user.save({ validateBeforeSave: false });
-
-    // Fetch student profile and organization features in parallel
-    const [resolvedOrgFeatures, studentProfile] = await Promise.all([
-      resolveUserFeaturesAndOrg(user._id),
-      (user.role === 'student' && user.studentId) ? Student.findById(user.studentId).lean() : Promise.resolve(null),
+    const [orgDoc, hostelDoc, resolvedOrgFeatures, studentProfile, isPrimary] = await Promise.all([
+      checkOrgStatus,
+      checkHostelStatus,
+      resolveUserFeaturesAndOrg(user._id, user.activeOrganizationId),
+      user.role === 'student' && user.studentId ? Student.findById(user.studentId).lean() : Promise.resolve(null),
+      isUserPrimaryAdmin(user, user.activeOrganizationId),
     ]);
 
-    await logAuditAction({
+    if (orgDoc && orgDoc.status === 'SUSPENDED') {
+      return res.status(403).json({
+        success: false,
+        code: 'TENANT_SUSPENDED',
+        message: 'This organization account has been suspended. Please contact platform administration.',
+      });
+    }
+
+    if (hostelDoc && ['SUSPENDED', 'INACTIVE', 'ARCHIVED'].includes(hostelDoc.status)) {
+      return res.status(403).json({
+        success: false,
+        code: 'HOSTEL_SUSPENDED',
+        message: 'This hostel property has been deactivated or suspended. Please contact administration.',
+      });
+    }
+
+    // Issue 15m access token + 7-day hashed AuthSession + HttpOnly cookie (plus persist lockout reset if needed)
+    const [{ accessToken, refreshToken }, policyStatus] = await Promise.all([
+      issueLoginSession({ user, req, res }),
+      user.role === 'student'
+        ? require('../services/hostelPolicy.service')
+            .getStudentPolicyStatus(user, studentProfile, { light: true })
+            .catch(() => null)
+        : Promise.resolve(null),
+      shouldSaveUser ? user.save({ validateBeforeSave: false }) : Promise.resolve(),
+    ]);
+
+    // Non-blocking audit log so login latency is not penalized by log persistence
+    void logAuditAction({
       req,
       action: 'LOGIN_SUCCESS',
       entityType: 'PORTAL',
       entityId: requestedPortal,
       actor: user,
       newValue: { portal: requestedPortal, role: user.role },
-    });
+    }).catch(() => {});
 
-    const { isUserPrimaryAdmin } = require('./adminManagement.controller');
-    const isPrimary = await isUserPrimaryAdmin(user, user.activeOrganizationId);
     const userPayload = user.toJSON();
     userPayload.isPrimaryAdmin = isPrimary;
     userPayload.is_primary = isPrimary;
-
-    let policyStatus = null;
-    if (user.role === 'student') {
-      try {
-        const { getStudentPolicyStatus } = require('../services/hostelPolicy.service');
-        policyStatus = await getStudentPolicyStatus(user, studentProfile);
-      } catch (e) {}
-    }
 
     return res.status(200).json({
       success: true,
@@ -495,10 +540,10 @@ const handleGoogleOAuthCallback = async (req, res) => {
     user.failedLoginAttempts = 0;
     user.lockUntil = null;
 
-    const { accessToken, refreshToken } = generateTokens(user._id);
-    user.refreshTokens.push(refreshToken);
-    if (user.refreshTokens.length > 5) user.refreshTokens.shift();
-    await user.save({ validateBeforeSave: false });
+    const [{ accessToken, refreshToken }] = await Promise.all([
+      issueLoginSession({ user, req, res }),
+      user.save({ validateBeforeSave: false }),
+    ]);
 
     // Build safe redirect URL
     const params = new URLSearchParams({
@@ -631,15 +676,20 @@ const googleLogin = async (req, res) => {
       user.failedLoginAttempts = 0;
       user.lockUntil = null;
 
-      const { accessToken, refreshToken } = generateTokens(user._id);
-      user.refreshTokens.push(refreshToken);
-      if (user.refreshTokens.length > 5) user.refreshTokens.shift();
-      await user.save({ validateBeforeSave: false });
-
-      const [resolvedOrgFeatures, studentProfile] = await Promise.all([
-        resolveUserFeaturesAndOrg(user._id),
-        (user.role === 'student' && user.studentId) ? Student.findById(user.studentId).lean() : Promise.resolve(null),
+      const [{ accessToken, refreshToken }, resolvedOrgFeatures, studentProfile] = await Promise.all([
+        issueLoginSession({ user, req, res }),
+        resolveUserFeaturesAndOrg(user._id, user.activeOrganizationId),
+        user.role === 'student' && user.studentId ? Student.findById(user.studentId).lean() : Promise.resolve(null),
+        user.save({ validateBeforeSave: false }),
       ]);
+
+      let policyStatus = null;
+      if (user.role === 'student') {
+        try {
+          const { getStudentPolicyStatus } = require('../services/hostelPolicy.service');
+          policyStatus = await getStudentPolicyStatus(user, studentProfile, { light: true });
+        } catch {}
+      }
 
       return res.status(200).json({
         success: true,
@@ -651,6 +701,7 @@ const googleLogin = async (req, res) => {
         student: studentProfile,
         organization: resolvedOrgFeatures.organization,
         features: resolvedOrgFeatures.features,
+        policyStatus,
       });
     }
 
@@ -783,11 +834,18 @@ const completeGoogleSetup = async (req, res) => {
       console.error('Error notifying admin of resident setup completion:', notifErr);
     }
 
-    const { accessToken, refreshToken } = generateTokens(user._id);
-    user.refreshTokens.push(refreshToken);
-    await user.save({ validateBeforeSave: false });
+    const [{ accessToken, refreshToken }, resolvedOrgFeatures] = await Promise.all([
+      issueLoginSession({ user, req, res }),
+      resolveUserFeaturesAndOrg(user._id),
+    ]);
 
-    const resolvedOrgFeatures = await resolveUserFeaturesAndOrg(user._id);
+    let policyStatus = null;
+    if (user.role === 'student') {
+      try {
+        const { getStudentPolicyStatus } = require('../services/hostelPolicy.service');
+        policyStatus = await getStudentPolicyStatus(user, student, { light: true });
+      } catch {}
+    }
 
     return res.status(201).json({
       success: true,
@@ -798,6 +856,7 @@ const completeGoogleSetup = async (req, res) => {
       student,
       organization: resolvedOrgFeatures.organization,
       features: resolvedOrgFeatures.features,
+      policyStatus,
     });
   } catch (error) {
     console.error('Complete Google Setup error:', error);
@@ -885,10 +944,7 @@ const registerAdmin = async (req, res) => {
       role: 'admin',
       hostels: hostels || ['Q2', 'Q2.0', 'Q2.1'] // default to all if not provided
     });
-    const { accessToken, refreshToken } = generateTokens(user._id);
-
-    user.refreshTokens.push(refreshToken);
-    await user.save({ validateBeforeSave: false });
+    const { accessToken, refreshToken } = await issueLoginSession({ user, req, res });
 
     return res.status(201).json({
       success: true,
@@ -901,79 +957,93 @@ const registerAdmin = async (req, res) => {
   }
 };
 
-// @desc    Refresh access token
+// @desc    Refresh access token (one-time rotation, 7-day absolute session cap, reuse detection)
 // @route   POST /api/auth/refresh
-// @access  Public
+// @access  Public (Cookie or Refresh Token)
 const refreshToken = async (req, res) => {
   try {
-    const { refreshToken: token } = req.body;
-    if (!token) {
-      return res.status(401).json({ success: false, message: 'Refresh token required' });
+    const rawToken = extractRefreshTokenFromRequest(req);
+    const { user, accessToken, refreshToken: newRefreshToken } = await rotateRefreshSession({
+      rawToken,
+      req,
+      res,
+    });
+
+    let policyStatus = null;
+    if (user.role === 'student') {
+      try {
+        const { getStudentPolicyStatus } = require('../services/hostelPolicy.service');
+        policyStatus = await getStudentPolicyStatus(user, null, { light: true });
+      } catch {}
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_REFRESH_SECRET);
-    const user = await User.findById(decoded.id);
-
-    if (!user || !user.refreshTokens.includes(token)) {
-      return res.status(401).json({ success: false, message: 'Invalid refresh token' });
-    }
-
-    if (!user.isActive) {
-      return res.status(401).json({ success: false, message: 'Account is deactivated' });
-    }
-
-    // Check organization and hostel suspension on token refresh
-    if (user.role !== 'super_admin' && !user.isSuperAdmin) {
-      const Organization = require('../models/Organization');
-      const Hostel = require('../models/Hostel');
-
-      if (user.activeOrganizationId) {
-        const orgDoc = await Organization.findById(user.activeOrganizationId).select('status').lean();
-        if (orgDoc && orgDoc.status === 'SUSPENDED') {
-          return res.status(403).json({
-            success: false,
-            code: 'TENANT_SUSPENDED',
-            message: 'This organization account has been suspended.',
-          });
-        }
-      }
-
-      if (user.role !== 'admin' && user.activeHostelId) {
-        const hostelDoc = await Hostel.findById(user.activeHostelId).select('status').lean();
-        if (hostelDoc && (hostelDoc.status === 'SUSPENDED' || hostelDoc.status === 'INACTIVE' || hostelDoc.status === 'ARCHIVED')) {
-          return res.status(403).json({
-            success: false,
-            code: 'HOSTEL_SUSPENDED',
-            message: 'This hostel property has been suspended.',
-          });
-        }
-      }
-    }
-
-    // Rotate refresh token
-    user.refreshTokens = user.refreshTokens.filter((t) => t !== token);
-    const { accessToken, refreshToken: newRefreshToken } = generateTokens(user._id);
-    user.refreshTokens.push(newRefreshToken);
-    await user.save({ validateBeforeSave: false });
-
-    return res.status(200).json({ success: true, accessToken, refreshToken: newRefreshToken });
+    return res.status(200).json({
+      success: true,
+      accessToken,
+      refreshToken: newRefreshToken,
+      policyStatus,
+    });
   } catch (error) {
-    return res.status(401).json({ success: false, message: 'Invalid or expired refresh token' });
+    return res.status(error.statusCode || 401).json({
+      success: false,
+      code: error.code,
+      message: error.message || 'Invalid or expired refresh token',
+    });
   }
 };
 
-// @desc    Logout
+// @desc    Logout & revoke server-side session
 // @route   POST /api/auth/logout
-// @access  Private
+// @access  Public/Private (Works cleanly even if 15m accessToken has expired)
 const logout = async (req, res) => {
   try {
-    const { refreshToken: token } = req.body;
-    const user = await User.findById(req.user._id);
-    if (user && token) {
-      user.refreshTokens = user.refreshTokens.filter((t) => t !== token);
-      await user.save({ validateBeforeSave: false });
+    const rawToken = extractRefreshTokenFromRequest(req);
+    let userId = req.user?._id || null;
+
+    if (!userId && req.headers.authorization?.startsWith('Bearer ')) {
+      try {
+        const decoded = jwt.verify(req.headers.authorization.split(' ')[1], process.env.JWT_SECRET, {
+          ignoreExpiration: true,
+        });
+        userId = decoded?.id || null;
+      } catch {}
     }
+    if (!userId && rawToken) {
+      try {
+        const decoded = jwt.verify(rawToken, process.env.JWT_REFRESH_SECRET, { ignoreExpiration: true });
+        userId = decoded?.id || null;
+      } catch {}
+    }
+
+    await revokeSessionByToken({ rawToken, userId, req, res, reason: 'LOGOUT' });
     return res.status(200).json({ success: true, message: 'Logged out successfully' });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get active sessions for authenticated user
+// @route   GET /api/auth/sessions
+// @access  Private
+const getActiveSessions = async (req, res) => {
+  try {
+    const sessions = await listUserActiveSessions(req.user._id);
+    return res.status(200).json({ success: true, data: sessions });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Revoke a specific session for authenticated user
+// @route   DELETE /api/auth/sessions/:sessionId
+// @access  Private
+const revokeActiveSession = async (req, res) => {
+  try {
+    const revoked = await revokeSpecificUserSession(req.user._id, req.params.sessionId, req);
+    if (!revoked) {
+      return res.status(404).json({ success: false, message: 'Active session not found' });
+    }
+    return res.status(200).json({ success: true, message: 'Session revoked successfully' });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -984,42 +1054,44 @@ const logout = async (req, res) => {
 // @access  Private
 const getMe = async (req, res) => {
   try {
-    if (req.user.role !== 'super_admin' && !req.user.isSuperAdmin) {
-      const Organization = require('../models/Organization');
-      const Hostel = require('../models/Hostel');
+    const Organization = require('../models/Organization');
+    const Hostel = require('../models/Hostel');
+    const { isUserPrimaryAdmin } = require('./adminManagement.controller');
 
-      if (req.user.activeOrganizationId) {
-        const orgDoc = await Organization.findById(req.user.activeOrganizationId).select('status').lean();
-        if (orgDoc && orgDoc.status === 'SUSPENDED') {
-          return res.status(403).json({
-            success: false,
-            code: 'TENANT_SUSPENDED',
-            message: 'This organization account has been suspended.',
-          });
-        }
-      }
+    const checkHostel =
+      req.user.role !== 'super_admin' && !req.user.isSuperAdmin && req.user.role !== 'admin' && req.user.activeHostelId
+        ? Hostel.findById(req.user.activeHostelId).select('status').lean()
+        : Promise.resolve(null);
 
-      if (req.user.role !== 'admin' && req.user.activeHostelId) {
-        const hostelDoc = await Hostel.findById(req.user.activeHostelId).select('status').lean();
-        if (hostelDoc && (hostelDoc.status === 'SUSPENDED' || hostelDoc.status === 'INACTIVE' || hostelDoc.status === 'ARCHIVED')) {
-          return res.status(403).json({
-            success: false,
-            code: 'HOSTEL_SUSPENDED',
-            message: 'This hostel property has been suspended.',
-          });
-        }
-      }
-    }
+    const checkOrg =
+      req.user.role !== 'super_admin' && !req.user.isSuperAdmin && req.user.activeOrganizationId
+        ? Organization.findById(req.user.activeOrganizationId).select('status').lean()
+        : Promise.resolve(null);
 
-    const [studentProfile, resolvedOrgFeatures] = await Promise.all([
-      (req.user.role === 'student' && req.user.studentId)
-        ? Student.findById(req.user.studentId).lean()
-        : Promise.resolve(null),
-      resolveUserFeaturesAndOrg(req.user._id),
+    const [orgDoc, hostelDoc, studentProfile, resolvedOrgFeatures, isPrimary] = await Promise.all([
+      checkOrg,
+      checkHostel,
+      req.user.role === 'student' && req.user.studentId ? Student.findById(req.user.studentId).lean() : Promise.resolve(null),
+      resolveUserFeaturesAndOrg(req.user._id, req.user.activeOrganizationId),
+      isUserPrimaryAdmin(req.user, req.user.activeOrganizationId),
     ]);
 
-    const { isUserPrimaryAdmin } = require('./adminManagement.controller');
-    const isPrimary = await isUserPrimaryAdmin(req.user, req.user.activeOrganizationId);
+    if (orgDoc && orgDoc.status === 'SUSPENDED') {
+      return res.status(403).json({
+        success: false,
+        code: 'TENANT_SUSPENDED',
+        message: 'This organization account has been suspended.',
+      });
+    }
+
+    if (hostelDoc && ['SUSPENDED', 'INACTIVE', 'ARCHIVED'].includes(hostelDoc.status)) {
+      return res.status(403).json({
+        success: false,
+        code: 'HOSTEL_SUSPENDED',
+        message: 'This hostel property has been suspended.',
+      });
+    }
+
     const userPayload = req.user.toJSON ? req.user.toJSON() : req.user.toObject ? req.user.toObject() : { ...req.user };
     userPayload.isPrimaryAdmin = isPrimary;
     userPayload.is_primary = isPrimary;
@@ -1028,8 +1100,8 @@ const getMe = async (req, res) => {
     if (req.user.role === 'student') {
       try {
         const { getStudentPolicyStatus } = require('../services/hostelPolicy.service');
-        policyStatus = await getStudentPolicyStatus(req.user, studentProfile);
-      } catch (e) {}
+        policyStatus = await getStudentPolicyStatus(req.user, studentProfile, { light: true });
+      } catch {}
     }
 
     return res.status(200).json({
@@ -1355,7 +1427,8 @@ const resetPassword = async (req, res) => {
       user.isActive = true;
     }
     
-    // Invalidate refresh tokens to log out all other active sessions
+    // Invalidate all active AuthSessions & legacy refresh tokens on password reset
+    await revokeAllUserSessions(user._id, 'PASSWORD_RESET');
     user.refreshTokens = [];
 
     await user.save();
@@ -1392,7 +1465,8 @@ const resetPassword = async (req, res) => {
 };
 
 module.exports = { 
-  login, adminLogin, superAdminLogin, registerAdmin, refreshToken, logout, getMe, 
+  login, adminLogin, superAdminLogin, registerAdmin, refreshToken, logout, getMe,
+  getActiveSessions, revokeActiveSession,
   checkAdminExists, getAdmins, deleteAdmin, requestPasswordReset, resetPassword,
   googleLogin, initiateGoogleOAuth, handleGoogleOAuthCallback, registerStudent, completeGoogleSetup, requestGoogleRegistration,
   sanitizeReturnTo, getGoogleCallbackUrl, signOAuthState, verifyOAuthState

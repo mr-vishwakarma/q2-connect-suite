@@ -68,6 +68,7 @@ const mediaMetadataSchema = new mongoose.Schema(
         'FEE_RECEIPT',
         'ORGANIZATION_LOGO',
         'ORGANIZATION_AADHAAR',
+        'HOSTEL_POLICY_ASSET',
         'GENERAL_MEDIA',
       ],
       required: true,
@@ -79,7 +80,7 @@ const mediaMetadataSchema = new mongoose.Schema(
     },
     ownerModel: {
       type: String,
-      enum: ['Student', 'User', 'MessRequest', 'FeePayment', 'Organization'],
+      enum: ['Student', 'User', 'MessRequest', 'FeePayment', 'Organization', 'HostelPolicyVersion'],
     },
     status: {
       type: String,

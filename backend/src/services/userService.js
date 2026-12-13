@@ -152,8 +152,8 @@ const userService = {
     const user = await User.findById(id);
     if (!user) throw new Error('User not found');
 
-    user.refreshTokens = [];
-    await user.save();
+    const { revokeAllUserSessions } = require('./session.service');
+    await revokeAllUserSessions(id, 'ADMIN_REVOKED');
 
     return { success: true, message: 'All active sessions have been revoked' };
   },

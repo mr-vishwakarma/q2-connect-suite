@@ -2,9 +2,12 @@ const mongoose = require('mongoose');
 const Suggestion = require('../models/Suggestion');
 const Student = require('../models/Student');
 
+const STUDENT_LIST_PROJECTION = '_id title description status adminReply hostel hostelId createdAt updatedAt';
+const ADMIN_LIST_PROJECTION = '_id userId studentId organizationId hostelId hostel title description status adminReply createdAt updatedAt';
+
 const getSuggestions = async (req, res) => {
   try {
-    const { hostel, status, page = 1, limit = 50 } = req.query;
+    const { hostel, status, search, from, to, page = 1, limit = 15 } = req.query;
     const query = {};
 
     const orgId = req.organizationId || req.tenant?.organizationId;
@@ -16,7 +19,8 @@ const getSuggestions = async (req, res) => {
       query.organizationId = orgId;
     }
 
-    if (req.user.role === 'student') {
+    const isStudent = req.user.role === 'student';
+    if (isStudent) {
       query.userId = req.user._id;
     } else {
       if (hostel && hostel !== 'All') {
@@ -26,30 +30,62 @@ const getSuggestions = async (req, res) => {
       }
     }
 
-    if (status) query.status = status;
+    if (status && status !== 'all') {
+      query.status = status;
+    }
 
-    const pageNum = Math.max(parseInt(page) || 1, 1);
-    const limitAmount = Math.min(Math.max(parseInt(limit) || 20, 1), 100);
+    if (from || to) {
+      query.createdAt = {};
+      if (from) {
+        const fromDate = new Date(from);
+        if (!isNaN(fromDate.getTime())) query.createdAt.$gte = fromDate;
+      }
+      if (to) {
+        const toDate = new Date(to);
+        if (!isNaN(toDate.getTime())) query.createdAt.$lte = toDate;
+      }
+      if (Object.keys(query.createdAt).length === 0) delete query.createdAt;
+    }
+
+    if (search && String(search).trim()) {
+      const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'i');
+      query.$or = [{ title: regex }, { description: regex }];
+    }
+
+    const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+    const limitAmount = Math.min(Math.max(parseInt(limit, 10) || 15, 1), 100);
     const skip = (pageNum - 1) * limitAmount;
+
+    let findQuery = Suggestion.find(query)
+      .select(isStudent ? STUDENT_LIST_PROJECTION : ADMIN_LIST_PROJECTION)
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(skip)
+      .limit(limitAmount);
+
+    // Avoid unnecessary populate joins on student self-queries
+    if (!isStudent) {
+      findQuery = findQuery
+        .populate('userId', 'name username')
+        .populate('studentId', 'name roomNo');
+    }
 
     const [total, suggestions] = await Promise.all([
       Suggestion.countDocuments(query),
-      Suggestion.find(query)
-        .populate('userId', 'name username')
-        .populate('studentId', 'name roomNo')
-        .sort({ createdAt: -1, _id: -1 })
-        .skip(skip)
-        .limit(limitAmount)
-        .lean()
+      findQuery.lean(),
     ]);
 
-    return res.status(200).json({ 
-      success: true, 
+    const totalPages = Math.ceil(total / limitAmount) || (total === 0 ? 0 : 1);
+
+    return res.status(200).json({
+      success: true,
       data: suggestions,
       total,
       page: pageNum,
-      totalPages: Math.ceil(total / limitAmount) || (total === 0 ? 0 : 1),
-      limit: limitAmount
+      totalPages,
+      limit: limitAmount,
+      hasNextPage: pageNum < totalPages,
+      hasPrevPage: pageNum > 1,
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -62,17 +98,19 @@ const createSuggestion = async (req, res) => {
     if (!title || !description) {
       return res.status(400).json({ success: false, message: 'title and description are required' });
     }
-    const student = await Student.findOne({ userId: req.user._id }).lean();
+    const student = await Student.findOne({ userId: req.user._id })
+      .select('_id organizationId hostelId hostel')
+      .lean();
     const orgId = req.organizationId || req.tenant?.organizationId || student?.organizationId || null;
 
     const suggestion = await Suggestion.create({
       userId: req.user._id,
       studentId: student?._id,
       organizationId: orgId,
-      hostelId: student?.hostelId || null,
+      hostelId: student?.hostelId || req.user.activeHostelId || null,
       hostel: student?.hostel || 'Q2',
-      title,
-      description,
+      title: String(title).trim(),
+      description: String(description).trim(),
     });
     return res.status(201).json({ success: true, data: suggestion });
   } catch (error) {
@@ -82,6 +120,9 @@ const createSuggestion = async (req, res) => {
 
 const updateSuggestion = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'Invalid suggestion ID' });
+    }
     const { status, adminReply } = req.body;
     const updateData = {};
     if (status) updateData.status = status;
@@ -110,4 +151,3 @@ const updateSuggestion = async (req, res) => {
 };
 
 module.exports = { getSuggestions, createSuggestion, updateSuggestion };
-

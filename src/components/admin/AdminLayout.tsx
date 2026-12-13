@@ -4,7 +4,6 @@ import { AdminMobileDrawer } from './sidebar/AdminMobileDrawer';
 import { AdminTopBar } from './AdminTopBar';
 import { ImpersonationBanner } from './ImpersonationBanner';
 import { useSidebarDrawer } from '@/hooks/useSidebarDrawer';
-import { SmartChatbot } from '@/components/chatbot/SmartChatbot';
 import { cn } from '@/lib/utils';
 
 interface AdminLayoutProps {
@@ -64,8 +63,6 @@ export function AdminLayout({ children, title, subtitle, isTitleLoading = false 
           {children}
         </main>
       </div>
-
-      <SmartChatbot isAdmin />
     </div>
   );
 }

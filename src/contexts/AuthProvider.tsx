@@ -1,5 +1,13 @@
 import { useEffect, useState, useMemo, useCallback, ReactNode } from 'react';
-import { api, getSocket, disconnectSocket } from '@/lib/api';
+import { api, getSocket, disconnectSocket, performSilentRefresh } from '@/lib/api';
+import {
+  clearAuthTokens,
+  getAccessToken,
+  getFallbackRefreshToken,
+  hasRecoverableSession,
+  setAuthTokens,
+  subscribeAuthSync,
+} from '@/lib/authTokenStore';
 import { queryClient } from '@/lib/queryClient';
 import { settingsService } from '@/services/api/settings.service';
 import { getErrorMessage } from '@/utils/errorHandling';
@@ -229,49 +237,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     } catch (err) {
       console.error('Error fetching profile:', err);
-      // Clean up if invalid/expired tokens
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('refreshToken');
+      clearAuthTokens(false);
       setAuthState(LOGGED_OUT_STATE);
       disconnectSocket();
     }
   }, []);
 
   const refreshProfile = useCallback(async () => {
-    if (localStorage.getItem('accessToken')) {
+    if (getAccessToken() || hasRecoverableSession()) {
       await fetchProfile();
     }
   }, [fetchProfile]);
 
   useEffect(() => {
     const initAuth = async () => {
-      const token = localStorage.getItem('accessToken');
-      if (token) {
-        await fetchProfile();
+      if (hasRecoverableSession()) {
+        try {
+          if (!getAccessToken()) {
+            await performSilentRefresh();
+          }
+          await fetchProfile();
+        } catch {
+          clearAuthTokens(false);
+          setAuthState(LOGGED_OUT_STATE);
+        }
       }
       setLoading(false);
     };
 
     initAuth();
 
-    // Listen for unauthorized events from axios interceptor
+    // Listen for unauthorized events and cross-tab signout sync
     const handleUnauthorized = () => {
+      clearAuthTokens(false);
       clearTenantCache();
       setAuthState(LOGGED_OUT_STATE);
       disconnectSocket();
     };
 
+    const unsubscribeSync = subscribeAuthSync(() => {
+      clearTenantCache();
+      setAuthState(LOGGED_OUT_STATE);
+      disconnectSocket();
+    });
+
     window.addEventListener('auth:unauthorized', handleUnauthorized);
     return () => {
       window.removeEventListener('auth:unauthorized', handleUnauthorized);
+      unsubscribeSync();
     };
   }, [fetchProfile]);
 
   const handleAuthSuccess = useCallback((data: AuthSessionPayload): User => {
     const { accessToken, refreshToken, user: userData, student, organization, policyStatus: resolvedPolicyStatus } = data;
     clearTenantCache();
-    localStorage.setItem('accessToken', accessToken);
-    localStorage.setItem('refreshToken', refreshToken);
+    setAuthTokens(accessToken, refreshToken);
 
     const resolvedOrgId = userData.activeOrganizationId || student?.organizationId || organization?._id || organization?.id || null;
     const resolvedHostelId = userData.activeHostelId || student?.hostelId || null;
@@ -389,7 +409,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (response.data?.success) {
         const mappedUser = handleAuthSuccess(response.data);
-        if (!response.data.features || Object.keys(response.data.features).length === 0) {
+        if (response.data.features === undefined) {
           await fetchProfile();
         }
         return { error: null, user: mappedUser };
@@ -457,7 +477,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (data?.success && (data?.status === 'active' || !data?.status)) {
         const mappedUser = handleAuthSuccess(data);
-        if (!data.features || Object.keys(data.features).length === 0) {
+        if (data.features === undefined) {
           await fetchProfile();
         }
         return { error: null, user: mappedUser, status: 'active' };
@@ -497,7 +517,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const response = await api.post('/auth/complete-google-setup', payload);
       if (response.data?.success) {
         const mappedUser = handleAuthSuccess(response.data);
-        if (!response.data.features || Object.keys(response.data.features).length === 0) {
+        if (response.data.features === undefined) {
           await fetchProfile();
         }
         return { error: null, user: mappedUser };
@@ -525,13 +545,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     try {
-      const refreshToken = localStorage.getItem('refreshToken');
-      await api.post('/auth/logout', { refreshToken });
+      const refreshToken = getFallbackRefreshToken();
+      await api.post('/auth/logout', refreshToken ? { refreshToken } : {});
     } catch (err) {
       console.error('Logout error (non-fatal):', err);
     } finally {
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('refreshToken');
+      clearAuthTokens();
       clearTenantCache();
       // Single setState → 1 re-render on logout
       setAuthState(LOGGED_OUT_STATE);

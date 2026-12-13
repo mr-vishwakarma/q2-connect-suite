@@ -4,14 +4,43 @@ export interface PolicyStructuredSection {
   heading: string;
   subheading?: string;
   paragraphs: string[];
+  numberedPoints?: string[];
+  bulletPoints?: string[];
   clauses?: string[];
   pageNumber?: number;
 }
 
 export interface PolicyStructuredContent {
   title: string;
+  category?: string;
+  introduction?: string;
   summary?: string;
+  importantNotices?: string[];
+  effectiveDate?: string;
   sections: PolicyStructuredSection[];
+}
+
+export interface PolicyAssetReference {
+  pageNumber: number;
+  fileName?: string;
+  mimeType?: string;
+  endpointUrl: string;
+}
+
+export interface PolicyUncertainPassage {
+  pageNumber: number;
+  excerpt: string;
+  reason: string;
+}
+
+export interface PolicyExtractionMetadata {
+  provider?: 'GEMINI' | 'PDF_PARSE' | 'MANUAL' | 'NONE';
+  model?: string;
+  extractedAt?: string;
+  durationMs?: number;
+  status?: 'SUCCESS' | 'PARTIAL_WARNING' | 'FAILED' | 'NOT_APPLICABLE';
+  uncertainPassages?: PolicyUncertainPassage[];
+  warnings?: string[];
 }
 
 export interface PolicyVersionItem {
@@ -25,14 +54,18 @@ export interface PolicyVersionItem {
   versionNumber: number;
   versionLabel: string;
   effectiveDate: string;
-  status: 'DRAFT' | 'REVIEW_REQUIRED' | 'PUBLISHED' | 'SUPERSEDED' | 'ARCHIVED';
+  status: 'DRAFT' | 'PROCESSING' | 'REVIEW_REQUIRED' | 'PUBLISHED' | 'SUPERSEDED' | 'ARCHIVED';
+  sourceType?: 'IMAGE' | 'MANUAL_TEXT' | 'PDF';
   contentHash: string;
   structuredContent: PolicyStructuredContent;
   rawText?: string;
+  originalAssetReferences?: PolicyAssetReference[];
+  extractionMetadata?: PolicyExtractionMetadata;
   file?: {
     originalFileName?: string;
     fileSize?: number;
     mimeType?: string;
+    fileUrl?: string;
     pageCount?: number;
     isScanned?: boolean;
     extractionStatus?: string;
@@ -41,6 +74,7 @@ export interface PolicyVersionItem {
   isAccepted?: boolean;
   acceptedAt?: string | null;
   publishedAt?: string;
+  updatedAt?: string;
   isImmutable?: boolean;
   isBranchOverride?: boolean;
 }
@@ -64,6 +98,9 @@ export interface PolicyExtractionSummary {
   extractionStatus?: string;
   extractionNotes?: string;
   contentHash?: string;
+  status?: string;
+  warnings?: string[];
+  uncertainPassages?: PolicyUncertainPassage[];
 }
 
 export interface PolicyReadiness {
@@ -82,23 +119,31 @@ export interface PolicyReadiness {
       title: string;
       effectiveDate: string;
       publishedAt?: string;
+      sourceType?: 'IMAGE' | 'MANUAL_TEXT' | 'PDF';
       isBranchOverride?: boolean;
     } | null;
   }[];
 }
 
+export interface PolicyCategorySettingsEntry {
+  category: string;
+  defaultTitle: string;
+  description: string;
+  document: PolicyDocumentRecord | null;
+  orgDocument?: PolicyDocumentRecord | null;
+  branchDocument?: PolicyDocumentRecord | null;
+  isBranchOverride: boolean;
+  acceptanceProgress?: {
+    acceptedCount: number;
+    totalStudents: number;
+    percentage: number;
+  };
+}
+
 export interface PolicySettingsResponse {
   readiness: PolicyReadiness;
-  categories: Record<
-    string,
-    {
-      category: string;
-      defaultTitle: string;
-      description: string;
-      document: PolicyDocumentRecord | null;
-      isBranchOverride: boolean;
-    }
-  >;
+  totalStudents?: number;
+  categories: Record<string, PolicyCategorySettingsEntry>;
 }
 
 export interface StudentPolicyStatusResponse {
@@ -112,18 +157,24 @@ export interface StudentPolicyStatusResponse {
 
 export interface StudentAcceptanceHistoryItem {
   acceptanceId: string;
+  versionId?: string;
   category: string;
   categoryTitle: string;
   versionNumber: number;
   versionLabel: string;
   acceptedAt: string;
+  acceptedVia?: string;
   contentHash: string;
   documentTitle: string;
   effectiveDate?: string;
+  publishedAt?: string;
+  versionStatus?: string;
+  sourceType?: 'IMAGE' | 'MANUAL_TEXT' | 'PDF';
+  structuredContent?: PolicyStructuredContent;
+  rawText?: string;
 }
 
 export const policyService = {
-  // Admin Endpoints
   getSettings: async (hostelId?: string): Promise<PolicySettingsResponse> => {
     const params = hostelId ? { hostelId } : {};
     const res = await api.get('/policies/settings', { params });
@@ -136,6 +187,41 @@ export const policyService = {
     const res = await api.post('/policies/upload-draft', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
+    return res.data.data;
+  },
+
+  uploadImagesDraft: async (
+    formData: FormData,
+    onProgress?: (percent: number) => void
+  ): Promise<{ document: PolicyDocumentRecord; version: PolicyVersionItem; extraction: PolicyExtractionMetadata }> => {
+    const res = await api.post('/policies/upload-images', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000,
+      onUploadProgress: (evt) => {
+        if (onProgress && evt.total) {
+          onProgress(Math.min(100, Math.round((evt.loaded * 100) / evt.total)));
+        }
+      },
+    });
+    return res.data.data;
+  },
+
+  reextractDraft: async (versionId: string, pageOrder?: string[]): Promise<PolicyVersionItem> => {
+    const res = await api.post(`/policies/re-extract/${versionId}`, { pageOrder }, { timeout: 60000 });
+    return res.data.data;
+  },
+
+  createManualDraft: async (payload: {
+    category: string;
+    title: string;
+    versionLabel?: string;
+    effectiveDate?: string;
+    scope?: 'ORG' | 'BRANCH';
+    hostelId?: string;
+    structuredContent?: PolicyStructuredContent;
+    rawText?: string;
+  }): Promise<{ document: PolicyDocumentRecord; version: PolicyVersionItem }> => {
+    const res = await api.post('/policies/manual-draft', payload);
     return res.data.data;
   },
 
@@ -159,7 +245,12 @@ export const policyService = {
     return res.data.data;
   },
 
-  // Student Endpoints
+  getSignedAssetUrl: async (endpointUrl: string): Promise<string> => {
+    const cleanPath = endpointUrl.replace(/^\/api/, '');
+    const res = await api.get(`${cleanPath}?format=json`);
+    return res.data.url;
+  },
+
   getApplicablePolicies: async (): Promise<StudentPolicyStatusResponse> => {
     const res = await api.get('/policies/applicable');
     return res.data.data;
@@ -175,9 +266,14 @@ export const policyService = {
   },
 
   acceptPolicies: async (
-    documentVersions: { versionId: string; contentHash?: string }[]
-  ): Promise<{ success: boolean; acceptedCount: number; status: StudentPolicyStatusResponse }> => {
-    const res = await api.post('/policies/accept', { documentVersions });
+    documentVersions: { versionId: string; contentHash: string }[],
+    acceptedVia: 'FIRST_LOGIN_GATE' | 'WEB_PORTAL' = 'FIRST_LOGIN_GATE'
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    data: { acceptedCount: number; status: StudentPolicyStatusResponse };
+  }> => {
+    const res = await api.post('/policies/accept', { documentVersions, acceptedVia });
     return res.data;
   },
 
@@ -186,9 +282,8 @@ export const policyService = {
     return res.data.data;
   },
 
-  viewVersion: async (versionId: string): Promise<PolicyVersionItem> => {
+  viewPolicyVersion: async (versionId: string): Promise<PolicyVersionItem> => {
     const res = await api.get(`/policies/view/${versionId}`);
     return res.data.data;
   },
 };
-

@@ -247,6 +247,14 @@ export default function PolicyAcceptanceGate() {
               })
               : 'Current';
 
+            const lastUpdatedStr = doc.updatedAt || doc.publishedAt
+              ? new Date(doc.updatedAt || doc.publishedAt || '').toLocaleDateString('en-IN', {
+                  year: 'numeric',
+                  month: 'short',
+                  day: 'numeric',
+                })
+              : null;
+
             return (
               <Card
                 key={doc.versionId}
@@ -271,7 +279,20 @@ export default function PolicyAcceptanceGate() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isAlreadyAccepted ? (
+                        <Badge variant="outline" className="border-emerald-500/40 text-emerald-300 bg-emerald-500/10 text-xs">
+                          Accepted
+                        </Badge>
+                      ) : doc.versionNumber > 1 ? (
+                        <Badge variant="outline" className="border-amber-500/40 text-amber-300 bg-amber-500/10 text-xs">
+                          New Version Published
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="border-primary/40 text-primary bg-primary/10 text-xs">
+                          Pending Review
+                        </Badge>
+                      )}
                       <Badge variant="outline" className="border-border text-xs text-muted-foreground bg-secondary/40 font-mono">
                         {doc.versionLabel || `v${doc.versionNumber}`}
                       </Badge>
@@ -284,10 +305,11 @@ export default function PolicyAcceptanceGate() {
                 </CardHeader>
 
                 <CardContent className="px-5 sm:px-6 pb-5 space-y-4 pt-1">
-                  {/* Action row: Review Document button */}
-                  <div className="flex items-center justify-between text-xs text-muted-foreground border-t border-border/40 pt-3">
+                  {/* Action row: View Document button */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground border-t border-border/40 pt-3">
                     <span className="text-[11px]">
-                      {doc.structuredContent?.sections?.length || 1} sections • Complete text available
+                      {doc.structuredContent?.sections?.length || 1} sections
+                      {lastUpdatedStr ? ` • Updated ${lastUpdatedStr}` : ''}
                     </span>
                     <Button
                       type="button"
@@ -297,7 +319,7 @@ export default function PolicyAcceptanceGate() {
                       className="text-xs font-medium gap-1.5 h-8 hover:border-primary/50 hover:text-primary transition-colors"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      Read Document
+                      View Document
                     </Button>
                   </div>
 
@@ -314,7 +336,7 @@ export default function PolicyAcceptanceGate() {
                       htmlFor={`check-${doc.versionId}`}
                       className="text-xs text-foreground/90 font-medium leading-relaxed cursor-pointer select-none"
                     >
-                      I have opened, reviewed, and agree to abide by the provisions set forth in{' '}
+                      I have reviewed and agree to the current version of{' '}
                       <strong className="text-foreground">{doc.title}</strong> ({doc.versionLabel || `v${doc.versionNumber}`}).
                     </label>
                   </div>
@@ -358,7 +380,7 @@ export default function PolicyAcceptanceGate() {
                   Recording Acceptance...
                 </>
               ) : (
-                'Accept All Policies & Continue'
+                'Accept All & Continue'
               )}
             </Button>
           </div>

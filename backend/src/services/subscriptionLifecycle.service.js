@@ -237,6 +237,10 @@ async function syncOrganizationFeatures(
   if (operations.length > 0) {
     await OrganizationFeature.bulkWrite(operations, session ? { session } : undefined);
   }
+  try {
+    const cacheService = require('./cache.service');
+    await cacheService.invalidateKeys(cacheService.CACHE_KEYS.orgEntitlements(organizationId));
+  } catch {}
 }
 
 async function computeOrganizationUsage(organizationId) {

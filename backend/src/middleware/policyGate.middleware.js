@@ -6,7 +6,7 @@ const { getStudentPolicyStatus } = require('../services/hostelPolicy.service');
  * Routes that students are permitted to access even when policy acceptance is pending.
  */
 const WHITELISTED_PATH_PATTERNS = [
-  /^\/api\/policies\/(applicable|accept|student-status|view|history)/i,
+  /^\/api\/policies\/(applicable|accept|student-status|view|history|asset)/i,
   /^\/api\/auth\//i,
   /^\/auth\//i,
   /^\/api\/health/i,
@@ -20,6 +20,10 @@ const WHITELISTED_PATH_PATTERNS = [
  */
 const verifyPolicyGate = async (req, res, next) => {
   try {
+    if (req._policyGateVerified) {
+      return next();
+    }
+
     const rawPath = req.originalUrl || req.path || '';
     const cleanPath = rawPath.split('?')[0];
 
@@ -40,6 +44,8 @@ const verifyPolicyGate = async (req, res, next) => {
           user = await User.findById(decoded.id).select('-password -refreshTokens').lean();
           if (user) {
             req.user = user;
+            req._jwtDecoded = decoded;
+            req._verifiedBearerToken = token;
           }
         } catch (tokenErr) {
           // Token is invalid/expired; pass through to downstream auth middleware (protect) to return 401
@@ -48,21 +54,23 @@ const verifyPolicyGate = async (req, res, next) => {
       }
     }
 
-    // 3. Unauthenticated requests are handled by protect middleware
-    if (!user) {
+    // 3. Unauthenticated or inactive user requests are handled cleanly by protect middleware
+    if (!user || user.isActive === false) {
       return next();
     }
 
     // 4. Only enforce for student residents (Admins, SuperAdmins, Wardens pass through)
     if (user.role !== 'student') {
+      req._policyGateVerified = true;
       return next();
     }
 
-    // 5. Authoritatively compute policy acceptance status
-    const status = await getStudentPolicyStatus(user);
+    // 5. Authoritatively compute lightweight policy acceptance status
+    const status = await getStudentPolicyStatus(user, null, { light: true });
 
     // 6. If not ready or bypass, allow access (prevents trapping students on unconfigured hostels)
     if (status.notReadyBypass || status.allAccepted) {
+      req._policyGateVerified = true;
       return next();
     }
 

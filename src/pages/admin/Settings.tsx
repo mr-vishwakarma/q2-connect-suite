@@ -280,7 +280,7 @@ export default function AdminSettings() {
           </TabsTrigger>
           <TabsTrigger value="policies" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-amber-500 data-[state=active]:text-black">
             <FileText className="w-3.5 h-3.5" />
-            Policies
+            Documents &amp; Policies
           </TabsTrigger>
           <TabsTrigger value="security" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-amber-500 data-[state=active]:text-black">
             <Lock className="w-3.5 h-3.5" />

@@ -1,5 +1,6 @@
 const Feature = require('../models/Feature');
 const OrganizationFeature = require('../models/OrganizationFeature');
+const cacheService = require('./cache.service');
 
 const DEFAULT_FEATURES = [
   { key: 'student_management', name: 'Student Management', description: 'Student onboarding, profiles, room assignment & KYC documents', category: 'core', defaultEnabled: true },
@@ -12,7 +13,8 @@ const DEFAULT_FEATURES = [
   { key: 'laundry', name: 'Laundry Booking', description: 'Time-slot booking system for washing machines', category: 'operations', defaultEnabled: true },
   { key: 'complaints', name: 'Complaints & Suggestions', description: 'Student ticketing system with resolution statuses', category: 'operations', defaultEnabled: true },
   { key: 'reports', name: 'Financial & Occupancy Reports', description: 'Exportable Excel & PDF financial ledgers', category: 'advanced', defaultEnabled: true },
-  { key: 'advanced_analytics', name: 'Advanced Analytics & AI', description: 'Cohort analytics, forecasting & smart chatbot', category: 'advanced', defaultEnabled: false },
+  { key: 'student_help_assistant', name: 'Student Help Assistant', description: 'Database-backed student self-service assistant for fees, rules, room & laundry queries', category: 'advanced', defaultEnabled: false },
+  { key: 'advanced_analytics', name: 'Advanced Analytics & AI', description: 'Cohort analytics, forecasting & smart operational insights', category: 'advanced', defaultEnabled: false },
   { key: 'custom_branding', name: 'White-label & Custom Branding', description: 'Custom tenant logos, domain & receipt branding', category: 'advanced', defaultEnabled: false },
   { key: 'biometric_integration', name: 'Biometric Attendance Hardware', description: 'Hardware integration with gate access scanners', category: 'advanced', defaultEnabled: false },
   { key: 'api_access', name: 'External API & Webhooks', description: 'REST APIs and webhook triggers for third-party integrations', category: 'advanced', defaultEnabled: false },
@@ -80,6 +82,7 @@ const featureService = {
       { enabled, configuration },
       { upsert: true, new: true }
     );
+    await cacheService.invalidateKeys(cacheService.CACHE_KEYS.orgEntitlements(organizationId));
     return feature;
   },
 };

@@ -1,5 +1,6 @@
 const Plan = require('../models/Plan');
 const Subscription = require('../models/Subscription');
+const cacheService = require('./cache.service');
 
 const DEFAULT_PLANS = [
   {
@@ -47,6 +48,7 @@ const DEFAULT_PLANS = [
       'laundry',
       'complaints',
       'reports',
+      'student_help_assistant',
     ],
     isActive: true,
     isPopular: false,
@@ -74,6 +76,7 @@ const DEFAULT_PLANS = [
       'laundry',
       'complaints',
       'reports',
+      'student_help_assistant',
       'advanced_analytics',
     ],
     isActive: true,
@@ -102,6 +105,7 @@ const DEFAULT_PLANS = [
       'laundry',
       'complaints',
       'reports',
+      'student_help_assistant',
       'advanced_analytics',
       'custom_branding',
       'biometric_integration',
@@ -247,6 +251,8 @@ const planService = {
     }
 
     const plan = await Plan.findByIdAndUpdate(id, updateOp, { new: true, runValidators: true });
+    cacheService.invalidatePrefix('plan:entitlements:');
+    await cacheService.invalidateKeys(cacheService.CACHE_KEYS.publicPlans());
     return plan;
   },
 

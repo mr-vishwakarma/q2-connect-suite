@@ -6,6 +6,13 @@ import {
   resolvePublicSiteUrl,
   resolveSocketBaseUrl,
 } from '@/config/env';
+import {
+  getAccessToken,
+  getFallbackRefreshToken,
+  hasRecoverableSession,
+  setAuthTokens,
+  clearAuthTokens,
+} from './authTokenStore';
 
 export const API_URL = resolveApiBaseUrl();
 export const SOCKET_URL = resolveSocketBaseUrl(API_URL);
@@ -13,16 +20,17 @@ export const SITE_URL = resolvePublicSiteUrl();
 
 export const api = axios.create({
   baseURL: API_URL,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
   timeout: 60000,
 });
 
-// Interceptor to add auth token and tenant branch context
+// Interceptor to add in-memory access token and tenant branch context
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('accessToken');
+    const token = getAccessToken();
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -42,7 +50,7 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Interceptor to handle expired tokens and refresh
+// Single-flight silent refresh queue
 interface QueuedRequest {
   resolve: (token: string | null) => void;
   reject: (error: unknown) => void;
@@ -62,13 +70,32 @@ const processQueue = (error: unknown, token: string | null = null) => {
   failedRequestsQueue = [];
 };
 
+export async function performSilentRefresh(): Promise<string> {
+  const fallbackRefreshToken = getFallbackRefreshToken();
+  const response = await axios.post(
+    `${API_URL}/auth/refresh`,
+    fallbackRefreshToken ? { refreshToken: fallbackRefreshToken } : {},
+    { withCredentials: true, timeout: 20000 }
+  );
+  const { accessToken, refreshToken: newRefreshToken } = response.data;
+  setAuthTokens(accessToken, newRefreshToken);
+  api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
+  return accessToken;
+}
+
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
 
-    // Check if error is 401 (Unauthorized) and not already retried
-    if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
+    // Handle expired 15m access token (skip refresh loop on /auth/refresh itself)
+    if (
+      error.response?.status === 401 &&
+      originalRequest &&
+      !originalRequest._retry &&
+      !String(originalRequest.url || '').includes('/auth/refresh') &&
+      !String(originalRequest.url || '').includes('/auth/login')
+    ) {
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           failedRequestsQueue.push({ resolve, reject });
@@ -80,36 +107,24 @@ api.interceptors.response.use(
           .catch((err) => Promise.reject(err));
       }
 
-      originalRequest._retry = true;
-      isRefreshing = true;
-
-      const refreshToken = localStorage.getItem('refreshToken');
-      if (!refreshToken) {
-        isRefreshing = false;
-        // Redirect to login or dispatch signout event
+      if (!hasRecoverableSession()) {
         window.dispatchEvent(new Event('auth:unauthorized'));
         return Promise.reject(error);
       }
 
+      originalRequest._retry = true;
+      isRefreshing = true;
+
       try {
-        const response = await axios.post(`${API_URL}/auth/refresh`, { refreshToken });
-        const { accessToken, refreshToken: newRefreshToken } = response.data;
-
-        localStorage.setItem('accessToken', accessToken);
-        localStorage.setItem('refreshToken', newRefreshToken);
-
-        api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
+        const accessToken = await performSilentRefresh();
         originalRequest.headers.Authorization = `Bearer ${accessToken}`;
-
         processQueue(null, accessToken);
         isRefreshing = false;
-
         return api(originalRequest);
       } catch (refreshError) {
         processQueue(refreshError, null);
         isRefreshing = false;
-        localStorage.removeItem('accessToken');
-        localStorage.removeItem('refreshToken');
+        clearAuthTokens();
         window.dispatchEvent(new Event('auth:unauthorized'));
         return Promise.reject(refreshError);
       }
@@ -140,7 +155,7 @@ let socket: Socket | null = null;
 let visibilityListenerAttached = false;
 
 export const getSocket = (): Socket => {
-  const token = localStorage.getItem('accessToken');
+  const token = getAccessToken();
 
   if (socket) {
     const authPayload = socket.auth as { token?: string } | undefined;
@@ -165,8 +180,9 @@ export const getSocket = (): Socket => {
   if (!visibilityListenerAttached && typeof document !== 'undefined') {
     visibilityListenerAttached = true;
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && socket && !socket.connected && localStorage.getItem('accessToken')) {
-        socket.auth = { token: localStorage.getItem('accessToken') };
+      const currentToken = getAccessToken();
+      if (!document.hidden && socket && !socket.connected && currentToken) {
+        socket.auth = { token: currentToken };
         socket.connect();
       }
     });

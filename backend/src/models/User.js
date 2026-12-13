@@ -6,6 +6,7 @@ const userSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     username: { type: String, unique: true, sparse: true, trim: true },
+    usernameLower: { type: String, lowercase: true, trim: true, index: true },
     password: { 
       type: String, 
       required: function () { return this.authProvider !== 'google'; }, 
@@ -90,8 +91,13 @@ userSchema.methods.isLocked = function () {
   return !!(this.lockUntil && this.lockUntil > Date.now());
 };
 
-// Synchronize status and isActive
+// Synchronize status, isActive, and normalized lowercase username
 userSchema.pre('save', function (next) {
+  if (this.username) {
+    this.usernameLower = String(this.username).trim().toLowerCase();
+  } else if (this.isModified('username') && !this.username) {
+    this.usernameLower = undefined;
+  }
   if (this.isModified('status')) {
     this.isActive = this.status === 'ACTIVE' || this.status === 'INVITED';
   } else if (this.isModified('isActive') && !this.isModified('status')) {

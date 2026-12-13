@@ -71,6 +71,11 @@ const hostelPolicyAcceptanceSchema = new mongoose.Schema(
       default: 'EXPLICIT_ACCEPTANCE',
       enum: ['EXPLICIT_ACCEPTANCE'],
     },
+    acceptedVia: {
+      type: String,
+      default: 'FIRST_LOGIN_GATE',
+      enum: ['WEB_PORTAL', 'FIRST_LOGIN_GATE', 'API'],
+    },
     userAgent: {
       type: String,
       trim: true,

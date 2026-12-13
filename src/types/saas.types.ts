@@ -34,6 +34,7 @@ export type FeatureKey =
   | 'expense_management'
   | 'laundry'
   | 'reports'
+  | 'student_help_assistant'
   | 'advanced_analytics'
   | 'notifications'
   | 'custom_branding'

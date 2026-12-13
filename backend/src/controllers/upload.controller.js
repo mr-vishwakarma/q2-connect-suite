@@ -59,6 +59,13 @@ const UPLOAD_CATEGORIES = {
     folderPrefix: 'kyc',
     ownerModel: 'Organization',
   },
+  HOSTEL_POLICY_ASSET: {
+    maxSizeBytes: 5 * 1024 * 1024, // 5 MB
+    allowedMimes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
+    allowedExtensions: ['.jpg', '.jpeg', '.png', '.webp', '.pdf'],
+    folderPrefix: 'policies',
+    ownerModel: 'HostelPolicyVersion',
+  },
   GENERAL_MEDIA: {
     maxSizeBytes: 10 * 1024 * 1024, // 10 MB
     allowedMimes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],

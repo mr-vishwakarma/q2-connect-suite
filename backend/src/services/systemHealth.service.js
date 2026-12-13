@@ -3,6 +3,7 @@ const os = require('os');
 const { getRedisStatus } = require('../config/redis');
 const { getQueueMetrics } = require('../queues/queueManager');
 const { getMailConfigStatus } = require('../utils/email');
+const cacheService = require('./cache.service');
 
 const systemHealthService = {
   async getSystemHealth() {
@@ -71,6 +72,11 @@ const systemHealthService = {
         configured: redisStatus.configured,
         status: redisStatus.status,
         classification: 'DEGRADED_DEPENDENCY',
+        cacheTelemetry: cacheService.getCacheTelemetry(),
+      },
+      geminiExtraction: {
+        configured: Boolean(process.env.GEMINI_API_KEY),
+        model: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
       },
       queueSystem: {
         status: queueMetrics.status,

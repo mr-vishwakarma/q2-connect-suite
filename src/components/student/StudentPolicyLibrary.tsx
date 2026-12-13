@@ -31,6 +31,7 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
   const [applicablePolicies, setApplicablePolicies] = useState<PolicyVersionItem[]>([]);
   const [acceptanceHistory, setAcceptanceHistory] = useState<StudentAcceptanceHistoryItem[]>([]);
   const [viewingDoc, setViewingDoc] = useState<PolicyVersionItem | null>(null);
+  const [loadingVersionId, setLoadingVersionId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -66,19 +67,46 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
     setTimeout(() => setCopiedHash(null), 2000);
   };
 
+  const handleViewHistoricalVersion = async (item: StudentAcceptanceHistoryItem) => {
+    if (item.structuredContent?.sections?.length || item.rawText) {
+      setViewingDoc({
+        id: item.versionId || item.acceptanceId,
+        documentId: '',
+        category: item.category as PolicyVersionItem['category'],
+        title: item.documentTitle,
+        versionNumber: item.versionNumber,
+        versionLabel: item.versionLabel,
+        effectiveDate: item.effectiveDate || item.acceptedAt,
+        publishedAt: item.publishedAt,
+        status: (item.versionStatus as PolicyVersionItem['status']) || 'PUBLISHED',
+        sourceType: item.sourceType,
+        contentHash: item.contentHash,
+        structuredContent: item.structuredContent || { title: item.documentTitle, sections: [] },
+        rawText: item.rawText,
+      });
+      return;
+    }
+    if (!item.versionId) return;
+    try {
+      setLoadingVersionId(item.versionId);
+      const doc = await policyService.viewPolicyVersion(item.versionId);
+      setViewingDoc(doc);
+    } catch (err) {
+      console.error('Failed to load historical version:', err);
+    } finally {
+      setLoadingVersionId(null);
+    }
+  };
+
   if (loading) {
     return (
       <Card className="border border-border/80 shadow-sm">
         <CardContent className="p-6 text-center text-xs text-muted-foreground">
           <Loader2 className="w-5 h-5 animate-spin mx-auto text-amber-500 mb-2" />
-          Loading hostel policies and acceptance history...
+          Loading documents &amp; agreements...
         </CardContent>
       </Card>
     );
-  }
-
-  if (applicablePolicies.length === 0) {
-    return null;
   }
 
   return (
@@ -91,10 +119,10 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
             </div>
             <div>
               <CardTitle className="text-base sm:text-lg font-semibold text-foreground flex items-center gap-2">
-                Hostel Policies &amp; Documents
+                Documents &amp; Agreements
               </CardTitle>
               <CardDescription className="text-xs text-muted-foreground mt-0.5">
-                Published regulatory agreements and personal acceptance history for {hostelName || 'your branch'}.
+                Current hostel documents, accepted versions, and version history for {hostelName || 'your branch'}.
               </CardDescription>
             </div>
           </div>
@@ -108,18 +136,21 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
               className="text-xs h-8 gap-1.5 border-border hover:border-amber-500/50"
             >
               <History className="w-3.5 h-3.5 text-amber-400" />
-              {showHistory ? 'Show Current Policies' : 'View Acceptance Audit Log'}
+              {showHistory ? 'Show Current Documents' : `Version History (${acceptanceHistory.length})`}
             </Button>
           )}
         </div>
       </CardHeader>
 
       <CardContent className="p-6 space-y-4">
-        {showHistory ? (
-          /* Historical Acceptances View */
+        {applicablePolicies.length === 0 && acceptanceHistory.length === 0 ? (
+          <div className="p-5 rounded-xl border border-border/60 bg-secondary/20 text-center text-xs text-muted-foreground">
+            Your hostel administration has not published any Terms &amp; Conditions, Policies, or Rules &amp; Regulations yet.
+          </div>
+        ) : showHistory ? (
           <div className="space-y-3">
             <div className="flex items-center justify-between text-xs text-muted-foreground pb-1">
-              <span className="font-semibold text-foreground">Personal Acceptance Log</span>
+              <span className="font-semibold text-foreground">Previously Accepted Versions</span>
               <span>{acceptanceHistory.length} recorded acceptance(s)</span>
             </div>
 
@@ -127,23 +158,23 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
               {acceptanceHistory.map((item) => (
                 <div
                   key={item.acceptanceId}
-                  className="p-3.5 rounded-lg border border-border/60 bg-secondary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  className="p-3.5 rounded-lg border border-border/60 bg-secondary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                 >
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-foreground">{item.documentTitle}</span>
                       <Badge variant="outline" className="font-mono text-[10px]">
                         {item.versionLabel || `v${item.versionNumber}`}
                       </Badge>
                       <Badge variant="outline" className="border-emerald-500/40 text-emerald-300 bg-emerald-500/10 text-[10px]">
-                        Explicit Acceptance
+                        Accepted
                       </Badge>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground text-[11px]">
                       <span>
                         Accepted on:{' '}
                         <strong>
-                          {new Date(item.acceptedAt).toLocaleString('en-US', {
+                          {new Date(item.acceptedAt).toLocaleString('en-IN', {
                             dateStyle: 'medium',
                             timeStyle: 'short',
                           })}
@@ -156,16 +187,33 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
                       )}
                     </div>
                   </div>
+
+                  {item.versionId && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={loadingVersionId === item.versionId}
+                      onClick={() => handleViewHistoricalVersion(item)}
+                      className="text-xs h-8 gap-1.5 shrink-0"
+                    >
+                      {loadingVersionId === item.versionId ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      )}
+                      View Version
+                    </Button>
+                  )}
                 </div>
               ))}
             </div>
           </div>
         ) : (
-          /* Currently Applicable Published Policies */
           <div className="space-y-3">
             {applicablePolicies.map((doc) => {
               const effectiveDateStr = doc.effectiveDate
-                ? new Date(doc.effectiveDate).toLocaleDateString('en-US', {
+                ? new Date(doc.effectiveDate).toLocaleDateString('en-IN', {
                     year: 'numeric',
                     month: 'short',
                     day: 'numeric',
@@ -173,7 +221,7 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
                 : 'Current';
 
               const acceptedDateStr = doc.acceptedAt
-                ? new Date(doc.acceptedAt).toLocaleDateString('en-US', {
+                ? new Date(doc.acceptedAt).toLocaleDateString('en-IN', {
                     year: 'numeric',
                     month: 'short',
                     day: 'numeric',
@@ -239,7 +287,7 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
                         onClick={() => navigate('/student/accept-policies')}
                         className="bg-amber-500 hover:bg-amber-600 text-black font-semibold text-xs h-8 px-3"
                       >
-                        Accept Policy
+                        Accept Document
                       </Button>
                     )}
 
@@ -251,7 +299,7 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
                       className="text-xs h-8 gap-1.5 px-3 border-border hover:border-amber-500/50"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      Read Document
+                      View Document
                     </Button>
                   </div>
                 </div>
@@ -261,7 +309,6 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
         )}
       </CardContent>
 
-      {/* Readable Modal Viewer */}
       <PolicyDocumentViewer
         isOpen={Boolean(viewingDoc)}
         onClose={() => setViewingDoc(null)}
@@ -271,4 +318,3 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
     </Card>
   );
 }
-
