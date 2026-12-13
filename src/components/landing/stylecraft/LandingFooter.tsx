@@ -143,10 +143,10 @@ export function LandingFooter() {
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-500">
           <p>&copy; {new Date().getFullYear()} Hosteliq. All rights reserved.</p>
           <a
-            href="mailto:support@mrvishwakarma.in"
+            href="mailto:hosteliq6@gmail.com"
             className="hover:text-slate-900 transition-colors"
           >
-            support@mrvishwakarma.in
+            hosteliq6@gmail.com
           </a>
         </div>
       </div>
@@ -185,8 +185,8 @@ export function LandingFooter() {
               </p>
               <p>
                 For privacy or data removal inquiries, reach out to{' '}
-                <a href="mailto:support@mrvishwakarma.in" className="text-[#E8503A] underline">
-                  support@mrvishwakarma.in
+                <a href="mailto:hosteliq6@gmail.com" className="text-[#E8503A] underline">
+                  hosteliq6@gmail.com
                 </a>
                 .
               </p>

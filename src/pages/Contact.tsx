@@ -32,7 +32,7 @@ const contactInfo = [
   {
     icon: Mail,
     title: 'Email',
-    lines: ['support@mrvishwakarma.in'],
+    lines: ['hosteliq6@gmail.com'],
   },
   {
     icon: Clock,

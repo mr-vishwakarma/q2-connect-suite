@@ -11,7 +11,7 @@ const DEFAULT_PLATFORM_SETTINGS = [
   {
     key: 'support_email',
     category: 'general',
-    value: 'support@mrvishwakarma.in',
+    value: 'hosteliq6@gmail.com',
     description: 'Central helpdesk and tenant support email',
     isPublic: true,
   },
@@ -126,7 +126,7 @@ const platformSettingsService = {
     return {
       general: {
         platformName: map['platform_name'] || 'Hosteliq',
-        supportEmail: map['support_email'] || 'support@mrvishwakarma.in',
+        supportEmail: map['support_email'] || 'hosteliq6@gmail.com',
         supportPhone: map['support_phone'] || '+91 9876543210',
         defaultCurrency: map['default_currency'] || 'INR',
         defaultTimezone: map['default_timezone'] || 'Asia/Kolkata (IST)',

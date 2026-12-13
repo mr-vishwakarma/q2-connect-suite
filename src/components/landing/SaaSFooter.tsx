@@ -30,7 +30,7 @@ export function SaaSFooter() {
                 <Phone className="w-3.5 h-3.5 text-primary" /> +91 96911 60716
               </p>
               <p className="flex items-center gap-2 text-foreground font-semibold">
-                <Mail className="w-3.5 h-3.5 text-primary" /> support@mrvishwakarma.in
+                <Mail className="w-3.5 h-3.5 text-primary" /> hosteliq6@gmail.com
               </p>
             </div>
           </div>

@@ -721,7 +721,7 @@ export default function ConnectWithUs() {
                 Enquiry submissions are stored securely within Hosteliq infrastructure and are never sold or shared with third-party data brokers.
               </p>
               <p>
-                To update or request deletion of your enquiry details at any time, contact our support team at support@mrvishwakarma.in.
+                To update or request deletion of your enquiry details at any time, contact our support team at hosteliq6@gmail.com.
               </p>
             </div>
           )}

@@ -6,6 +6,7 @@ const Hostel = require('../models/Hostel');
 const Organization = require('../models/Organization');
 const InvoiceSequence = require('../models/InvoiceSequence');
 const SecurityDeposit = require('../models/SecurityDeposit');
+const { CANONICAL_FRONTEND_URL } = require('../config/domains');
 
 /**
  * Normalizes month strings like "2025-10" or "October 2025"
@@ -78,7 +79,7 @@ function resolveBranding(hostel, organization, fallbackHostelName) {
 function buildReceiptSnapshot({ payment, fee, student, hostel, organization, baseUrl, depositDoc = null }) {
   const effPay = payment || fee || {};
   const branding = resolveBranding(hostel, organization, effPay.hostel || student?.hostel);
-  const clientUrl = baseUrl || process.env.CLIENT_URL || 'https://hosteliq.in';
+  const clientUrl = baseUrl || process.env.CLIENT_URL || CANONICAL_FRONTEND_URL;
 
   const paymentDate = effPay.paymentDate || effPay.paidDate ? new Date(effPay.paymentDate || effPay.paidDate) : new Date();
   const receiptNo = effPay.receiptNo || fee?.receiptNo || `RCPT-${Date.now()}`;

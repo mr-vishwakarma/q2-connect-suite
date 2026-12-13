@@ -147,34 +147,24 @@ async function runLateFeeRegressionTests() {
   // --- SECTION 3: SENDER IDENTITY GUARANTEE ---
   console.log('\n📧 SECTION 3: GLOBAL SENDER IDENTITY ENFORCEMENT');
 
-  test('getSenderAddress strictly enforces verified domain or configured SMTP identity without dead q2connect.com', () => {
-    const sender = getSenderAddress();
-    assert(!sender.includes('q2connect.com'), `Must never send from unroutable q2connect.com. Received: ${sender}`);
-
-    const configuredFrom = (process.env.EMAIL_FROM || '').trim();
-    const expectedCurrent =
-      !process.env.RESEND_API_KEY && configuredFrom && configuredFrom.includes('@') && !configuredFrom.includes('@q2connect.com')
-        ? configuredFrom
-        : 'Hosteliq <noreply@mrvishwakarma.in>';
-    assert(
-      sender === expectedCurrent || sender.includes('@mrvishwakarma.in'),
-      `Sender must match verified domain or configured SMTP sender. Received: ${sender}`
-    );
-
-    // Explicitly verify Resend and clean default modes always enforce @mrvishwakarma.in
+  test('getSenderAddress strictly enforces verified hosteliq.in identity without dead q2connect.com or legacy fallback', () => {
     const origResend = process.env.RESEND_API_KEY;
     const origFrom = process.env.EMAIL_FROM;
+    const origResendFrom = process.env.RESEND_FROM_EMAIL;
     try {
-      process.env.RESEND_API_KEY = 're_test_dummy_key';
-      assert(getSenderAddress().includes('@mrvishwakarma.in'), 'Resend transport must strictly resolve @mrvishwakarma.in');
-      delete process.env.RESEND_API_KEY;
       delete process.env.EMAIL_FROM;
-      assert.strictEqual(getSenderAddress(), 'Hosteliq <noreply@mrvishwakarma.in>', 'Default sender without EMAIL_FROM must be Hosteliq <noreply@mrvishwakarma.in>');
+      delete process.env.RESEND_FROM_EMAIL;
+      process.env.RESEND_API_KEY = 're_test_dummy_key';
+      assert.strictEqual(getSenderAddress(), 'Hosteliq <no-reply@hosteliq.in>', 'Resend transport must resolve Hosteliq <no-reply@hosteliq.in>');
+      delete process.env.RESEND_API_KEY;
+      assert.strictEqual(getSenderAddress(), 'Hosteliq <no-reply@hosteliq.in>', 'Default sender without EMAIL_FROM must be Hosteliq <no-reply@hosteliq.in>');
     } finally {
       if (origResend !== undefined) process.env.RESEND_API_KEY = origResend;
       else delete process.env.RESEND_API_KEY;
       if (origFrom !== undefined) process.env.EMAIL_FROM = origFrom;
       else delete process.env.EMAIL_FROM;
+      if (origResendFrom !== undefined) process.env.RESEND_FROM_EMAIL = origResendFrom;
+      else delete process.env.RESEND_FROM_EMAIL;
     }
   });
 

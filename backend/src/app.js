@@ -73,7 +73,7 @@ const limiter = rateLimit({
 });
 app.use('/api', limiter);
 
-// CORS configuration - production domain mrvishwakarma.in, Vercel, and local environments
+// CORS configuration - production domain hosteliq.in, Vercel, Render, and local environments
 const { corsOptions } = require('./config/cors');
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
@@ -218,6 +218,14 @@ httpServer.listen(PORT, async () => {
   console.log(`\n🚀 Hosteliq Backend running on port ${PORT}`);
   console.log(`📡 Socket.io enabled`);
   console.log(`🌍 Environment: ${process.env.NODE_ENV || 'development'}\n`);
+
+  // Validate centralized email transport & verified sender on startup
+  try {
+    const { validateResendStartupConfig } = require('./services/resend.service');
+    validateResendStartupConfig();
+  } catch (mailStartupErr) {
+    console.warn('[mail:startup] Notice:', mailStartupErr.message);
+  }
   
   // Initialize distributed background job system & repeatable schedules
   initBackgroundSystem().catch(err => console.error('❌ Failed to initialize background system:', err));

@@ -4,6 +4,7 @@ const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
 const Student = require('../models/Student');
 const { sendPasswordResetEmail, isRoutableEmail, getTrustedFrontendUrl } = require('../utils/email');
+const { getBackendBaseUrl } = require('../config/domains');
 const { PORTALS, normalizePortal, isRoleAllowedForPortal } = require('../utils/portalAccess');
 const { logAuditAction } = require('../middleware/audit.middleware');
 
@@ -292,15 +293,56 @@ const sanitizeReturnTo = (returnTo) => {
 };
 
 /**
- * Resolves the Google OAuth callback URI configured on the backend or derived from frontend URL.
- * Intended canonical URI: https://mrvishwakarma.in/auth/google/callback
+ * Signs OAuth state payload with HMAC-SHA256 to protect against CSRF & state tampering.
  */
-const getGoogleCallbackUrl = (req) => {
+const signOAuthState = (payloadObj) => {
+  const payloadB64 = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+  const secret = process.env.JWT_SECRET;
+  if (!secret) return payloadB64;
+  const sig = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
+  return `${payloadB64}.${sig}`;
+};
+
+/**
+ * Verifies signed OAuth state token and enforces 15-minute validity window.
+ */
+const verifyOAuthState = (stateParam) => {
+  if (!stateParam || typeof stateParam !== 'string') return { valid: false };
+  const parts = stateParam.split('.');
+  const payloadB64 = parts[0];
+  const sig = parts[1] || null;
+  const secret = process.env.JWT_SECRET;
+
+  if (secret) {
+    if (!sig) return { valid: false };
+    const expectedSig = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expectedSig);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return { valid: false };
+    }
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (parsed.ts && Date.now() - Number(parsed.ts) > 15 * 60 * 1000) {
+      return { valid: false, expired: true };
+    }
+    return { valid: true, payload: parsed };
+  } catch {
+    return { valid: false };
+  }
+};
+
+/**
+ * Resolves the Google OAuth callback URI configured on the backend.
+ * Intended canonical Render URI: https://q2-connect-api.onrender.com/api/auth/google/callback
+ */
+const getGoogleCallbackUrl = () => {
   if (process.env.GOOGLE_CALLBACK_URL && process.env.GOOGLE_CALLBACK_URL.trim()) {
     return process.env.GOOGLE_CALLBACK_URL.trim();
   }
-  const frontendUrl = getTrustedFrontendUrl(req);
-  return `${frontendUrl}/auth/google/callback`;
+  return `${getBackendBaseUrl()}/api/auth/google/callback`;
 };
 
 // @desc    Initiate Google OAuth2 authorization redirect flow
@@ -327,13 +369,12 @@ const initiateGoogleOAuth = async (req, res) => {
     const returnTo = sanitizeReturnTo(req.query.returnTo);
     const nonce = crypto.randomBytes(16).toString('hex');
 
-    const statePayload = JSON.stringify({
+    const state = signOAuthState({
       portal: requestedPortal,
       returnTo,
       nonce,
       ts: Date.now(),
     });
-    const state = Buffer.from(statePayload).toString('base64url');
 
     const authUrl = client.generateAuthUrl({
       access_type: 'offline',
@@ -369,16 +410,13 @@ const handleGoogleOAuthCallback = async (req, res) => {
       return res.redirect(`${frontendUrl}/login?error=missing_authorization_code`);
     }
 
-    // 2. Decode state safely
-    let parsedState = {};
-    if (state) {
-      try {
-        const decodedStr = Buffer.from(state, 'base64url').toString('utf8');
-        parsedState = JSON.parse(decodedStr);
-      } catch (e) {
-        // Fallback or ignore malformed state
-      }
+    // 2. Verify signed OAuth state parameter
+    const stateCheck = verifyOAuthState(state);
+    if (!stateCheck.valid) {
+      console.warn('[SECURITY AUDIT] Rejected Google OAuth callback with invalid or expired state');
+      return res.redirect(`${frontendUrl}/login?error=invalid_oauth_state`);
     }
+    const parsedState = stateCheck.payload || {};
     const requestedPortal = normalizePortal(parsedState.portal) || PORTALS.STUDENT;
     const returnTo = sanitizeReturnTo(parsedState.returnTo);
 
@@ -1357,6 +1395,6 @@ module.exports = {
   login, adminLogin, superAdminLogin, registerAdmin, refreshToken, logout, getMe, 
   checkAdminExists, getAdmins, deleteAdmin, requestPasswordReset, resetPassword,
   googleLogin, initiateGoogleOAuth, handleGoogleOAuthCallback, registerStudent, completeGoogleSetup, requestGoogleRegistration,
-  sanitizeReturnTo, getGoogleCallbackUrl
+  sanitizeReturnTo, getGoogleCallbackUrl, signOAuthState, verifyOAuthState
 };
 

@@ -1,37 +1,41 @@
 /**
- * Q2 Connect Suite — Production CORS Configuration
- * 
+ * Hosteliq — Production CORS Configuration
+ *
  * Supports:
- * - Production custom domain: https://mrvishwakarma.in (and www)
+ * - Primary production domain: https://hosteliq.in (and https://www.hosteliq.in)
+ * - Transitional legacy domain: https://mrvishwakarma.in (and www) during cutover
  * - Render backend origin: https://q2-connect-api.onrender.com
- * - Environment-configured origins: FRONTEND_URL, CLIENT_URL, CORS_ORIGIN, SITE_URL (including comma-separated lists)
+ * - Environment-configured origins: FRONTEND_URL, CLIENT_URL, CORS_ORIGIN, CORS_ORIGINS, ALLOWED_ORIGINS, SITE_URL
  * - Local development: http://localhost:*, http://127.0.0.1:*
  * - Staging & Preview: *.vercel.app, *.lovable.app, *.lovableproject.com
- * - Strict credentialed CORS with standard preflight options
  */
+
+const {
+  CANONICAL_FRONTEND_URL,
+  CANONICAL_WWW_FRONTEND_URL,
+  APEX_FRONTEND_URL,
+  LEGACY_FRONTEND_URL,
+  LEGACY_WWW_FRONTEND_URL,
+  getConfiguredAllowedOrigins,
+} = require('./domains');
 
 function isAllowedOrigin(origin) {
   if (!origin) return true;
   const cleanOrigin = origin.trim().replace(/\/$/, '').toLowerCase();
 
-  // 1. Explicit canonical production domain
+  // 1. Canonical Hosteliq domain (www + apex) & transitional cutover origin
   if (
-    cleanOrigin === 'https://mrvishwakarma.in' ||
-    cleanOrigin === 'https://www.mrvishwakarma.in'
+    cleanOrigin === CANONICAL_FRONTEND_URL ||
+    cleanOrigin === CANONICAL_WWW_FRONTEND_URL ||
+    cleanOrigin === APEX_FRONTEND_URL ||
+    cleanOrigin === LEGACY_FRONTEND_URL ||
+    cleanOrigin === LEGACY_WWW_FRONTEND_URL
   ) {
     return true;
   }
 
   // 2. Environment configured origins (supports comma-separated values)
-  const envOrigins = [
-    process.env.FRONTEND_URL,
-    process.env.CLIENT_URL,
-    process.env.CORS_ORIGIN,
-    process.env.SITE_URL,
-  ]
-    .filter(Boolean)
-    .flatMap((val) => val.split(',').map((v) => v.trim().replace(/\/$/, '').toLowerCase()));
-
+  const envOrigins = getConfiguredAllowedOrigins();
   if (envOrigins.includes(cleanOrigin)) {
     return true;
   }
@@ -44,7 +48,7 @@ function isAllowedOrigin(origin) {
     return true;
   }
 
-  // 4. Vercel deployments (production legacy & previews)
+  // 4. Vercel deployments (production alias & previews)
   if (cleanOrigin.endsWith('.vercel.app')) {
     return true;
   }

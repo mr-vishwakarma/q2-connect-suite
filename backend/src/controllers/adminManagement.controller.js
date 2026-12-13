@@ -5,7 +5,7 @@ const Membership = require('../models/Membership');
 const Hostel = require('../models/Hostel');
 const AdminOtp = require('../models/AdminOtp');
 const AuditLog = require('../models/AuditLog');
-const { sendAdminActionOtpEmail, sendSecondaryAdminWelcomeEmail } = require('../utils/email');
+const { sendAdminActionOtpEmail, sendSecondaryAdminWelcomeEmail, getTrustedFrontendUrl } = require('../utils/email');
 
 /**
  * Helper: Check if user is Primary Admin for the given organization
@@ -480,7 +480,7 @@ const verifyCreateAdmin = async (req, res) => {
     });
 
     // Dispatch welcome email directly via SMTP (single-use activation link, no plaintext password)
-    const frontendUrl = (process.env.FRONTEND_URL || 'https://q2-connect-suite.vercel.app').trim();
+    const frontendUrl = getTrustedFrontendUrl(req);
     const activationLink = `${frontendUrl}/reset-password?token=${rawActivationToken}&type=activation`;
     const correlationId = req.requestId || `admin-inv-${newAdmin._id}`;
 
@@ -886,7 +886,7 @@ const resendAdminInvitation = async (req, res) => {
     target.invitationEmailError = null;
     await target.save();
 
-    const frontendUrl = (process.env.FRONTEND_URL || 'https://q2-connect-suite.vercel.app').trim();
+    const frontendUrl = getTrustedFrontendUrl(req);
     const activationLink = `${frontendUrl}/reset-password?token=${rawActivationToken}&type=activation`;
     const correlationId = req.requestId || `resend-admin-inv-${target._id}-${Date.now()}`;
 

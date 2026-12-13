@@ -1,12 +1,12 @@
 /**
- * Q2 Connect Suite — Production Domain, Google OAuth Callback, CORS & Resend Test Suite
- * 
+ * Hosteliq — Production Domain, Google OAuth Callback, CORS & Resend Test Suite
+ *
  * Verifies:
- * 1. Resend Mail Service (client initialization, sender identity, masked keys, mocked delivery, retries, zero secret leakage)
- * 2. Centralized Email Dispatch (trusted frontend URL resolves to https://mrvishwakarma.in, failover, unroutable suppression)
- * 3. Google OAuth Redirect & Callback Flow (canonical redirect URI, open redirect defense, state parsing, code exchange)
- * 4. Production CORS Policy (permits mrvishwakarma.in, local dev, Vercel, rejects untrusted origins, preflight options)
- * 5. Password Reset & Verification Link Domain Integrity (all generated URLs use mrvishwakarma.in)
+ * 1. Resend Mail Service (safe fallback until hosteliq.in verified, target sender once verified, Reply-To hosteliq6@gmail.com)
+ * 2. Centralized Email Dispatch (trusted frontend URL resolves to https://hosteliq.in, failover, unroutable suppression)
+ * 3. Google OAuth Redirect & Callback Flow (Render callback URI, signed state CSRF protection, open redirect defense)
+ * 4. Production CORS Policy (permits hosteliq.in, local dev, Vercel, Render, transitional domain, rejects untrusted origins)
+ * 5. Password Reset & Verification Link Domain Integrity (all generated URLs use https://hosteliq.in)
  */
 
 const path = require('path');
@@ -17,6 +17,8 @@ const crypto = require('crypto');
 const {
   getResendStatus,
   getResendSenderAddress,
+  validateResendStartupConfig,
+  getEffectiveReplyTo,
   sendViaResend,
   maskEmail,
   maskApiKey,
@@ -33,7 +35,12 @@ const {
 } = require('../utils/email');
 
 const { isAllowedOrigin, corsOptions } = require('../config/cors');
-const { sanitizeReturnTo, getGoogleCallbackUrl } = require('../controllers/auth.controller');
+const {
+  sanitizeReturnTo,
+  getGoogleCallbackUrl,
+  signOAuthState,
+  verifyOAuthState,
+} = require('../controllers/auth.controller');
 
 async function runTestSuite() {
   console.log('================================================================');
@@ -60,10 +67,67 @@ async function runTestSuite() {
   // -------------------------------------------------------------
   console.log('📦 SECTION 1: RESEND TRANSACTIONAL EMAIL SERVICE & DIAGNOSTICS');
 
-  await test('getResendSenderAddress resolves to custom verified domain mrvishwakarma.in', async () => {
-    const sender = getResendSenderAddress();
-    assert(sender.includes('@mrvishwakarma.in'), `Sender must be on mrvishwakarma.in, got: ${sender}`);
-    assert(sender.includes('noreply@mrvishwakarma.in'), `Default sender must be noreply@mrvishwakarma.in, got: ${sender}`);
+  await test('getResendSenderAddress enforces verified Hosteliq <no-reply@hosteliq.in> and blocks legacy/unverified senders', async () => {
+    const prevFrom = process.env.RESEND_FROM_EMAIL;
+    const prevEmailFrom = process.env.EMAIL_FROM;
+    const prevVerified = process.env.HOSTELIQ_EMAIL_DOMAIN_VERIFIED;
+    delete process.env.RESEND_FROM_EMAIL;
+    delete process.env.EMAIL_FROM;
+    delete process.env.HOSTELIQ_EMAIL_DOMAIN_VERIFIED;
+    try {
+      assert.strictEqual(getResendSenderAddress(), 'Hosteliq <no-reply@hosteliq.in>');
+
+      // Deprecated mrvishwakarma.in & public @gmail.com env values must NEVER be used as From
+      process.env.RESEND_FROM_EMAIL = 'Hosteliq <noreply@mrvishwakarma.in>';
+      assert.strictEqual(getResendSenderAddress(), 'Hosteliq <no-reply@hosteliq.in>');
+
+      process.env.RESEND_FROM_EMAIL = 'invalid-gmail@gmail.com';
+      assert.strictEqual(getResendSenderAddress(), 'Hosteliq <no-reply@hosteliq.in>');
+
+      // Explicit unverified kill-switch must fail closed rather than silently falling back
+      delete process.env.RESEND_FROM_EMAIL;
+      process.env.HOSTELIQ_EMAIL_DOMAIN_VERIFIED = 'false';
+      assert.throws(() => getResendSenderAddress(), /unverified/i);
+
+      // Disallowed explicit override throws safely
+      delete process.env.HOSTELIQ_EMAIL_DOMAIN_VERIFIED;
+      assert.throws(() => getResendSenderAddress('spoof@gmail.com'), /rejected/i);
+    } finally {
+      if (prevFrom !== undefined) process.env.RESEND_FROM_EMAIL = prevFrom;
+      else delete process.env.RESEND_FROM_EMAIL;
+      if (prevEmailFrom !== undefined) process.env.EMAIL_FROM = prevEmailFrom;
+      else delete process.env.EMAIL_FROM;
+      if (prevVerified !== undefined) process.env.HOSTELIQ_EMAIL_DOMAIN_VERIFIED = prevVerified;
+      else delete process.env.HOSTELIQ_EMAIL_DOMAIN_VERIFIED;
+    }
+  });
+
+  await test('validateResendStartupConfig validates sender and reply-to without leaking API keys', async () => {
+    const startup = validateResendStartupConfig();
+    assert.strictEqual(startup.senderValid, true);
+    assert.strictEqual(startup.senderAddress, 'Hosteliq <no-reply@hosteliq.in>');
+    assert(startup.replyTo.includes('hosteliq6@gmail.com'));
+    assert(!JSON.stringify(startup).includes(process.env.RESEND_API_KEY || 'UNCONFIGURED_KEY_SENTINEL'));
+  });
+
+  await test('getEffectiveReplyTo defaults to official support address hosteliq6@gmail.com', async () => {
+    const prevReply = process.env.EMAIL_REPLY_TO;
+    const prevReplyLegacy = process.env.REPLY_TO_EMAIL;
+    const prevSupport = process.env.SUPPORT_EMAIL;
+    delete process.env.EMAIL_REPLY_TO;
+    delete process.env.REPLY_TO_EMAIL;
+    delete process.env.SUPPORT_EMAIL;
+    try {
+      const replyTo = getEffectiveReplyTo();
+      assert(replyTo.includes('hosteliq6@gmail.com'), `Expected hosteliq6@gmail.com in Reply-To, got: ${replyTo}`);
+    } finally {
+      if (prevReply !== undefined) process.env.EMAIL_REPLY_TO = prevReply;
+      else delete process.env.EMAIL_REPLY_TO;
+      if (prevReplyLegacy !== undefined) process.env.REPLY_TO_EMAIL = prevReplyLegacy;
+      else delete process.env.REPLY_TO_EMAIL;
+      if (prevSupport !== undefined) process.env.SUPPORT_EMAIL = prevSupport;
+      else delete process.env.SUPPORT_EMAIL;
+    }
   });
 
   await test('maskEmail masks email properly without leaking full username', async () => {
@@ -82,7 +146,7 @@ async function runTestSuite() {
   await test('getResendStatus returns zero secret leakage in JSON serialization', async () => {
     const status = getResendStatus();
     assert.strictEqual(status.provider, 'resend');
-    assert(status.domain === 'mrvishwakarma.in');
+    assert.strictEqual(status.domain, 'hosteliq.in');
     assert(!status.apiKey, 'Raw apiKey property must NEVER exist');
     const json = JSON.stringify(status);
     assert(!json.includes(process.env.RESEND_API_KEY || 'UNCONFIGURED_KEY_SENTINEL'));
@@ -139,48 +203,72 @@ async function runTestSuite() {
   // -------------------------------------------------------------
   console.log('\n🌐 SECTION 2: PRODUCTION DOMAIN & TRUSTED URL RESOLUTION');
 
-  await test('getTrustedFrontendUrl resolves to https://mrvishwakarma.in by default', async () => {
+  await test('getTrustedFrontendUrl resolves to canonical https://www.hosteliq.in by default', async () => {
     const prevFrontend = process.env.FRONTEND_URL;
+    const prevClient = process.env.CLIENT_URL;
     const prevSite = process.env.SITE_URL;
     delete process.env.FRONTEND_URL;
+    delete process.env.CLIENT_URL;
     delete process.env.SITE_URL;
     try {
       const url = getTrustedFrontendUrl();
-      assert.strictEqual(url, 'https://mrvishwakarma.in');
+      assert.strictEqual(url, 'https://www.hosteliq.in');
     } finally {
       if (prevFrontend) process.env.FRONTEND_URL = prevFrontend;
+      if (prevClient) process.env.CLIENT_URL = prevClient;
       if (prevSite) process.env.SITE_URL = prevSite;
     }
   });
 
-  await test('getTrustedFrontendUrl honors explicit request origin from mrvishwakarma.in', async () => {
-    const fakeReq = { headers: { origin: 'https://mrvishwakarma.in' } };
+  await test('getTrustedFrontendUrl honors explicit request origin from hosteliq.in', async () => {
+    const fakeReq = { headers: { origin: 'https://hosteliq.in' } };
     const url = getTrustedFrontendUrl(fakeReq);
-    assert.strictEqual(url, 'https://mrvishwakarma.in');
+    assert.strictEqual(url, 'https://hosteliq.in');
   });
 
-  await test('getTrustedFrontendUrl honors www.mrvishwakarma.in request origin', async () => {
-    const fakeReq = { headers: { origin: 'https://www.mrvishwakarma.in' } };
+  await test('getTrustedFrontendUrl honors www.hosteliq.in request origin', async () => {
+    const fakeReq = { headers: { origin: 'https://www.hosteliq.in' } };
     const url = getTrustedFrontendUrl(fakeReq);
-    assert.strictEqual(url, 'https://www.mrvishwakarma.in');
+    assert.strictEqual(url, 'https://www.hosteliq.in');
   });
 
-  await test('getTrustedFrontendUrl rejects untrusted origin and falls back to production domain', async () => {
-    const fakeReq = { headers: { origin: 'https://attacker-domain.evil.com' } };
-    const url = getTrustedFrontendUrl(fakeReq);
-    assert(url.includes('mrvishwakarma.in'), `Must not use attacker domain, got: ${url}`);
+  await test('getTrustedFrontendUrl rejects untrusted origin and falls back to hosteliq.in', async () => {
+    const prevFrontend = process.env.FRONTEND_URL;
+    const prevClient = process.env.CLIENT_URL;
+    const prevSite = process.env.SITE_URL;
+    delete process.env.FRONTEND_URL;
+    delete process.env.CLIENT_URL;
+    delete process.env.SITE_URL;
+    try {
+      const fakeReq = { headers: { origin: 'https://attacker-domain.evil.com' } };
+      const url = getTrustedFrontendUrl(fakeReq);
+      assert(url.includes('hosteliq.in'), `Must fall back to hosteliq.in, got: ${url}`);
+    } finally {
+      if (prevFrontend) process.env.FRONTEND_URL = prevFrontend;
+      if (prevClient) process.env.CLIENT_URL = prevClient;
+      if (prevSite) process.env.SITE_URL = prevSite;
+    }
   });
 
-  await test('Password reset link generation incorporates production domain', async () => {
+  await test('Password reset link generation incorporates production domain hosteliq.in', async () => {
     const prevNodeEnv = process.env.NODE_ENV;
+    const prevFrontend = process.env.FRONTEND_URL;
+    const prevClient = process.env.CLIENT_URL;
+    const prevSite = process.env.SITE_URL;
     process.env.NODE_ENV = 'test';
+    delete process.env.FRONTEND_URL;
+    delete process.env.CLIENT_URL;
+    delete process.env.SITE_URL;
     try {
       const dummyToken = crypto.randomBytes(32).toString('hex');
       const resetUrl = `${getTrustedFrontendUrl()}/reset-password?token=${dummyToken}`;
-      assert(resetUrl.startsWith('https://mrvishwakarma.in/reset-password?token='), `Reset link must use mrvishwakarma.in, got: ${resetUrl}`);
+      assert(resetUrl.startsWith('https://www.hosteliq.in/reset-password?token='), `Reset link must use www.hosteliq.in, got: ${resetUrl}`);
       assert(!resetUrl.includes('localhost'), 'Must not contain localhost');
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
+      if (prevFrontend) process.env.FRONTEND_URL = prevFrontend;
+      if (prevClient) process.env.CLIENT_URL = prevClient;
+      if (prevSite) process.env.SITE_URL = prevSite;
     }
   });
 
@@ -189,12 +277,16 @@ async function runTestSuite() {
   // -------------------------------------------------------------
   console.log('\n🛡️ SECTION 3: CORS POLICY & ORIGIN ACCESS CONTROL');
 
-  await test('isAllowedOrigin accepts canonical production domain https://mrvishwakarma.in', () => {
-    assert.strictEqual(isAllowedOrigin('https://mrvishwakarma.in'), true);
+  await test('isAllowedOrigin accepts canonical production domain https://hosteliq.in', () => {
+    assert.strictEqual(isAllowedOrigin('https://hosteliq.in'), true);
   });
 
-  await test('isAllowedOrigin accepts https://www.mrvishwakarma.in', () => {
-    assert.strictEqual(isAllowedOrigin('https://www.mrvishwakarma.in'), true);
+  await test('isAllowedOrigin accepts https://www.hosteliq.in', () => {
+    assert.strictEqual(isAllowedOrigin('https://www.hosteliq.in'), true);
+  });
+
+  await test('isAllowedOrigin accepts transitional legacy domain https://mrvishwakarma.in', () => {
+    assert.strictEqual(isAllowedOrigin('https://mrvishwakarma.in'), true);
   });
 
   await test('isAllowedOrigin accepts local development origins', () => {
@@ -216,9 +308,9 @@ async function runTestSuite() {
 
   await test('isAllowedOrigin rejects unauthorized third-party origins', () => {
     assert.strictEqual(isAllowedOrigin('https://phishing-site.com'), false);
-    assert.strictEqual(isAllowedOrigin('https://evil-mrvishwakarma.in'), false);
-    assert.strictEqual(isAllowedOrigin('https://mrvishwakarma.in.attacker.com'), false);
-    assert.strictEqual(isAllowedOrigin('http://mrvishwakarma.in'), false); // HTTP insecure rejected in production check
+    assert.strictEqual(isAllowedOrigin('https://evil-hosteliq.in'), false);
+    assert.strictEqual(isAllowedOrigin('https://hosteliq.in.attacker.com'), false);
+    assert.strictEqual(isAllowedOrigin('http://hosteliq.in'), false); // HTTP insecure rejected
   });
 
   await test('corsOptions specifies credentials: true and required security headers', () => {
@@ -236,9 +328,38 @@ async function runTestSuite() {
   // -------------------------------------------------------------
   console.log('\n🔑 SECTION 4: GOOGLE OAUTH CALLBACK & REDIRECT FLOW');
 
-  await test('getGoogleCallbackUrl returns canonical registered URI https://mrvishwakarma.in/auth/google/callback', () => {
-    const callback = getGoogleCallbackUrl();
-    assert.strictEqual(callback, 'https://mrvishwakarma.in/auth/google/callback');
+  await test('getGoogleCallbackUrl returns canonical Render callback URI when GOOGLE_CALLBACK_URL unset in production', () => {
+    const prevCb = process.env.GOOGLE_CALLBACK_URL;
+    const prevEnv = process.env.NODE_ENV;
+    delete process.env.GOOGLE_CALLBACK_URL;
+    process.env.NODE_ENV = 'production';
+    try {
+      const callback = getGoogleCallbackUrl();
+      assert.strictEqual(callback, 'https://q2-connect-api.onrender.com/api/auth/google/callback');
+    } finally {
+      if (prevCb) process.env.GOOGLE_CALLBACK_URL = prevCb;
+      process.env.NODE_ENV = prevEnv;
+    }
+  });
+
+  await test('OAuth signed state verification blocks tampered and expired tokens', () => {
+    const prevSecret = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = 'test-oauth-state-secret';
+    try {
+      const signed = signOAuthState({ portal: 'ADMIN', nonce: 'abc123', ts: Date.now() });
+      const ok = verifyOAuthState(signed);
+      assert.strictEqual(ok.valid, true);
+      assert.strictEqual(ok.payload.portal, 'ADMIN');
+
+      assert.strictEqual(verifyOAuthState(`${signed}tamper`).valid, false);
+      assert.strictEqual(verifyOAuthState('').valid, false);
+
+      const expired = signOAuthState({ portal: 'STUDENT', ts: Date.now() - 20 * 60 * 1000 });
+      assert.strictEqual(verifyOAuthState(expired).valid, false);
+    } finally {
+      if (prevSecret !== undefined) process.env.JWT_SECRET = prevSecret;
+      else delete process.env.JWT_SECRET;
+    }
   });
 
   await test('sanitizeReturnTo allows valid relative application paths', () => {
@@ -266,7 +387,7 @@ async function runTestSuite() {
     assert(typeof status.configured === 'boolean');
     assert(status.resend, 'Resend status block must exist');
     assert(status.smtp, 'SMTP status block must exist');
-    assert(status.resend.domain === 'mrvishwakarma.in');
+    assert.strictEqual(status.resend.domain, 'hosteliq.in');
     assert(!status.resend.apiKey, 'Resend apiKey must never be exposed');
     assert(!status.smtp.pass, 'SMTP password must never be exposed');
   });

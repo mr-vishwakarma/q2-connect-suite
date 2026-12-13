@@ -4,6 +4,15 @@ if (typeof dns.setDefaultResultOrder === 'function') {
 }
 const nodemailer = require('nodemailer');
 const {
+  CANONICAL_FRONTEND_URL,
+  CANONICAL_WWW_FRONTEND_URL,
+  APEX_FRONTEND_URL,
+  LEGACY_FRONTEND_URL,
+  LEGACY_WWW_FRONTEND_URL,
+  DEFAULT_SUPPORT_EMAIL,
+  getConfiguredFrontendUrl,
+} = require('../config/domains');
+const {
   sendViaResend,
   getResendStatus,
   getResendSenderAddress,
@@ -77,29 +86,27 @@ let cachedTransporter = null;
 let lastConfigHash = '';
 
 /**
- * Resolves sender address cleanly matching the active mail transport (Resend or SMTP)
- * Defaults to authenticated domain: Hosteliq <noreply@mrvishwakarma.in>
+ * Resolves authoritative sender address cleanly matching verified Hosteliq domain.
+ * Validates optional explicit sender override; never falls back to mrvishwakarma.in or unverified domains.
  */
-function getSenderAddress() {
-  if (process.env.RESEND_API_KEY) {
-    return getResendSenderAddress();
-  }
-  const configuredFrom = (process.env.EMAIL_FROM || '').trim();
-  if (configuredFrom && configuredFrom.includes('@') && !configuredFrom.includes('@q2connect.com')) {
-    return configuredFrom;
-  }
-  return 'Hosteliq <noreply@mrvishwakarma.in>';
+function getSenderAddress(fromOverride = null) {
+  return getResendSenderAddress(fromOverride);
 }
 
 /**
- * Resolves monitored support contact address on the custom domain
+ * Resolves monitored official support/reply-to contact address (hosteliq6@gmail.com)
  */
 function getEffectiveSupportEmail() {
-  const configured = (process.env.SUPPORT_EMAIL || process.env.REPLY_TO_EMAIL || '').trim();
-  if (configured && configured.includes('@') && !configured.includes('@q2connect.com') && !configured.includes('@gmail.com')) {
+  const configured = (
+    process.env.EMAIL_REPLY_TO ||
+    process.env.REPLY_TO_EMAIL ||
+    process.env.SUPPORT_EMAIL ||
+    ''
+  ).trim();
+  if (configured && configured.includes('@') && !configured.includes('@q2connect.com')) {
     return configured;
   }
-  return 'support@mrvishwakarma.in';
+  return DEFAULT_SUPPORT_EMAIL;
 }
 
 /**
@@ -107,10 +114,13 @@ function getEffectiveSupportEmail() {
  */
 function getTrustedFrontendUrl(req = null) {
   if (req?.headers?.origin) {
-    const origin = req.headers.origin.trim();
+    const origin = req.headers.origin.trim().replace(/\/+$/, '');
     if (
-      origin === 'https://mrvishwakarma.in' ||
-      origin === 'https://www.mrvishwakarma.in' ||
+      origin === CANONICAL_FRONTEND_URL ||
+      origin === CANONICAL_WWW_FRONTEND_URL ||
+      origin === APEX_FRONTEND_URL ||
+      origin === LEGACY_FRONTEND_URL ||
+      origin === LEGACY_WWW_FRONTEND_URL ||
       origin.endsWith('.vercel.app') ||
       origin.endsWith('.lovable.app') ||
       origin.endsWith('.onrender.com') ||
@@ -120,17 +130,7 @@ function getTrustedFrontendUrl(req = null) {
     }
   }
 
-  const siteUrl = (process.env.SITE_URL || '').trim();
-  if (siteUrl && !siteUrl.includes('localhost')) {
-    return siteUrl;
-  }
-
-  const configured = (process.env.FRONTEND_URL || process.env.CLIENT_URL || '').trim();
-  if (configured && !configured.includes('localhost')) {
-    return configured;
-  }
-
-  return 'https://mrvishwakarma.in';
+  return getConfiguredFrontendUrl();
 }
 
 /**
@@ -171,8 +171,11 @@ const getTransporter = () => {
   const isGmail = host.includes('gmail.com') || process.env.SMTP_SERVICE === 'gmail' || user.endsWith('@gmail.com');
   const defaultPort = isGmail ? '465' : '587';
   const port = parseInt(process.env.SMTP_PORT || defaultPort, 10);
+  const secure = process.env.SMTP_SECURE !== undefined
+    ? process.env.SMTP_SECURE.trim().toLowerCase() === 'true'
+    : (isGmail ? true : port === 465);
 
-  const configHash = `${host}:${port}:${user}:${pass ? 'set' : 'none'}:${isGmail ? 'gmail' : 'custom'}`;
+  const configHash = `${host}:${port}:${secure}:${user}:${pass ? 'set' : 'none'}:${isGmail ? 'gmail' : 'custom'}`;
 
   if (cachedTransporter && lastConfigHash === configHash) {
     return cachedTransporter;
@@ -181,7 +184,7 @@ const getTransporter = () => {
   cachedTransporter = createTransportInstance({
     host: isGmail ? 'smtp.gmail.com' : host,
     port: isGmail ? 465 : port,
-    secure: isGmail ? true : port === 465,
+    secure,
     family: 4,
     user,
     pass,
@@ -350,6 +353,7 @@ const sendEmail = async ({
   subject,
   html,
   text,
+  from: fromOverride = null,
   correlationId = null,
   purpose = 'GENERAL_NOTIFICATION',
   targetUserId = null,
@@ -465,6 +469,7 @@ const sendEmail = async ({
         subject,
         html,
         text,
+        from: fromOverride,
         correlationId: effectiveCid,
         replyTo: replyTo || getEffectiveSupportEmail(),
         listUnsubscribe,
@@ -541,7 +546,7 @@ const sendEmail = async ({
   }
 
   try {
-    const from = getSenderAddress();
+    const from = getSenderAddress(fromOverride);
     const effectiveReplyTo = replyTo || getEffectiveSupportEmail();
 
     const headers = {

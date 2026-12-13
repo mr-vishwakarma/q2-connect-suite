@@ -1,15 +1,19 @@
 /**
- * Q2 Connect Suite — Enterprise Resend Mail Service
- * 
+ * Hosteliq — Enterprise Resend Mail Service
+ *
  * Provides:
  * - Resend SDK client initialization with RESEND_API_KEY
  * - Transactional email delivery with bounded in-flight retries
- * - Strict sender-identity resolution on custom domain (mrvishwakarma.in)
- * - Safe structured logging with masked recipients & zero secret leakage
- * - Diagnostic status verification and safe error classification
+ * - Safe custom-domain sender resolution (retains verified fallback until hosteliq.in is verified)
+ * - Official Hosteliq Reply-To alignment (hosteliq6@gmail.com)
+ * - Domain verification status helper & safe structured logging
  */
 
 const { Resend } = require('resend');
+const {
+  DEFAULT_SUPPORT_EMAIL,
+  DEFAULT_VERIFIED_SENDER,
+} = require('../config/domains');
 
 // Singleton client cache
 let resendInstance = null;
@@ -56,30 +60,105 @@ function getResendClient() {
   return resendInstance;
 }
 
+const BLOCKED_SENDER_DOMAINS = [
+  '@gmail.com',
+  '@yahoo.com',
+  '@hotmail.com',
+  '@outlook.com',
+  '@q2connect.com',
+  '@mrvishwakarma.in',
+];
+
+function isAllowedCustomSender(addr) {
+  const clean = (addr || '').trim().toLowerCase();
+  if (!clean || !clean.includes('@')) return false;
+  return !BLOCKED_SENDER_DOMAINS.some((domain) => clean.includes(domain));
+}
+
 /**
- * Resolves authoritative sender identity matching the verified domain (mrvishwakarma.in).
+ * Resolves authoritative sender identity matching the verified Hosteliq domain.
+ * NEVER sends from @gmail.com, @q2connect.com, or legacy @mrvishwakarma.in.
+ *
  * Priority:
- * 1. RESEND_FROM_EMAIL (if set and valid)
- * 2. EMAIL_FROM (if set and matches domain or does not contain @gmail.com / @q2connect.com)
- * 3. Default verified identity: Hosteliq <noreply@mrvishwakarma.in>
+ * 1. Validated explicit override (when authorized caller supplies custom sender)
+ * 2. Explicit RESEND_FROM_EMAIL (if valid verified custom domain)
+ * 3. Explicit EMAIL_FROM (if valid verified custom domain)
+ * 4. Canonical verified sender: Hosteliq <no-reply@hosteliq.in>
+ *
+ * Fails closed with CONFIGURATION_UNVERIFIED_SENDER if HOSTELIQ_EMAIL_DOMAIN_VERIFIED === 'false'
+ * and no other valid custom RESEND_FROM_EMAIL is explicitly configured.
  */
-function getResendSenderAddress() {
+function getResendSenderAddress(explicitOverride = null) {
+  if (explicitOverride !== null && explicitOverride !== undefined && String(explicitOverride).trim() !== '') {
+    const trimmedOverride = String(explicitOverride).trim();
+    if (!isAllowedCustomSender(trimmedOverride)) {
+      const err = new Error('Sender override rejected: unverified or disallowed sender domain.');
+      err.status = 'CONFIGURATION_UNVERIFIED_SENDER';
+      err.code = 'UNVERIFIED_SENDER';
+      throw err;
+    }
+    return trimmedOverride;
+  }
+
   const explicitResendFrom = (process.env.RESEND_FROM_EMAIL || '').trim();
-  if (explicitResendFrom && explicitResendFrom.includes('@')) {
+  if (isAllowedCustomSender(explicitResendFrom)) {
     return explicitResendFrom;
   }
 
   const configuredFrom = (process.env.EMAIL_FROM || '').trim();
-  if (
-    configuredFrom && 
-    configuredFrom.includes('@') && 
-    !configuredFrom.includes('@gmail.com') && 
-    !configuredFrom.includes('@q2connect.com')
-  ) {
+  if (isAllowedCustomSender(configuredFrom)) {
     return configuredFrom;
   }
 
-  return 'Hosteliq <noreply@mrvishwakarma.in>';
+  if (process.env.HOSTELIQ_EMAIL_DOMAIN_VERIFIED === 'false') {
+    const err = new Error('Hosteliq sending domain is marked unverified (HOSTELIQ_EMAIL_DOMAIN_VERIFIED=false) and no valid RESEND_FROM_EMAIL is set.');
+    err.status = 'CONFIGURATION_UNVERIFIED_SENDER';
+    err.code = 'UNVERIFIED_SENDER';
+    throw err;
+  }
+
+  return DEFAULT_VERIFIED_SENDER;
+}
+
+/**
+ * Validates sender & reply-to configuration safely at startup (never logs secrets).
+ */
+function validateResendStartupConfig() {
+  const apiKey = (process.env.RESEND_API_KEY || '').trim();
+  let senderAddress = null;
+  let senderValid = false;
+  let errorMessage = null;
+
+  try {
+    senderAddress = getResendSenderAddress();
+    senderValid = true;
+  } catch (err) {
+    errorMessage = err.message;
+  }
+
+  const replyTo = getEffectiveReplyTo();
+  const status = {
+    provider: apiKey ? 'resend' : 'smtp_or_unconfigured',
+    apiKeyConfigured: Boolean(apiKey),
+    apiKeyMasked: maskApiKey(apiKey),
+    senderValid,
+    senderAddress,
+    replyTo,
+    domainVerified: process.env.HOSTELIQ_EMAIL_DOMAIN_VERIFIED !== 'false',
+    error: errorMessage,
+  };
+
+  if (process.env.NODE_ENV !== 'test') {
+    if (!senderValid) {
+      console.error(`[mail:startup] ❌ Invalid sender configuration: ${errorMessage}`);
+    } else if (!apiKey) {
+      console.warn(`[mail:startup] ⚠️ RESEND_API_KEY not set. Configured fallback sender="${senderAddress}", replyTo="${replyTo}"`);
+    } else {
+      console.log(`[mail:startup] ✅ Authoritative Resend transport ready: key=${status.apiKeyMasked}, from="${senderAddress}", replyTo="${replyTo}"`);
+    }
+  }
+
+  return status;
 }
 
 /**
@@ -96,7 +175,33 @@ function getResendStatus() {
     apiKeyConfigured: Boolean(apiKey),
     apiKeyMasked: maskApiKey(apiKey),
     senderAddress: sender,
-    domain: sender.includes('@') ? sender.split('@')[1].replace('>', '').trim() : 'mrvishwakarma.in',
+    domain: sender.includes('@') ? sender.split('@')[1].replace('>', '').trim() : 'hosteliq.in',
+    hosteliqDomainVerifiedFlag: process.env.HOSTELIQ_EMAIL_DOMAIN_VERIFIED === 'true',
+  };
+}
+
+/**
+ * Queries Resend API for verification status of a specific custom domain (e.g. hosteliq.in).
+ */
+async function checkResendDomainStatus(targetDomain = 'hosteliq.in') {
+  const client = getResendClient();
+  if (!client || typeof client.domains?.list !== 'function') {
+    return { configured: false, domain: targetDomain, verified: false, status: 'RESEND_NOT_CONFIGURED' };
+  }
+  const response = await client.domains.list();
+  if (response?.error) {
+    return { configured: true, domain: targetDomain, verified: false, status: 'RESEND_API_ERROR', error: response.error.message };
+  }
+  const domainsList = response?.data?.data || response?.data || [];
+  const match = Array.isArray(domainsList)
+    ? domainsList.find((d) => String(d.name || '').toLowerCase() === targetDomain.toLowerCase())
+    : null;
+  return {
+    configured: true,
+    domain: targetDomain,
+    found: Boolean(match),
+    verified: match?.status === 'verified',
+    status: match?.status || 'NOT_FOUND',
   };
 }
 
@@ -158,18 +263,23 @@ async function verifyResendConnection() {
 }
 
 /**
- * Resolves authoritative Reply-To address on the custom domain (mrvishwakarma.in).
- * Never leaks or misaligns with free-tier Gmail addresses, which triggers DMARC and spam penalties.
+ * Resolves authoritative Reply-To address for Hosteliq support.
+ * Uses EMAIL_REPLY_TO, REPLY_TO_EMAIL, or SUPPORT_EMAIL; defaults to hosteliq6@gmail.com.
  */
 function getEffectiveReplyTo(customReplyTo = null) {
   if (customReplyTo && typeof customReplyTo === 'string' && customReplyTo.includes('@')) {
     return customReplyTo.trim();
   }
-  const configuredReplyTo = (process.env.REPLY_TO_EMAIL || process.env.SUPPORT_EMAIL || '').trim();
-  if (configuredReplyTo && configuredReplyTo.includes('@') && !configuredReplyTo.includes('@gmail.com') && !configuredReplyTo.includes('@q2connect.com')) {
+  const configuredReplyTo = (
+    process.env.EMAIL_REPLY_TO ||
+    process.env.REPLY_TO_EMAIL ||
+    process.env.SUPPORT_EMAIL ||
+    ''
+  ).trim();
+  if (configuredReplyTo && configuredReplyTo.includes('@') && !configuredReplyTo.includes('@q2connect.com')) {
     return configuredReplyTo;
   }
-  return 'Hosteliq Support <support@mrvishwakarma.in>';
+  return `Hosteliq Support <${DEFAULT_SUPPORT_EMAIL}>`;
 }
 
 /**
@@ -190,6 +300,7 @@ async function sendViaResend({
   subject,
   html,
   text,
+  from: fromOverride = null,
   correlationId = null,
   replyTo = null,
   listUnsubscribe = null,
@@ -244,7 +355,7 @@ async function sendViaResend({
     throw error;
   }
 
-  const from = getResendSenderAddress();
+  const from = getResendSenderAddress(fromOverride);
   const plainText = text || html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   const effectiveReplyTo = getEffectiveReplyTo(replyTo);
 
@@ -333,8 +444,11 @@ async function sendViaResend({
 module.exports = {
   getResendClient,
   getResendSenderAddress,
+  isAllowedCustomSender,
+  validateResendStartupConfig,
   getEffectiveReplyTo,
   getResendStatus,
+  checkResendDomainStatus,
   verifyResendConnection,
   sendViaResend,
   maskEmail,

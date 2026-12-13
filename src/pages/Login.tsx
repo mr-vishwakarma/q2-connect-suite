@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { PUBLIC_GOOGLE_CLIENT_ID } from '@/config/env';
 import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -395,7 +396,7 @@ export default function Login() {
     }
   };
 
-  const activeGoogleClientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID || import.meta.env.GOOGLE_CLIENT_ID || '').trim();
+  const activeGoogleClientId = PUBLIC_GOOGLE_CLIENT_ID;
   const hasValidGoogleClientId = Boolean(
     activeGoogleClientId &&
     activeGoogleClientId.length > 15 &&

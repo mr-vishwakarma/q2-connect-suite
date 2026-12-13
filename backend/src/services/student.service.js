@@ -142,7 +142,7 @@ const studentService = {
       activationLink,
       loginLink,
       studentDocId: student._id.toString(),
-      supportContact: hostelDoc?.contactPhone || 'support@q2connect.com',
+      supportContact: hostelDoc?.contactPhone || emailUtils.getEffectiveSupportEmail(),
       correlationId,
     };
 

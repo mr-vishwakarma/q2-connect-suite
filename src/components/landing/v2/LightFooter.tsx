@@ -93,7 +93,7 @@ export function LightFooter({ onOpenAuth, onOpenLead }: LightFooterProps) {
               Direct Support: <span className="text-purple-400 font-semibold">+91 98450 11220</span>
             </p>
             <p className="text-slate-400 text-xs">
-              Email: <span className="text-purple-400 font-semibold">support@mrvishwakarma.in</span>
+              Email: <span className="text-purple-400 font-semibold">hosteliq6@gmail.com</span>
             </p>
           </div>
         </div>

@@ -186,13 +186,14 @@ function SuperAdminShell() {
   );
 }
 
+import { PUBLIC_GOOGLE_CLIENT_ID } from "@/config/env";
 import { GoogleOAuthProvider } from '@react-oauth/google';
 
 const App = () => (
   <GlobalErrorBoundary>
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-      <GoogleOAuthProvider clientId={import.meta.env.VITE_GOOGLE_CLIENT_ID || import.meta.env.GOOGLE_CLIENT_ID || "not-configured"}>
+      <GoogleOAuthProvider clientId={PUBLIC_GOOGLE_CLIENT_ID || "not-configured"}>
       <AuthProvider>
         <HostelProvider>
           <OfflineBanner />

@@ -56,22 +56,46 @@ async function runAllDeliverabilityTests() {
   // -------------------------------------------------------------
   console.log('🛡️ SECTION 1: SENDER IDENTITY & DOMAIN ALIGNMENT');
 
-  runTest('Sender address is anchored to custom verified domain mrvishwakarma.in', () => {
+  runTest('Sender address enforces verified Hosteliq <no-reply@hosteliq.in> without @gmail.com, @q2connect.com, or legacy mrvishwakarma.in', () => {
     const from = getResendSenderAddress();
-    assert.ok(from.includes('@mrvishwakarma.in'), `Expected from address to include @mrvishwakarma.in, got: ${from}`);
+    assert.strictEqual(from, 'Hosteliq <no-reply@hosteliq.in>');
     assert.strictEqual(from.includes('@gmail.com'), false, 'Sender address must never be a free gmail address');
     assert.strictEqual(from.includes('@q2connect.com'), false, 'Sender address must not use dead q2connect.com domain');
+    assert.strictEqual(from.includes('@mrvishwakarma.in'), false, 'Sender address must not silently fall back to mrvishwakarma.in');
   });
 
-  runTest('Reply-To address is strictly aligned with custom domain to avoid DMARC spam penalty', () => {
-    const replyTo = getEffectiveReplyTo();
-    assert.ok(replyTo.includes('support@mrvishwakarma.in'), `Expected reply-to on mrvishwakarma.in, got: ${replyTo}`);
-    assert.strictEqual(replyTo.includes('@gmail.com'), false, 'Reply-To must never fall back to Gmail when sending from custom domain');
+  runTest('Reply-To address defaults to official Hosteliq support email (hosteliq6@gmail.com)', () => {
+    const prevReply = process.env.EMAIL_REPLY_TO;
+    const prevReplyLegacy = process.env.REPLY_TO_EMAIL;
+    const prevSupport = process.env.SUPPORT_EMAIL;
+    delete process.env.EMAIL_REPLY_TO;
+    delete process.env.REPLY_TO_EMAIL;
+    delete process.env.SUPPORT_EMAIL;
+    try {
+      const replyTo = getEffectiveReplyTo();
+      assert.ok(replyTo.includes('hosteliq6@gmail.com'), `Expected hosteliq6@gmail.com in reply-to, got: ${replyTo}`);
+    } finally {
+      if (prevReply !== undefined) process.env.EMAIL_REPLY_TO = prevReply;
+      if (prevReplyLegacy !== undefined) process.env.REPLY_TO_EMAIL = prevReplyLegacy;
+      if (prevSupport !== undefined) process.env.SUPPORT_EMAIL = prevSupport;
+    }
   });
 
-  runTest('Support contact email resolves to active verified domain', () => {
-    const supportEmail = emailUtils.getEffectiveSupportEmail();
-    assert.strictEqual(supportEmail, 'support@mrvishwakarma.in');
+  runTest('Support contact email defaults to hosteliq6@gmail.com', () => {
+    const prevReply = process.env.EMAIL_REPLY_TO;
+    const prevReplyLegacy = process.env.REPLY_TO_EMAIL;
+    const prevSupport = process.env.SUPPORT_EMAIL;
+    delete process.env.EMAIL_REPLY_TO;
+    delete process.env.REPLY_TO_EMAIL;
+    delete process.env.SUPPORT_EMAIL;
+    try {
+      const supportEmail = emailUtils.getEffectiveSupportEmail();
+      assert.strictEqual(supportEmail, 'hosteliq6@gmail.com');
+    } finally {
+      if (prevReply !== undefined) process.env.EMAIL_REPLY_TO = prevReply;
+      if (prevReplyLegacy !== undefined) process.env.REPLY_TO_EMAIL = prevReplyLegacy;
+      if (prevSupport !== undefined) process.env.SUPPORT_EMAIL = prevSupport;
+    }
   });
 
   // -------------------------------------------------------------
@@ -88,7 +112,7 @@ async function runAllDeliverabilityTests() {
       date: 'Monday, 27 October 2026',
       time: '6:00 AM – 2:00 AM IST',
       details: 'Study Hall B, 2nd Floor, Central Block',
-      actionUrl: 'https://mrvishwakarma.in/student/announcements/101',
+      actionUrl: 'https://hosteliq.in/student/announcements/101',
     });
 
     assert.ok(result.success, 'Announcement email should succeed');
@@ -102,7 +126,7 @@ async function runAllDeliverabilityTests() {
       preheader: 'Important notice regarding library hours',
       contentHtml: '<p>Announcement content</p>',
       footerNote: 'Hosteliq &bull; Student communications',
-      unsubscribeUrl: 'https://mrvishwakarma.in/student/preferences',
+      unsubscribeUrl: 'https://hosteliq.in/student/preferences',
     });
 
     // Check hidden preheader
@@ -114,8 +138,8 @@ async function runAllDeliverabilityTests() {
     assert.ok(html.includes('Official Resident Communications'), 'Subtitle must be present');
 
     // Check footer & support
-    assert.ok(html.includes('support@mrvishwakarma.in'), 'Footer must contain support contact');
-    assert.ok(html.includes('https://mrvishwakarma.in/student/preferences'), 'Unsubscribe link must be present');
+    assert.ok(html.includes('hosteliq6@gmail.com'), 'Footer must contain support contact');
+    assert.ok(html.includes('https://hosteliq.in/student/preferences'), 'Unsubscribe link must be present');
 
     // Check absence of spam trigger phrases
     assert.strictEqual(html.toLowerCase().includes('spam folder'), false, 'Must NOT contain "spam folder" phrase');
@@ -136,7 +160,7 @@ async function runAllDeliverabilityTests() {
       username: 'priya_p',
       studentCode: 'Q2S2026042',
       hostel: 'Q2 Sunshine Wing',
-      activationLink: 'https://mrvishwakarma.in/reset-password?token=activationtoken123&type=activation',
+      activationLink: 'https://hosteliq.in/reset-password?token=activationtoken123&type=activation',
     });
 
     assert.ok(result.success, 'Welcome email should succeed');
@@ -146,10 +170,28 @@ async function runAllDeliverabilityTests() {
     const result = await emailUtils.sendPasswordResetEmail({
       to: 'user@gmail.com',
       name: 'Mayur Vishwakarma',
-      resetLink: 'https://mrvishwakarma.in/reset-password?token=pwdreset123',
+      resetLink: 'https://hosteliq.in/reset-password?token=pwdreset123',
     });
 
     assert.ok(result.success, 'Password reset email should succeed');
+  });
+
+  await runAsyncTest('Fee Payment & Subscription Notification emails dispatch through centralized sender & reply-to', async () => {
+    const feeRes = await emailUtils.sendEmail({
+      to: 'student.fee@gmail.com',
+      subject: 'Fee Payment Confirmation — INV-2026-104',
+      html: '<p>Your payment of INR 8,000 has been received.</p>',
+      purpose: 'FEE_PAYMENT_RECEIPT',
+    });
+    assert.ok(feeRes.success, 'Fee confirmation email should succeed');
+
+    const subRes = await emailUtils.sendEmail({
+      to: 'owner@hostelgroup.in',
+      subject: 'Hosteliq Subscription Renewed — Growth Plan',
+      html: '<p>Your Growth Plan subscription has been renewed on Hosteliq.</p>',
+      purpose: 'SUBSCRIPTION_NOTIFICATION',
+    });
+    assert.ok(subRes.success, 'Subscription notification email should succeed');
   });
 
   await runAsyncTest('Fee Reminder email renders financial statement and payment action', async () => {

@@ -146,7 +146,7 @@ const submitEnquiry = async (req, res) => {
     const internalNotificationEmail = (
       process.env.ENQUIRY_NOTIFICATION_EMAIL ||
       process.env.SUPPORT_EMAIL ||
-      'support@mrvishwakarma.in'
+      'hosteliq6@gmail.com'
     ).trim();
 
     const internalHtml = `
