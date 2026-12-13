@@ -314,14 +314,35 @@ export function AdminPolicyManagement({
     setEditorNoticesText((sc?.importantNotices || []).join('\n'));
     if (sc?.sections && sc.sections.length > 0) {
       setEditorSections(
-        sc.sections.map((s) => ({
-          heading: s.heading || '',
-          subheading: s.subheading || '',
-          paragraphs: s.paragraphs || [],
-          numberedPoints: s.numberedPoints?.length ? s.numberedPoints : s.clauses || [],
-          bulletPoints: s.bulletPoints || [],
-          pageNumber: s.pageNumber || 1,
-        }))
+        sc.sections.map((s) => {
+          const seen = new Set<string>();
+          const norm = (t: string) =>
+            String(t || '')
+              .trim()
+              .replace(/^(\d+(?:\.\d+)*[.)]\s+|[•\-*\u2022]+\s+)/i, '')
+              .replace(/\s+/g, ' ')
+              .toLowerCase();
+          const clean = (arr?: string[]) =>
+            (arr || []).filter((item) => {
+              const k = norm(item);
+              if (!k || seen.has(k)) return false;
+              seen.add(k);
+              return true;
+            });
+
+          const numberedPoints = clean(s.numberedPoints?.length ? s.numberedPoints : s.clauses);
+          const bulletPoints = clean(s.bulletPoints);
+          const paragraphs = clean(s.paragraphs);
+
+          return {
+            heading: s.heading || '',
+            subheading: s.subheading || '',
+            paragraphs,
+            numberedPoints,
+            bulletPoints,
+            pageNumber: s.pageNumber || 1,
+          };
+        })
       );
       setEditorInputStyle('STRUCTURED');
     } else {

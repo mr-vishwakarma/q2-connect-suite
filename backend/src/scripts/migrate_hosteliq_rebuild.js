@@ -91,7 +91,29 @@ async function runMigration() {
   }
   console.log(`✅ Synced organization features for ${activeSubs.length} active/trial subscription(s).`);
 
-  // 5. Sync Mongoose indexes across updated models
+  // 5. Non-destructively deduplicate & canonicalize DRAFT/REVIEW_REQUIRED policy versions (never modifying immutable PUBLISHED hashes)
+  const { normalizeStructuredContent } = require('../services/geminiDocument.service');
+  const draftVersions = await HostelPolicyVersion.find({
+    status: { $in: ['DRAFT', 'REVIEW_REQUIRED'] },
+  });
+  let cleanedDraftCount = 0;
+  for (const draft of draftVersions) {
+    if (!draft.structuredContent) continue;
+    const normalized = normalizeStructuredContent(draft.structuredContent, {
+      defaultTitle: draft.title,
+      category: draft.category,
+    });
+    const beforeJson = JSON.stringify(draft.structuredContent);
+    const afterJson = JSON.stringify(normalized);
+    if (beforeJson !== afterJson) {
+      draft.structuredContent = normalized;
+      await draft.save();
+      cleanedDraftCount++;
+    }
+  }
+  console.log(`✅ Normalized ${cleanedDraftCount} unpublished draft/review policy version(s).`);
+
+  // 6. Sync Mongoose indexes across updated models
   await Promise.all([
     User.syncIndexes(),
     AuthSession.syncIndexes(),

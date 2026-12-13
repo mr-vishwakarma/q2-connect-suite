@@ -28,6 +28,14 @@ const MANDATORY_CATEGORIES = [
   'HOSTEL_POLICIES',
 ];
 
+// Required Student Acceptance UI presentation sequence (Phase 4):
+// 1. Rules & Regulations  2. Policies  3. Terms & Conditions
+const STUDENT_ACCEPTANCE_CATEGORY_ORDER = [
+  'RULES_AND_REGULATIONS',
+  'HOSTEL_POLICIES',
+  'TERMS_AND_CONDITIONS',
+];
+
 const CATEGORY_METADATA = {
   TERMS_AND_CONDITIONS: {
     title: 'Terms & Conditions',
@@ -1017,7 +1025,13 @@ const getVersionHistory = async (documentId, organizationId) => {
     .populate('createdBy', 'name email')
     .lean();
 
-  return versions;
+  return versions.map((v) => ({
+    ...v,
+    structuredContent: normalizeStructuredContent(v.structuredContent, {
+      defaultTitle: v.title,
+      category: v.category,
+    }),
+  }));
 };
 
 /**
@@ -1036,9 +1050,12 @@ const getStudentPolicyStatus = async (user, studentDoc = null, { light = false }
     return {
       hasStudentProfile: false,
       allAccepted: true,
+      requiresAcceptance: false,
+      notReadyBypass: false,
       pendingCategories: [],
       applicableVersions: [],
-      readiness: { isReady: false },
+      requiredDocuments: [],
+      readiness: { isReady: false, publishedCount: 0, totalRequired: MANDATORY_CATEGORIES.length },
     };
   }
 
@@ -1051,69 +1068,118 @@ const getStudentPolicyStatus = async (user, studentDoc = null, { light = false }
   });
   const readiness = buildReadinessFromResolved(resolvedVersions);
 
-  // If hostel hasn't finished publishing all 3 required documents, allow partial viewing while bypassing hard gate
-  if (!readiness.isReady) {
-    const partialVersions = [];
-    if (!light) {
-      for (const category of MANDATORY_CATEGORIES) {
-        const version = resolvedVersions[category];
-        if (!version) continue;
-        partialVersions.push({
-          documentId: version.documentId,
-          versionId: version._id,
-          category: version.category,
-          categoryLabel: CATEGORY_METADATA[version.category]?.title || version.category,
-          title: version.title,
-          versionNumber: version.versionNumber,
-          versionLabel: version.versionLabel,
-          effectiveDate: version.effectiveDate,
-          publishedAt: version.publishedAt,
-          sourceType: version.sourceType || 'PDF',
-          contentHash: version.contentHash,
-          structuredContent: version.structuredContent,
-          rawText: version.rawText,
-          originalAssetReferences: (version.originalAssetReferences || []).map((r, idx) => ({
-            pageNumber: r.pageNumber || idx + 1,
-            fileName: r.fileName,
-            mimeType: r.mimeType,
-            endpointUrl: `/api/policies/asset/${version._id}/${idx}`,
-          })),
-          file: version.file,
-          isAccepted: false,
-          acceptedAt: null,
-        });
-      }
+  // If 0 mandatory documents are published yet (new/unconfigured hostel), allow access without false lockouts
+  if (readiness.publishedCount === 0) {
+    let draftStatusByCat = new Map();
+    if (!light && organizationId) {
+      const drafts = await HostelPolicyVersion.find({
+        organizationId,
+        category: { $in: STUDENT_ACCEPTANCE_CATEGORY_ORDER },
+        status: { $in: ['DRAFT', 'REVIEW_REQUIRED'] },
+      })
+        .select('category status versionNumber versionLabel title')
+        .sort({ versionNumber: -1 })
+        .lean();
+      drafts.forEach((d) => {
+        if (!draftStatusByCat.has(d.category)) draftStatusByCat.set(d.category, d);
+      });
     }
+
+    const emptySlots = light
+      ? []
+      : STUDENT_ACCEPTANCE_CATEGORY_ORDER.map((category) => {
+          const draft = draftStatusByCat.get(category);
+          return {
+            documentId: null,
+            versionId: null,
+            category,
+            categoryLabel: CATEGORY_METADATA[category]?.title || category,
+            title: CATEGORY_METADATA[category]?.title || category,
+            versionNumber: draft?.versionNumber || 0,
+            versionLabel: draft?.versionLabel || null,
+            publicationStatus: draft?.status || 'NOT_CONFIGURED',
+            isPublished: false,
+            isAccepted: false,
+            requiresStudentAction: false,
+            acceptedAt: null,
+          };
+        });
 
     return {
       hasStudentProfile: true,
       allAccepted: true,
+      requiresAcceptance: false,
       notReadyBypass: true,
       readiness,
       pendingCategories: [],
-      applicableVersions: partialVersions,
+      applicableVersions: emptySlots,
+      requiredDocuments: emptySlots,
     };
   }
 
-  const versionIds = MANDATORY_CATEGORIES.map((cat) => resolvedVersions[cat]?._id).filter(Boolean);
-  const acceptances = await HostelPolicyAcceptance.find({
-    studentId: student._id,
-    versionId: { $in: versionIds },
-  })
-    .select('versionId acceptedContentHash acceptedAt')
-    .lean();
+  const publishedVersionIds = STUDENT_ACCEPTANCE_CATEGORY_ORDER
+    .map((cat) => resolvedVersions[cat]?._id)
+    .filter(Boolean);
+
+  const [acceptances, draftVersions] = await Promise.all([
+    HostelPolicyAcceptance.find({
+      studentId: student._id,
+      versionId: { $in: publishedVersionIds },
+    })
+      .select('versionId acceptedContentHash acceptedAt')
+      .lean(),
+    !light && readiness.missingCategories.length > 0 && organizationId
+      ? HostelPolicyVersion.find({
+          organizationId,
+          category: { $in: readiness.missingCategories },
+          status: { $in: ['DRAFT', 'REVIEW_REQUIRED'] },
+        })
+          .select('category status versionNumber versionLabel title')
+          .sort({ versionNumber: -1 })
+          .lean()
+      : Promise.resolve([]),
+  ]);
 
   const acceptanceMap = new Map();
   acceptances.forEach((a) => {
     acceptanceMap.set(String(a.versionId), a);
   });
 
+  const draftStatusMap = new Map();
+  draftVersions.forEach((d) => {
+    if (!draftStatusMap.has(d.category)) draftStatusMap.set(d.category, d);
+  });
+
   const applicableVersions = [];
   const pendingCategories = [];
 
-  for (const category of MANDATORY_CATEGORIES) {
+  for (const category of STUDENT_ACCEPTANCE_CATEGORY_ORDER) {
     const version = resolvedVersions[category];
-    if (!version) continue;
+    if (!version) {
+      // Honest reporting for categories still in DRAFT / REVIEW_REQUIRED / NOT_CONFIGURED:
+      // NEVER falsely mark unpublished documents as accepted!
+      if (!light) {
+        const draft = draftStatusMap.get(category);
+        applicableVersions.push({
+          documentId: null,
+          versionId: null,
+          category,
+          categoryLabel: CATEGORY_METADATA[category]?.title || category,
+          title: CATEGORY_METADATA[category]?.title || category,
+          versionNumber: draft?.versionNumber || 0,
+          versionLabel: draft?.versionLabel || null,
+          effectiveDate: null,
+          publishedAt: null,
+          updatedAt: null,
+          publicationStatus: draft?.status || 'NOT_CONFIGURED',
+          isPublished: false,
+          isAccepted: false,
+          requiresStudentAction: false,
+          acceptedAt: null,
+        });
+      }
+      continue;
+    }
 
     const existingAcceptance = acceptanceMap.get(String(version._id));
     const isAccepted = Boolean(
@@ -1135,10 +1201,17 @@ const getStudentPolicyStatus = async (user, studentDoc = null, { light = false }
         versionLabel: version.versionLabel,
         effectiveDate: version.effectiveDate,
         publishedAt: version.publishedAt,
+        publicationStatus: 'PUBLISHED',
+        isPublished: true,
         isAccepted,
+        requiresStudentAction: !isAccepted,
         acceptedAt: existingAcceptance?.acceptedAt || null,
       });
     } else {
+      const canonicalStructured = normalizeStructuredContent(version.structuredContent, {
+        defaultTitle: version.title,
+        category: version.category,
+      });
       applicableVersions.push({
         documentId: version.documentId,
         versionId: version._id,
@@ -1149,10 +1222,11 @@ const getStudentPolicyStatus = async (user, studentDoc = null, { light = false }
         versionLabel: version.versionLabel,
         effectiveDate: version.effectiveDate,
         publishedAt: version.publishedAt,
+        updatedAt: version.updatedAt || version.publishedAt,
         sourceType: version.sourceType || 'PDF',
         contentHash: version.contentHash,
-        structuredContent: version.structuredContent,
-        rawText: version.rawText,
+        structuredContent: canonicalStructured,
+        rawText: version.rawText || serializeStructuredContentToText(canonicalStructured),
         originalAssetReferences: (version.originalAssetReferences || []).map((r, idx) => ({
           pageNumber: r.pageNumber || idx + 1,
           fileName: r.fileName,
@@ -1160,7 +1234,10 @@ const getStudentPolicyStatus = async (user, studentDoc = null, { light = false }
           endpointUrl: `/api/policies/asset/${version._id}/${idx}`,
         })),
         file: version.file,
+        publicationStatus: 'PUBLISHED',
+        isPublished: true,
         isAccepted,
+        requiresStudentAction: !isAccepted,
         acceptedAt: existingAcceptance?.acceptedAt || null,
       });
     }
@@ -1169,28 +1246,67 @@ const getStudentPolicyStatus = async (user, studentDoc = null, { light = false }
   return {
     hasStudentProfile: true,
     allAccepted: pendingCategories.length === 0,
+    requiresAcceptance: pendingCategories.length > 0,
     notReadyBypass: false,
     readiness,
     pendingCategories,
     applicableVersions,
+    requiredDocuments: applicableVersions.map((doc) => ({
+      documentId: doc.documentId,
+      versionId: doc.versionId,
+      type: doc.category,
+      title: doc.title,
+      version: doc.versionNumber,
+      versionLabel: doc.versionLabel,
+      publicationStatus: doc.publicationStatus,
+      isPublished: doc.isPublished,
+      accepted: doc.isAccepted,
+    })),
   };
 };
 
 /**
  * Records student acceptance for one or more policy versions idempotently.
+ * Supports canonical `acceptances` + `finalDeclarationAccepted` as well as legacy `documentVersions`.
  */
 const recordStudentAcceptance = async ({
   user,
   studentDoc,
-  documentVersions, // [{ documentId, versionId, contentHash }]
+  documentVersions,
+  acceptances,
+  finalDeclarationAccepted,
   acceptedVia = 'FIRST_LOGIN_GATE',
   userAgent = '',
   req = null,
 }) => {
-  if (!Array.isArray(documentVersions) || documentVersions.length === 0) {
+  const rawSubmissions = Array.isArray(acceptances) && acceptances.length > 0
+    ? acceptances
+    : documentVersions;
+
+  if (!Array.isArray(rawSubmissions) || rawSubmissions.length === 0) {
     const error = new Error('No document versions provided for acceptance');
     error.statusCode = 400;
     throw error;
+  }
+
+  if (finalDeclarationAccepted === false) {
+    const error = new Error('Final Declaration must be confirmed before submitting document acceptance.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (Array.isArray(acceptances) && acceptances.length > 0) {
+    if (finalDeclarationAccepted !== true) {
+      const error = new Error('Final Declaration must be confirmed before continuing.');
+      error.statusCode = 400;
+      throw error;
+    }
+    const hasUnacknowledged = acceptances.some((a) => a && a.acknowledged !== true);
+    if (hasUnacknowledged) {
+      const error = new Error('All submitted documents must be explicitly acknowledged.');
+      error.statusCode = 400;
+      throw error;
+    }
   }
 
   let student = studentDoc;
@@ -1213,16 +1329,28 @@ const recordStudentAcceptance = async ({
     if (v) applicableMap.set(String(v._id), v);
   });
 
+  const seenVersionIds = new Set();
   const recordsToInsert = [];
 
-  for (const item of documentVersions) {
-    const { versionId, contentHash } = item;
+  for (const item of rawSubmissions) {
+    const versionId = item?.documentVersionId || item?.versionId;
+    const contentHash = item?.contentHash;
     if (!versionId) continue;
 
-    const applicableVersion = applicableMap.get(String(versionId));
+    const vidStr = String(versionId);
+    if (seenVersionIds.has(vidStr)) continue;
+    seenVersionIds.add(vidStr);
+
+    const applicableVersion = applicableMap.get(vidStr);
     if (!applicableVersion) {
-      const error = new Error(`Version '${versionId}' is not an active published version for your hostel.`);
+      const error = new Error(`Version '${vidStr}' is not an active published version for your hostel.`);
       error.statusCode = 400;
+      throw error;
+    }
+
+    if (item?.documentId && String(item.documentId) !== String(applicableVersion.documentId)) {
+      const error = new Error(`Document mismatch for '${applicableVersion.title}'. Please reload and review.`);
+      error.statusCode = 409;
       throw error;
     }
 
@@ -1252,14 +1380,46 @@ const recordStudentAcceptance = async ({
     });
   }
 
-  const results = [];
-  for (const record of recordsToInsert) {
-    const res = await HostelPolicyAcceptance.findOneAndUpdate(
-      { studentId: record.studentId, versionId: record.versionId },
-      { $setOnInsert: record },
-      { upsert: true, new: true }
-    );
-    results.push(res);
+  if (recordsToInsert.length === 0) {
+    const error = new Error('No valid document versions provided for acceptance');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  // Persist using MongoDB transaction when replica set supports it, falling back safely on standalone instances
+  const persistRecords = async (session = null) => {
+    const results = [];
+    for (const record of recordsToInsert) {
+      const res = await HostelPolicyAcceptance.findOneAndUpdate(
+        { studentId: record.studentId, versionId: record.versionId },
+        { $setOnInsert: record },
+        { upsert: true, new: true, ...(session ? { session } : {}) }
+      );
+      results.push(res);
+    }
+    return results;
+  };
+
+  let results = [];
+  let session = null;
+  try {
+    session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        results = await persistRecords(session);
+      });
+    } catch (txErr) {
+      const msg = String(txErr?.message || '');
+      if (msg.includes('Transaction numbers are only allowed on a replica set') || msg.includes('does not support')) {
+        results = await persistRecords(null);
+      } else {
+        throw txErr;
+      }
+    }
+  } finally {
+    if (session) {
+      await session.endSession().catch(() => {});
+    }
   }
 
   await safeAuditLog({
@@ -1269,15 +1429,18 @@ const recordStudentAcceptance = async ({
     entityId: student._id,
     newValue: {
       acceptedCount: results.length,
+      finalDeclarationAccepted: Boolean(finalDeclarationAccepted),
       versions: recordsToInsert.map((r) => ({ category: r.category, versionNumber: r.versionNumber })),
     },
   });
 
-  const updatedStatus = await getStudentPolicyStatus(user, student);
+  const updatedStatus = await getStudentPolicyStatus(user, student, { light: false });
 
   return {
     success: true,
     acceptedCount: results.length,
+    allAccepted: updatedStatus.allAccepted,
+    requiresAcceptance: !updatedStatus.allAccepted,
     status: updatedStatus,
   };
 };
@@ -1306,7 +1469,10 @@ const getStudentAcceptanceHistory = async (studentId) => {
     publishedAt: h.versionId?.publishedAt,
     versionStatus: h.versionId?.status,
     sourceType: h.versionId?.sourceType || 'PDF',
-    structuredContent: h.versionId?.structuredContent,
+    structuredContent: normalizeStructuredContent(h.versionId?.structuredContent, {
+      defaultTitle: h.versionId?.title || CATEGORY_METADATA[h.category]?.title,
+      category: h.category,
+    }),
     rawText: h.versionId?.rawText,
   }));
 };

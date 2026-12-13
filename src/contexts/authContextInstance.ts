@@ -16,6 +16,7 @@ export interface User {
 
 export interface PolicyStatusSummary {
   allAccepted: boolean;
+  requiresAcceptance?: boolean;
   notReadyBypass?: boolean;
   pendingCount?: number;
 }
@@ -58,6 +59,7 @@ export interface SignUpInput {
 export interface GoogleSignInResult {
   error: AuthActionError | null;
   user?: User;
+  policyStatus?: PolicyStatusSummary | null;
   status?: 'active' | 'pending_approval' | 'approved' | 'new_resident' | 'rejected' | string;
   requiresInitialDetails?: boolean;
   canCompleteSetup?: boolean;
@@ -81,7 +83,7 @@ export interface AuthContextType {
     identifier: string,
     password: string,
     portalOrIsAdmin?: 'super_admin' | 'admin' | 'student' | boolean
-  ) => Promise<{ error: AuthActionError | null; user?: User }>;
+  ) => Promise<{ error: AuthActionError | null; user?: User; policyStatus?: PolicyStatusSummary | null }>;
   signInWithGoogle: (
     credential: string,
     portal?: 'super_admin' | 'admin' | 'student'
@@ -96,10 +98,11 @@ export interface AuthContextType {
     setupToken: string;
     username: string;
     password: string;
-  }) => Promise<{ error: AuthActionError | null; user?: User }>;
+  }) => Promise<{ error: AuthActionError | null; user?: User; policyStatus?: PolicyStatusSummary | null }>;
   signUp: (payload: SignUpInput) => Promise<{ error: AuthActionError | null; user?: User }>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  updatePolicyStatus: (nextStatus: PolicyStatusSummary | null) => void;
 }
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);

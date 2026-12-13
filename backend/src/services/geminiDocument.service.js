@@ -140,47 +140,102 @@ function validatePolicyImageFiles(files) {
   return validated;
 }
 
+function normalizeTextForComparison(text) {
+  return String(text || '')
+    .trim()
+    .replace(/^(\d+(?:\.\d+)*[.)]\s+|\([a-z0-9ivx]+\)\s+|[a-z]\)\s+|[•\-*\u2022\u25E6]+\s+)/i, '')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function dedupePreserveOrder(items, seenSet = new Set()) {
+  const out = [];
+  for (const raw of items || []) {
+    const cleaned = String(raw || '').trim();
+    if (!cleaned) continue;
+    const key = normalizeTextForComparison(cleaned);
+    if (!key || seenSet.has(key)) continue;
+    seenSet.add(key);
+    out.push(cleaned);
+  }
+  return out;
+}
+
 /**
- * Normalizes structured content so both modern fields (numberedPoints, bulletPoints, introduction)
- * and legacy fields (clauses, summary) are populated deterministically.
+ * Builds canonical block representation (`heading`, `subheading`, `paragraph`, `numbered_list`, `bullet_list`)
+ * so renderers display every item strictly once.
+ */
+function buildSectionCanonicalBlocks({ heading, subheading, paragraphs, numberedPoints, bulletPoints, clauses }) {
+  const blocks = [];
+  if (heading) {
+    blocks.push({ type: 'heading', level: 2, text: heading });
+  }
+  if (subheading) {
+    blocks.push({ type: 'subheading', level: 3, text: subheading });
+  }
+  for (const p of paragraphs || []) {
+    blocks.push({ type: 'paragraph', text: p });
+  }
+  if (numberedPoints && numberedPoints.length > 0) {
+    blocks.push({ type: 'numbered_list', items: numberedPoints });
+  }
+  if (bulletPoints && bulletPoints.length > 0) {
+    blocks.push({ type: 'bullet_list', items: bulletPoints });
+  }
+  if ((!numberedPoints || numberedPoints.length === 0) && (!bulletPoints || bulletPoints.length === 0) && clauses && clauses.length > 0) {
+    blocks.push({ type: 'bullet_list', items: clauses });
+  }
+  return blocks;
+}
+
+/**
+ * Normalizes structured content so each clause appears strictly once across paragraphs,
+ * numberedPoints, bulletPoints, legacy clauses, and canonical `blocks`.
  */
 function normalizeStructuredContent(input, { defaultTitle = 'Hostel Document', category = '' } = {}) {
   const title = String(input?.title || defaultTitle).trim() || defaultTitle;
   const introduction = String(input?.introduction || input?.summary || '').trim();
-  const importantNotices = Array.isArray(input?.importantNotices)
-    ? input.importantNotices.map((n) => String(n || '').trim()).filter(Boolean)
-    : [];
+  const importantNotices = dedupePreserveOrder(Array.isArray(input?.importantNotices) ? input.importantNotices : []);
   const effectiveDate = input?.effectiveDate ? String(input.effectiveDate).trim() : '';
 
   const rawSections = Array.isArray(input?.sections) ? input.sections : [];
   const sections = rawSections
     .map((sec) => {
-      const paragraphs = Array.isArray(sec?.paragraphs)
-        ? sec.paragraphs.map((p) => String(p || '').trim()).filter(Boolean)
-        : [];
-      const numberedPoints = Array.isArray(sec?.numberedPoints)
-        ? sec.numberedPoints.map((p) => String(p || '').trim()).filter(Boolean)
-        : [];
-      const bulletPoints = Array.isArray(sec?.bulletPoints)
-        ? sec.bulletPoints.map((p) => String(p || '').trim()).filter(Boolean)
-        : [];
-      const legacyClauses = Array.isArray(sec?.clauses)
-        ? sec.clauses.map((p) => String(p || '').trim()).filter(Boolean)
-        : [];
+      const seenInSection = new Set();
 
-      // Keep clauses synced as combined view for any legacy viewer consumers
+      // Priority: keep explicit numberedPoints first, then unique bulletPoints, then unique paragraphs.
+      const numberedPoints = dedupePreserveOrder(sec?.numberedPoints, seenInSection);
+      const bulletPoints = dedupePreserveOrder(sec?.bulletPoints, seenInSection);
+      const paragraphs = dedupePreserveOrder(sec?.paragraphs, seenInSection);
+      const fallbackClauses =
+        numberedPoints.length === 0 && bulletPoints.length === 0
+          ? dedupePreserveOrder(sec?.clauses, seenInSection)
+          : [];
+
+      const heading = String(sec?.heading || 'General Provisions').trim();
+      const subheading = String(sec?.subheading || '').trim();
       const clauses =
         numberedPoints.length > 0 || bulletPoints.length > 0
           ? [...numberedPoints, ...bulletPoints]
-          : legacyClauses;
+          : fallbackClauses;
+
+      const blocks = buildSectionCanonicalBlocks({
+        heading,
+        subheading,
+        paragraphs,
+        numberedPoints,
+        bulletPoints,
+        clauses: fallbackClauses,
+      });
 
       return {
-        heading: String(sec?.heading || 'General Provisions').trim(),
-        subheading: String(sec?.subheading || '').trim(),
+        heading,
+        subheading,
         paragraphs,
         numberedPoints,
         bulletPoints,
         clauses,
+        blocks,
         pageNumber: Number.isFinite(Number(sec?.pageNumber)) ? Number(sec.pageNumber) : 1,
       };
     })
@@ -201,6 +256,7 @@ function normalizeStructuredContent(input, { defaultTitle = 'Hostel Document', c
     importantNotices,
     effectiveDate,
     sections,
+    blocks: sections.flatMap((s) => s.blocks || []),
   };
 }
 
@@ -268,12 +324,12 @@ const GEMINI_RESPONSE_SCHEMA = {
         properties: {
           heading: { type: Type.STRING, description: 'Section heading verbatim' },
           subheading: { type: Type.STRING, description: 'Optional subheading verbatim' },
-          paragraphs: { type: Type.ARRAY, items: { type: Type.STRING } },
-          numberedPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
-          bulletPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
+          paragraphs: { type: Type.ARRAY, items: { type: Type.STRING }, description: 'Prose paragraphs only (never duplicate numberedPoints or bulletPoints here)' },
+          numberedPoints: { type: Type.ARRAY, items: { type: Type.STRING }, description: 'Numbered points ONLY (leave [] if items are unnumbered bullets)' },
+          bulletPoints: { type: Type.ARRAY, items: { type: Type.STRING }, description: 'Bulleted points ONLY (leave [] if already captured in numberedPoints)' },
           pageNumber: { type: Type.INTEGER, description: '1-based source image page number' },
         },
-        required: ['heading', 'paragraphs', 'numberedPoints', 'bulletPoints', 'pageNumber'],
+        required: ['heading', 'pageNumber'],
       },
     },
     importantNotices: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -304,6 +360,7 @@ function buildExtractionPrompt({ categoryLabel, expectedTitle, pageCount }) {
     '1. Extract ONLY text genuinely visible in the provided image(s). Preserve exact original wording, numbers, rupee amounts, timings, dates, and penalties verbatim.',
     '2. Organize the content into clear sections preserving page order (`pageNumber` starting at 1).',
     '3. Separate section headings, subheadings, numberedPoints, bulletPoints, paragraphs, and highlighted importantNotices accurately.',
+    '   IMPORTANT: Place each rule or point in ONLY ONE list (`numberedPoints` OR `bulletPoints` OR `paragraphs`) — NEVER duplicate the same sentence across both `numberedPoints` and `bulletPoints`. Leave `bulletPoints` as [] if the items are numbered, and leave `numberedPoints` as [] if the items are bullets.',
     '4. NEVER invent, add, assume, summarize away, or rewrite legal clauses or financial obligations.',
     '5. NEVER delete restrictions or obligations printed in the images.',
     '6. If any line, word, handwriting, stamp, or smudge is blurry or unreadable, mark `[UNCLEAR]` inline ONLY where unreadable and add an entry in `uncertainPassages` and `warnings` explaining what the Hostel Owner must verify manually.',
@@ -492,6 +549,7 @@ module.exports = {
   getConfiguredGeminiModel,
   detectImageMimeFromBytes,
   validatePolicyImageFiles,
+  normalizeTextForComparison,
   normalizeStructuredContent,
   serializeStructuredContentToText,
   extractStructuredDocumentFromImages,

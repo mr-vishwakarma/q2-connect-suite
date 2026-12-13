@@ -32,6 +32,7 @@ export const ADMIN_ROUTES = {
 
 export const STUDENT_ROUTES = {
   DASHBOARD: '/student/dashboard',
+  DOCUMENT_ACCEPTANCE: '/student/document-acceptance',
   PROFILE: '/student/profile',
   MESS_OFF: '/student/mess-off',
   FEES: '/student/fee-history',

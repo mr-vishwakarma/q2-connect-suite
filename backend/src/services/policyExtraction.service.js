@@ -159,15 +159,19 @@ const structureDocumentText = (rawText, defaultTitle = 'Hostel Document', catego
   }
 
   const intro = sections[0]?.paragraphs[0]?.slice(0, 240) || '';
-  return {
-    title: docTitle,
-    category,
-    introduction: intro,
-    summary: intro,
-    importantNotices,
-    effectiveDate: '',
-    sections,
-  };
+  const { normalizeStructuredContent } = require('./geminiDocument.service');
+  return normalizeStructuredContent(
+    {
+      title: docTitle,
+      category,
+      introduction: intro,
+      summary: intro,
+      importantNotices,
+      effectiveDate: '',
+      sections,
+    },
+    { defaultTitle: docTitle, category }
+  );
 };
 
 /**

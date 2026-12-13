@@ -480,6 +480,37 @@ async function runSuite() {
       );
       await axios.post(`${BASE_URL}/policies/publish/${manualPolicies.version._id}`, {}, { headers: { Authorization: `Bearer ${adminAccess}` } });
 
+      // Partial-publication verification (2/3 published: T&C + Policies, Rules still pending publication):
+      // MUST NOT bypass published documents (allAccepted MUST be false, Rules marked NOT_CONFIGURED, order Rules -> Policies -> Terms)
+      const partialRes = await axios.get(`${BASE_URL}/student/documents/acceptance-status`, { headers: { Authorization: `Bearer ${studentAccess}` } });
+      assert.strictEqual(partialRes.data.data.allAccepted, false, 'Partial publication must still require accepting published docs');
+      assert.strictEqual(partialRes.data.data.notReadyBypass, false);
+      assert.deepStrictEqual(
+        partialRes.data.data.applicableVersions.map((d) => d.category),
+        ['RULES_AND_REGULATIONS', 'HOSTEL_POLICIES', 'TERMS_AND_CONDITIONS'],
+        'Acceptance order must be Rules & Regulations -> Policies -> Terms & Conditions'
+      );
+      const rulesSlot = partialRes.data.data.applicableVersions[0];
+      assert.strictEqual(rulesSlot.isPublished, false);
+      assert.strictEqual(rulesSlot.isAccepted, false);
+
+      // Canonical deduplication verification: duplicate numberedPoints === bulletPoints renders strictly once!
+      const { normalizeStructuredContent } = require('../services/geminiDocument.service');
+      const deduped = normalizeStructuredContent({
+        title: 'Dedup Check',
+        sections: [
+          {
+            heading: 'General Rules',
+            paragraphs: [],
+            numberedPoints: ['Curfew is 10 PM.', 'Maintain silence after 11 PM.'],
+            bulletPoints: ['Curfew is 10 PM.', 'Maintain silence after 11 PM.', 'Unique separate bullet point.'],
+          },
+        ],
+      });
+      assert.strictEqual(deduped.sections[0].numberedPoints.length, 2);
+      assert.strictEqual(deduped.sections[0].bulletPoints.length, 1, 'Duplicate bullet points matching numbered points must be eliminated');
+      assert.strictEqual(deduped.sections[0].bulletPoints[0], 'Unique separate bullet point.');
+
       // Publish 3rd category: RULES_AND_REGULATIONS
       const rulesDraft = await createManualDraft({
         organizationId: orgA._id,
@@ -504,17 +535,48 @@ async function runSuite() {
       }
       assert(blocked403, 'Direct API call /api/complaints blocked while policies pending');
 
-      const appRes = await axios.get(`${BASE_URL}/policies/applicable`, { headers: { Authorization: `Bearer ${studentAccess}` } });
+      const appRes = await axios.get(`${BASE_URL}/student/documents/acceptance-status`, { headers: { Authorization: `Bearer ${studentAccess}` } });
       const versions = appRes.data.data.applicableVersions;
       assert.strictEqual(versions.length, 3);
       assert.strictEqual(appRes.data.data.allAccepted, false);
+      assert.strictEqual(appRes.data.data.requiresAcceptance, true);
+
+      // Final Declaration enforcement: submitting without finalDeclarationAccepted === true MUST reject 400
+      let rejectedNoDeclaration = false;
+      try {
+        await axios.post(
+          `${BASE_URL}/student/documents/accept`,
+          {
+            acceptances: versions.map((v) => ({
+              documentId: v.documentId,
+              documentVersionId: v.versionId,
+              contentHash: v.contentHash,
+              acknowledged: true,
+            })),
+            finalDeclarationAccepted: false,
+          },
+          { headers: { Authorization: `Bearer ${studentAccess}` } }
+        );
+      } catch (err) {
+        rejectedNoDeclaration = err.response?.status === 400;
+      }
+      assert(rejectedNoDeclaration, 'Canonical accept endpoint rejects missing final declaration with 400');
 
       const acceptRes = await axios.post(
-        `${BASE_URL}/policies/accept`,
-        { documentVersions: versions.map((v) => ({ versionId: v.versionId, contentHash: v.contentHash })) },
+        `${BASE_URL}/student/documents/accept`,
+        {
+          acceptances: versions.map((v) => ({
+            documentId: v.documentId,
+            documentVersionId: v.versionId,
+            contentHash: v.contentHash,
+            acknowledged: true,
+          })),
+          finalDeclarationAccepted: true,
+        },
         { headers: { Authorization: `Bearer ${studentAccess}` } }
       );
       assert.strictEqual(acceptRes.data.data.acceptedCount, 3);
+      assert.strictEqual(acceptRes.data.data.allAccepted, true);
 
       // Now /api/complaints succeeds immediately!
       const okComplaints = await axios.get(`${BASE_URL}/complaints`, { headers: { Authorization: `Bearer ${studentAccess}` } });

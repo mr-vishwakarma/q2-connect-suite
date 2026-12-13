@@ -7,6 +7,7 @@ const { getStudentPolicyStatus } = require('../services/hostelPolicy.service');
  */
 const WHITELISTED_PATH_PATTERNS = [
   /^\/api\/policies\/(applicable|accept|student-status|view|history|asset)/i,
+  /^\/api\/student\/documents\/(acceptance-status|accept|history|view|asset)/i,
   /^\/api\/auth\//i,
   /^\/auth\//i,
   /^\/api\/health/i,

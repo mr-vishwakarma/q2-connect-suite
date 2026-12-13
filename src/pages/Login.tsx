@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { PUBLIC_GOOGLE_CLIENT_ID } from '@/config/env';
 import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
@@ -104,8 +104,18 @@ export default function Login() {
   const [workspaces] = useState<Workspace[]>([]);
   const [showWorkspaceSelect] = useState(false);
 
-  const { signIn, signInWithGoogle, requestGoogleRegistration, refreshProfile, user, isAdmin } = useAuth();
+  const { signIn, signInWithGoogle, requestGoogleRegistration, refreshProfile, user, isAdmin, policyStatus } = useAuth();
   const navigate = useNavigate();
+
+  const resolveStudentDestination = useCallback(
+    (resolvedStatus?: { allAccepted?: boolean; requiresAcceptance?: boolean } | null) => {
+      if (resolvedStatus && (!resolvedStatus.allAccepted || resolvedStatus.requiresAcceptance)) {
+        return '/student/document-acceptance';
+      }
+      return '/student/dashboard';
+    },
+    []
+  );
 
   // Sync role when URL search parameter changes
   useEffect(() => {
@@ -180,10 +190,10 @@ export default function Login() {
       } else if (user.role === 'admin' || isAdmin) {
         navigate('/admin/dashboard', { replace: true });
       } else {
-        navigate('/student/dashboard', { replace: true });
+        navigate(resolveStudentDestination(policyStatus), { replace: true });
       }
     }
-  }, [user, isAdmin, searchParams, navigate]);
+  }, [user, isAdmin, policyStatus, searchParams, navigate, resolveStudentDestination]);
 
   // OTP resend cooldown timer
   useEffect(() => {
@@ -215,7 +225,7 @@ export default function Login() {
     setIsLoading(true);
 
     try {
-      const { error, user: loggedUser } = await signIn(
+      const { error, user: loggedUser, policyStatus: loginPolicyStatus } = await signIn(
         identifier.trim(),
         password,
         selectedRole
@@ -243,7 +253,7 @@ export default function Login() {
 
       toast.success('Welcome back to Hosteliq!', { toastId: 'auth-login-success' });
 
-      // AUTHORITATIVE DESTINATION: Derived strictly from verified server-side role
+      // AUTHORITATIVE DESTINATION: Derived strictly from verified server-side role & document compliance
       const verifiedRole = loggedUser?.role;
       const isSuper = Boolean(loggedUser?.isSuperAdmin || verifiedRole === 'super_admin');
 
@@ -252,7 +262,7 @@ export default function Login() {
       } else if (verifiedRole === 'admin') {
         navigate('/admin/dashboard', { replace: true });
       } else {
-        navigate('/student/dashboard', { replace: true });
+        navigate(resolveStudentDestination(loginPolicyStatus), { replace: true });
       }
     } catch (err: unknown) {
       setIsLoading(false);
@@ -286,7 +296,7 @@ export default function Login() {
         } else if (u?.role === 'admin') {
           navigate('/admin/dashboard', { replace: true });
         } else {
-          navigate('/student/dashboard', { replace: true });
+          navigate(resolveStudentDestination(response.data.policyStatus), { replace: true });
         }
       } else {
         toast.error(response.data?.message || 'Verification failed', { toastId: 'auth-login-error' });
@@ -361,7 +371,7 @@ export default function Login() {
       } else if (verifiedRole === 'admin') {
         navigate('/admin/dashboard', { replace: true });
       } else {
-        navigate('/student/dashboard', { replace: true });
+        navigate(resolveStudentDestination(result.policyStatus), { replace: true });
       }
     } catch (err: unknown) {
       setIsLoading(false);
@@ -724,7 +734,7 @@ export default function Login() {
             googleProfile={googleProfileData}
             onSuccess={() => {
               setShowGoogleStep2(false);
-              navigate('/student/dashboard', { replace: true });
+              navigate('/student/document-acceptance', { replace: true });
             }}
             onCancel={() => setShowGoogleStep2(false)}
           />

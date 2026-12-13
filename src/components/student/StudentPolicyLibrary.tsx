@@ -20,7 +20,6 @@ import {
   StudentAcceptanceHistoryItem,
 } from '@/services/api/policy.service';
 import { PolicyDocumentViewer } from '@/components/policies/PolicyDocumentViewer';
-import { useNavigate } from 'react-router-dom';
 
 interface StudentPolicyLibraryProps {
   hostelName?: string;
@@ -34,7 +33,6 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
   const [loadingVersionId, setLoadingVersionId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
-  const navigate = useNavigate();
 
   useEffect(() => {
     const loadPolicyData = async () => {
@@ -280,27 +278,22 @@ export function StudentPolicyLibrary({ hostelName }: StudentPolicyLibraryProps) 
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {!doc.isAccepted && (
+                    {doc.isPublished ? (
                       <Button
                         type="button"
+                        variant="outline"
                         size="sm"
-                        onClick={() => navigate('/student/accept-policies')}
-                        className="bg-amber-500 hover:bg-amber-600 text-black font-semibold text-xs h-8 px-3"
+                        onClick={() => setViewingDoc(doc)}
+                        className="text-xs h-8 gap-1.5 px-3 border-border hover:border-amber-500/50"
                       >
-                        Accept Document
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        View Document
                       </Button>
+                    ) : (
+                      <span className="text-[11px] text-muted-foreground italic px-2">
+                        Pending publication
+                      </span>
                     )}
-
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setViewingDoc(doc)}
-                      className="text-xs h-8 gap-1.5 px-3 border-border hover:border-amber-500/50"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      View Document
-                    </Button>
                   </div>
                 </div>
               );

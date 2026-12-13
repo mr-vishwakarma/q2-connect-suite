@@ -363,12 +363,14 @@ const getStudentStatus = async (req, res) => {
  */
 const acceptPolicies = async (req, res) => {
   try {
-    const { documentVersions, acceptedVia } = req.body;
+    const { documentVersions, acceptances, finalDeclarationAccepted, acceptedVia } = req.body;
     const userAgent = req.headers['user-agent'] || '';
 
     const result = await recordStudentAcceptance({
       user: req.user,
       documentVersions,
+      acceptances,
+      finalDeclarationAccepted,
       acceptedVia: acceptedVia || 'FIRST_LOGIN_GATE',
       userAgent,
       req,
@@ -450,6 +452,12 @@ const viewPolicyVersion = async (req, res) => {
       } catch {}
     }
 
+    const { normalizeStructuredContent } = require('../services/geminiDocument.service');
+    const canonicalStructured = normalizeStructuredContent(version.structuredContent, {
+      defaultTitle: version.title,
+      category: version.category,
+    });
+
     return res.status(200).json({
       success: true,
       data: {
@@ -461,7 +469,7 @@ const viewPolicyVersion = async (req, res) => {
         effectiveDate: version.effectiveDate,
         publishedAt: version.publishedAt,
         sourceType: version.sourceType || 'PDF',
-        structuredContent: version.structuredContent,
+        structuredContent: canonicalStructured,
         rawText: version.rawText,
         contentHash: version.contentHash,
         extractionMetadata: version.extractionMetadata,

@@ -130,10 +130,12 @@ api.interceptors.response.use(
       }
     }
 
-    // Intercept Policy Acceptance Gate enforcement
+    // Intercept Policy Acceptance Gate enforcement via SPA event (never full page reload that wipes in-memory JWT)
     if (error.response?.status === 403 && error.response?.data?.code === 'POLICY_ACCEPTANCE_REQUIRED') {
-      if (typeof window !== 'undefined' && !window.location.pathname.includes('/accept-policies') && !window.location.pathname.includes('/login')) {
-        window.location.href = '/student/accept-policies';
+      if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+        window.dispatchEvent(
+          new CustomEvent('auth:policy_acceptance_required', { detail: error.response.data })
+        );
         return Promise.reject(error);
       }
     }

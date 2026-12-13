@@ -249,6 +249,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [fetchProfile]);
 
+  const updatePolicyStatus = useCallback((nextStatus: PolicyStatusSummary | null) => {
+    setAuthState((prev) => {
+      if (prev.user?.id && nextStatus) {
+        queryClient.setQueryData(['student-policy-status', prev.user.id], nextStatus);
+      }
+      return {
+        ...prev,
+        policyStatus: nextStatus,
+      };
+    });
+  }, []);
+
   useEffect(() => {
     const initAuth = async () => {
       if (hasRecoverableSession()) {
@@ -267,12 +279,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     initAuth();
 
-    // Listen for unauthorized events and cross-tab signout sync
+    // Listen for unauthorized events, policy gate blocks, and cross-tab signout sync
     const handleUnauthorized = () => {
       clearAuthTokens(false);
       clearTenantCache();
       setAuthState(LOGGED_OUT_STATE);
       disconnectSocket();
+    };
+
+    const handlePolicyRequired = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ pendingCategories?: string[] }>).detail;
+      const pendingStatus: PolicyStatusSummary = {
+        allAccepted: false,
+        requiresAcceptance: true,
+        notReadyBypass: false,
+        pendingCount: Array.isArray(detail?.pendingCategories) ? detail.pendingCategories.length : undefined,
+      };
+      setAuthState((prev) => {
+        if (prev.user?.id) {
+          queryClient.setQueryData(['student-policy-status', prev.user.id], pendingStatus);
+        }
+        return {
+          ...prev,
+          policyStatus: pendingStatus,
+        };
+      });
     };
 
     const unsubscribeSync = subscribeAuthSync(() => {
@@ -282,8 +313,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     window.addEventListener('auth:unauthorized', handleUnauthorized);
+    window.addEventListener('auth:policy_acceptance_required', handlePolicyRequired);
     return () => {
       window.removeEventListener('auth:unauthorized', handleUnauthorized);
+      window.removeEventListener('auth:policy_acceptance_required', handlePolicyRequired);
       unsubscribeSync();
     };
   }, [fetchProfile]);
@@ -372,7 +405,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     identifier: string,
     password: string,
     portalOrIsAdmin: 'super_admin' | 'admin' | 'student' | boolean = 'student'
-  ): Promise<{ error: AuthActionError | null; user?: User }> => {
+  ): Promise<{ error: AuthActionError | null; user?: User; policyStatus?: PolicyStatusSummary | null }> => {
     try {
       let endpoint = '/auth/login';
       let requestedPortal = 'STUDENT';
@@ -412,7 +445,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (response.data.features === undefined) {
           await fetchProfile();
         }
-        return { error: null, user: mappedUser };
+        return { error: null, user: mappedUser, policyStatus: response.data.policyStatus ?? null };
       }
       return { error: new Error('Login failed') };
     } catch (err: unknown) {
@@ -480,7 +513,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (data.features === undefined) {
           await fetchProfile();
         }
-        return { error: null, user: mappedUser, status: 'active' };
+        return { error: null, user: mappedUser, policyStatus: data.policyStatus ?? null, status: 'active' };
       }
 
       return { error: new Error(data?.message || 'Google authentication failed') };
@@ -512,7 +545,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setupToken: string;
     username: string;
     password: string;
-  }): Promise<{ error: AuthActionError | null; user?: User }> => {
+  }): Promise<{ error: AuthActionError | null; user?: User; policyStatus?: PolicyStatusSummary | null }> => {
     try {
       const response = await api.post('/auth/complete-google-setup', payload);
       if (response.data?.success) {
@@ -520,7 +553,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (response.data.features === undefined) {
           await fetchProfile();
         }
-        return { error: null, user: mappedUser };
+        return { error: null, user: mappedUser, policyStatus: response.data.policyStatus ?? null };
       }
       return { error: new Error('Profile setup failed') };
     } catch (err: unknown) {
@@ -578,6 +611,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signUp,
     signOut,
     refreshProfile,
+    updatePolicyStatus,
   }), [
     user,
     loading,
@@ -595,6 +629,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signUp,
     signOut,
     refreshProfile,
+    updatePolicyStatus,
   ]);
 
   return (

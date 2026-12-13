@@ -18,7 +18,7 @@ import { PageErrorBoundary } from "@/components/common/PageErrorBoundary";
 import { OfflineBanner } from "@/components/common/OfflineBanner";
 
 function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
-  const { user, isSuperAdmin, isAdmin, loading } = useAuth();
+  const { user, isSuperAdmin, isAdmin, loading, policyStatus } = useAuth();
   const location = useLocation();
 
   if (loading) return null;
@@ -33,6 +33,9 @@ function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
     }
     if (isAdmin || user.role === 'admin') {
       return <Navigate to="/admin/dashboard" replace />;
+    }
+    if (policyStatus && (!policyStatus.allAccepted || policyStatus.requiresAcceptance)) {
+      return <Navigate to="/student/document-acceptance" replace />;
     }
     return <Navigate to="/student/dashboard" replace />;
   }
@@ -230,7 +233,8 @@ const App = () => (
               {/* Student Protected Routes */}
               <Route path="/student" element={<StudentShell />}>
                 <Route index element={<Navigate to="/student/dashboard" replace />} />
-                <Route path="accept-policies" element={<PolicyAcceptanceGate />} />
+                <Route path="document-acceptance" element={<PolicyAcceptanceGate />} />
+                <Route path="accept-policies" element={<Navigate to="/student/document-acceptance" replace />} />
                 <Route path="dashboard" element={<StudentDashboard />} />
                 <Route path="profile" element={<Profile />} />
                 <Route path="mess-off" element={<MessOff />} />

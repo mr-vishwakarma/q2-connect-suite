@@ -1,5 +1,5 @@
-import { ReactNode, useEffect } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { ReactNode } from "react";
+import { Navigate, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,17 +10,18 @@ interface ProtectedStudentRouteProps {
   children: ReactNode;
 }
 
+const ACCEPTANCE_GATE_ROUTES = ["/student/document-acceptance", "/student/accept-policies"];
+
 export function ProtectedStudentRoute({ children }: ProtectedStudentRouteProps) {
   const { user, loading, policyStatus: authPolicyStatus } = useAuth();
-  const navigate = useNavigate();
   const location = useLocation();
 
-  const isOnAcceptanceGate = location.pathname === "/student/accept-policies";
+  const isOnAcceptanceGate = ACCEPTANCE_GATE_ROUTES.includes(location.pathname);
   const shouldFetchStatus = Boolean(
     !loading && user && user.role === "student" && !isOnAcceptanceGate
   );
 
-  // Deduplicated & cached per student ID; pre-seeded by /auth/login and /auth/me when available
+  // Deduplicated & verified against authoritative backend status endpoint
   const {
     data: queriedPolicyStatus,
     isLoading: isCheckingPolicies,
@@ -34,7 +35,7 @@ export function ProtectedStudentRoute({ children }: ProtectedStudentRouteProps) 
       } catch (err: unknown) {
         const apiErr = err as { response?: { data?: { code?: string } } };
         if (apiErr.response?.data?.code === "POLICY_ACCEPTANCE_REQUIRED") {
-          return { allAccepted: false };
+          return { allAccepted: false, requiresAcceptance: true };
         }
         // Fail closed on unexpected API/network failure instead of bypassing mandatory policies
         throw err;
@@ -42,46 +43,45 @@ export function ProtectedStudentRoute({ children }: ProtectedStudentRouteProps) 
     },
     enabled: shouldFetchStatus && authPolicyStatus === null,
     initialData: authPolicyStatus ?? undefined,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 60 * 1000,
     gcTime: 10 * 60 * 1000,
     retry: 1,
   });
 
   const resolvedPolicyStatus = authPolicyStatus ?? queriedPolicyStatus;
 
-  useEffect(() => {
-    if (loading) return;
-
-    if (!user) {
-      navigate("/login?role=student", { replace: true });
-      return;
-    }
-
-    if (user.role !== "student") {
-      navigate("/unauthorized", { replace: true });
-      return;
-    }
-
-    if (!isOnAcceptanceGate && resolvedPolicyStatus && !resolvedPolicyStatus.allAccepted) {
-      navigate("/student/accept-policies", { replace: true });
-    }
-  }, [user, loading, navigate, isOnAcceptanceGate, resolvedPolicyStatus]);
-
-  if (loading || (shouldFetchStatus && authPolicyStatus === null && isCheckingPolicies && !resolvedPolicyStatus)) {
+  if (loading) {
     return (
-      <div className="flex h-screen w-full items-center justify-center bg-background">
+      <div className="flex h-screen w-full items-center justify-center bg-[#090B12]">
         <div className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
       </div>
     );
   }
 
-  if (shouldFetchStatus && authPolicyStatus === null && isPolicyCheckError && !resolvedPolicyStatus) {
+  if (!user) {
+    return <Navigate to="/login?role=student" replace />;
+  }
+
+  if (user.role !== "student") {
+    return <Navigate to="/unauthorized" replace />;
+  }
+
+  // Wait for compliance verification before ever mounting StudentDashboard or protected routes
+  if (!isOnAcceptanceGate && authPolicyStatus === null && isCheckingPolicies && !resolvedPolicyStatus) {
     return (
-      <div className="flex h-screen w-full flex-col items-center justify-center gap-4 bg-background p-6 text-center">
+      <div className="flex h-screen w-full items-center justify-center bg-[#090B12]">
+        <div className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!isOnAcceptanceGate && authPolicyStatus === null && isPolicyCheckError && !resolvedPolicyStatus) {
+    return (
+      <div className="flex h-screen w-full flex-col items-center justify-center gap-4 bg-[#090B12] p-6 text-center">
         <AlertCircle className="w-10 h-10 text-amber-400" />
         <div className="space-y-1 max-w-md">
-          <p className="text-sm font-semibold text-foreground">Unable to verify hostel document compliance</p>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm font-semibold text-white">Unable to verify hostel document compliance</p>
+          <p className="text-xs text-zinc-400">
             Please check your connection and retry before accessing the student portal.
           </p>
         </div>
@@ -93,7 +93,15 @@ export function ProtectedStudentRoute({ children }: ProtectedStudentRouteProps) 
     );
   }
 
-  if (!user || user.role !== "student") return null;
+  // Synchronous gate redirect BEFORE rendering any dashboard/portal child component
+  if (!isOnAcceptanceGate && (!resolvedPolicyStatus || !resolvedPolicyStatus.allAccepted || resolvedPolicyStatus.requiresAcceptance)) {
+    return <Navigate to="/student/document-acceptance" replace />;
+  }
+
+  // If student is already compliant on acceptance gate route, send them to dashboard cleanly
+  if (isOnAcceptanceGate && resolvedPolicyStatus?.allAccepted && !resolvedPolicyStatus.requiresAcceptance) {
+    return <Navigate to="/student/dashboard" replace />;
+  }
 
   return <>{children}</>;
 }

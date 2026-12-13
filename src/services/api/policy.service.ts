@@ -1,5 +1,12 @@
 import { api } from '@/lib/api';
 
+export type PolicyContentBlock =
+  | { type: 'heading'; level?: number; text: string }
+  | { type: 'subheading'; level?: number; text: string }
+  | { type: 'paragraph'; text: string }
+  | { type: 'numbered_list'; items: string[] }
+  | { type: 'bullet_list'; items: string[] };
+
 export interface PolicyStructuredSection {
   heading: string;
   subheading?: string;
@@ -7,6 +14,7 @@ export interface PolicyStructuredSection {
   numberedPoints?: string[];
   bulletPoints?: string[];
   clauses?: string[];
+  blocks?: PolicyContentBlock[];
   pageNumber?: number;
 }
 
@@ -18,6 +26,7 @@ export interface PolicyStructuredContent {
   importantNotices?: string[];
   effectiveDate?: string;
   sections: PolicyStructuredSection[];
+  blocks?: PolicyContentBlock[];
 }
 
 export interface PolicyAssetReference {
@@ -72,6 +81,9 @@ export interface PolicyVersionItem {
     extractionNotes?: string;
   };
   isAccepted?: boolean;
+  requiresStudentAction?: boolean;
+  isPublished?: boolean;
+  publicationStatus?: 'PUBLISHED' | 'REVIEW_REQUIRED' | 'DRAFT' | 'NOT_CONFIGURED';
   acceptedAt?: string | null;
   publishedAt?: string;
   updatedAt?: string;
@@ -149,10 +161,22 @@ export interface PolicySettingsResponse {
 export interface StudentPolicyStatusResponse {
   hasStudentProfile: boolean;
   allAccepted: boolean;
+  requiresAcceptance?: boolean;
   notReadyBypass?: boolean;
   readiness: PolicyReadiness;
   pendingCategories: string[];
   applicableVersions: PolicyVersionItem[];
+  requiredDocuments?: {
+    documentId: string | null;
+    versionId: string | null;
+    type: string;
+    title: string;
+    version: number;
+    versionLabel?: string | null;
+    publicationStatus?: string;
+    isPublished?: boolean;
+    accepted?: boolean;
+  }[];
 }
 
 export interface StudentAcceptanceHistoryItem {
@@ -252,12 +276,14 @@ export const policyService = {
   },
 
   getApplicablePolicies: async (): Promise<StudentPolicyStatusResponse> => {
-    const res = await api.get('/policies/applicable');
+    const res = await api.get('/student/documents/acceptance-status');
     return res.data.data;
   },
 
   getStudentStatus: async (): Promise<{
     allAccepted: boolean;
+    requiresAcceptance?: boolean;
+    notReadyBypass?: boolean;
     pendingCategories: string[];
     readiness: PolicyReadiness;
   }> => {
@@ -266,14 +292,39 @@ export const policyService = {
   },
 
   acceptPolicies: async (
-    documentVersions: { versionId: string; contentHash: string }[],
-    acceptedVia: 'FIRST_LOGIN_GATE' | 'WEB_PORTAL' = 'FIRST_LOGIN_GATE'
+    documentVersions: {
+      documentId?: string;
+      versionId: string;
+      contentHash: string;
+      acknowledged?: boolean;
+    }[],
+    acceptedVia: 'FIRST_LOGIN_GATE' | 'WEB_PORTAL' = 'FIRST_LOGIN_GATE',
+    finalDeclarationAccepted = true
   ): Promise<{
     success: boolean;
     message?: string;
-    data: { acceptedCount: number; status: StudentPolicyStatusResponse };
+    data: {
+      success: boolean;
+      acceptedCount: number;
+      allAccepted: boolean;
+      requiresAcceptance: boolean;
+      status: StudentPolicyStatusResponse;
+    };
   }> => {
-    const res = await api.post('/policies/accept', { documentVersions, acceptedVia });
+    const acceptances = documentVersions.map((d) => ({
+      documentId: d.documentId,
+      documentVersionId: d.versionId,
+      versionId: d.versionId,
+      contentHash: d.contentHash,
+      acknowledged: d.acknowledged ?? true,
+    }));
+
+    const res = await api.post('/student/documents/accept', {
+      acceptances,
+      documentVersions,
+      finalDeclarationAccepted,
+      acceptedVia,
+    });
     return res.data;
   },
 
