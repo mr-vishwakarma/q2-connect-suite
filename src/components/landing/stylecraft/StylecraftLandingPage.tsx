@@ -1,8 +1,6 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { StylecraftHero } from './StylecraftHero';
-import { BlackTransitionSection } from './BlackTransitionSection';
-import { ArchitecturalSequenceSection } from './ArchitecturalSequenceSection';
 import { DashboardShowcaseSection } from './DashboardShowcaseSection';
 import { PlatformOverviewSection } from './PlatformOverviewSection';
 import { FeaturesCarouselSection } from './FeaturesCarouselSection';
@@ -43,11 +41,7 @@ export function StylecraftLandingPage({ heroImageSrc }: StylecraftLandingPagePro
 
       {/* Remaining Landing Sections */}
       <main className="w-full flex flex-col">
-        {/* Stage 2: Black Transition & White Architectural Scroll Sequence */}
-        <BlackTransitionSection />
-        <ArchitecturalSequenceSection />
-
-        {/* Stage 3: Dashboard Showcase */}
+        {/* Stage 2: Dashboard Showcase */}
         <DashboardShowcaseSection />
 
         {/* Stage 4: Platform Overview (#platform) */}

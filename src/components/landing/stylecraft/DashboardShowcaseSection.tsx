@@ -82,7 +82,7 @@ export function DashboardShowcaseSection() {
   return (
     <section
       id="dashboard-showcase"
-      className="relative w-full bg-gradient-to-b from-[#F8FAFC] via-white to-[#F8FAFC] py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 overflow-x-clip"
+      className="relative w-full bg-gradient-to-b from-[#E2E6EA] via-white to-[#F8FAFC] py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 overflow-x-clip"
       aria-labelledby="dashboard-showcase-heading"
     >
       <div className="max-w-7xl mx-auto">
