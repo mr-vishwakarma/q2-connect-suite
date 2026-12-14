@@ -380,7 +380,7 @@ export default function PlanManagement() {
       </div>
 
       {/* Summary Stat Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+      <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-4 gap-2.5">
         <div className="p-3.5 rounded-xl bg-card border border-border/60">
           <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider block">Total Tiers</span>
           <span className="text-lg sm:text-xl font-bold text-foreground mt-0.5 block">{plans.length}</span>
@@ -405,7 +405,7 @@ export default function PlanManagement() {
 
       {/* Search and Filters */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-card p-3 rounded-xl border border-border/60">
-        <div className="relative flex-1 min-w-[220px]">
+        <div className="relative flex-1 w-full">
           <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <Input
             value={searchQuery}
@@ -415,7 +415,7 @@ export default function PlanManagement() {
           />
         </div>
 
-        <div className="flex items-center gap-1.5 self-end sm:self-auto">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 w-full sm:w-auto">
           {(['all', 'active', 'inactive', 'archived'] as const).map((st) => (
             <button
               key={st}
@@ -689,7 +689,7 @@ export default function PlanManagement() {
           }
         }}
       >
-        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto w-[95vw]">
+        <DialogContent className="w-[calc(100vw-1rem)] sm:w-full max-w-xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>
               {editingPlan ? `Edit Plan Limits: ${editingPlan.name}` : 'Create Subscription Plan'}
@@ -740,7 +740,7 @@ export default function PlanManagement() {
             </div>
 
             {/* Pricing Rates */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="monthlyPrice" className="text-xs">Monthly Price (₹)</Label>
                 <Input
@@ -773,7 +773,7 @@ export default function PlanManagement() {
               <Label className="text-xs font-bold text-foreground block">
                 Operational Capacity Bounds (0 = Unlimited)
               </Label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div className="space-y-1">
                   <span className="text-[11px] text-muted-foreground block">Max Students</span>
                   <Input
@@ -969,7 +969,7 @@ export default function PlanManagement() {
               </div>
             </div>
 
-            <DialogFooter className="pt-3">
+            <DialogFooter className="pt-3 flex-col-reverse sm:flex-row gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -1007,7 +1007,7 @@ export default function PlanManagement() {
         open={!!deletingPlan}
         onOpenChange={(open) => !open && setDeletingPlan(null)}
       >
-        <AlertDialogContent className="max-w-md w-[95vw]">
+        <AlertDialogContent className="w-[calc(100vw-1rem)] sm:w-full max-w-md max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Subscription Plan</AlertDialogTitle>
             <AlertDialogDescription>

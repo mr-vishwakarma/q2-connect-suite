@@ -46,19 +46,19 @@ export default function PlatformAnalytics() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">Platform Analytics & Metrics</h1>
-          <p className="text-sm text-muted-foreground">High-density SaaS business metrics, growth indicators, revenue ARR/MRR and capacity.</p>
+          <h1 className="text-xl sm:text-2xl font-bold text-foreground">Platform Analytics &amp; Metrics</h1>
+          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">High-density SaaS business metrics, growth indicators, revenue ARR/MRR and capacity.</p>
         </div>
-        <Button onClick={fetchAnalytics} variant="outline" size="sm">
+        <Button onClick={fetchAnalytics} variant="outline" size="sm" className="w-full sm:w-auto min-h-[42px] sm:min-h-0 shrink-0">
           <RefreshCw className={`w-4 h-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
           Refresh Metrics
         </Button>
       </div>
 
       {/* Financial & Scale KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <Card className="bg-card/50 border-border/60">
           <CardContent className="p-5 flex items-center justify-between">
             <div>
@@ -139,9 +139,9 @@ export default function PlatformAnalytics() {
             <div className="space-y-4">
               {data?.monthlyTrends?.map((item) => (
                 <div key={item.month} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-0.5 sm:gap-2 text-xs">
                     <span className="font-semibold text-foreground">{item.month}</span>
-                    <span className="text-muted-foreground">
+                    <span className="text-muted-foreground break-words">
                       {item.organizations} Orgs &bull; {item.students} Students &bull; ₹{item.mrr.toLocaleString()} MRR
                     </span>
                   </div>

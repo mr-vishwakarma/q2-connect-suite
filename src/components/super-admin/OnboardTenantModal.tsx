@@ -744,17 +744,17 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose} modal={!isGatewayOpen}>
-      <DialogContent className="max-w-3xl max-h-[92vh] flex flex-col p-0 overflow-hidden bg-card border-border shadow-2xl">
+      <DialogContent className="w-[calc(100vw-1rem)] sm:w-full max-w-3xl max-h-[92dvh] flex flex-col p-0 overflow-hidden bg-card border-border shadow-2xl">
         {/* Header with Stepper */}
-        <div className="bg-gradient-to-r from-amber-500/15 via-background to-amber-500/5 p-6 border-b border-border/80">
+        <div className="bg-gradient-to-r from-amber-500/15 via-background to-amber-500/5 p-4 sm:p-6 border-b border-border/80">
           <DialogHeader>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center font-bold">
+            <div className="flex flex-wrap items-start sm:items-center justify-between gap-2 pr-8">
+              <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center font-bold shrink-0">
                   <Building2 className="w-5 h-5" />
                 </div>
-                <div>
-                  <DialogTitle className="text-xl font-bold text-foreground">
+                <div className="min-w-0">
+                  <DialogTitle className="text-lg sm:text-xl font-bold text-foreground break-words">
                     {currentStep === 6
                       ? 'Onboarding & Provisioning Complete'
                       : currentStep === 5
@@ -825,7 +825,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
 
 
         {/* Modal Body - Scrollable Step Views */}
-        <div className="flex-1 overflow-y-auto p-6 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 custom-scrollbar">
           {/* STEP 1: ORGANIZATION & AADHAAR KYC */}
           {currentStep === 1 && (
             <div className="space-y-4">
@@ -1147,7 +1147,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-3 gap-2">
                   {AMENITY_CONFIG.map(({ value, label, icon: Icon }) => {
                     const isSelected = formData.amenities?.includes(value);
 
@@ -1734,7 +1734,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                       {voucherPreview.benefitSummary && (
                         <p className="text-foreground font-medium">{voucherPreview.benefitSummary}</p>
                       )}
-                      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-emerald-500/20">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-emerald-500/20">
                         <div>
                           <span className="text-muted-foreground block">Original</span>
                           <span className="font-mono font-semibold">₹{voucherPreview.originalAmount.toLocaleString('en-IN')}</span>
@@ -1826,7 +1826,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
 
               {/* Subscription Summary Card */}
               <div className="p-4 rounded-xl border border-border bg-card/60 space-y-3">
-                <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
                   <div className="flex items-center gap-2">
                     <CreditCard className="w-4 h-4 text-amber-400" />
                     <span className="font-semibold text-sm text-foreground">Subscription &amp; Plan Assignment</span>
@@ -1851,7 +1851,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                     )}
                   </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div>
                     <span className="text-muted-foreground block">Assigned Plan</span>
                     <span className="font-semibold text-foreground">
@@ -1908,7 +1908,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
 
               {/* Grid 1: Hostel Details */}
               <div className="p-4 rounded-xl border border-border bg-card/60 space-y-3">
-                <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
                   <div className="flex items-center gap-2">
                     <Building2 className="w-4 h-4 text-amber-400" />
                     <span className="font-semibold text-sm text-foreground">Hostel Branch Record</span>
@@ -1918,7 +1918,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                   </Badge>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div>
                     <span className="text-muted-foreground block">Hostel Name</span>
                     <span className="font-semibold text-foreground">{provisioningResult.hostel?.name || formData.branchName}</span>
@@ -1940,7 +1940,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
 
               {/* Grid 2: Hostel Admin Account */}
               <div className="p-4 rounded-xl border border-border bg-card/60 space-y-3">
-                <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
                   <div className="flex items-center gap-2">
                     <UserCheck className="w-4 h-4 text-blue-400" />
                     <span className="font-semibold text-sm text-foreground">Hostel Administrator Account</span>
@@ -1967,7 +1967,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-border/40 flex items-center justify-between">
+                <div className="pt-2 border-t border-border/40 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs">
                     <Mail className="w-3.5 h-3.5 text-muted-foreground" />
                     <span className="text-muted-foreground">Welcome Email Status:</span>
@@ -2000,7 +2000,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
 
               {/* Grid 3: Warden Account */}
               <div className="p-4 rounded-xl border border-border bg-card/60 space-y-3">
-                <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
                   <div className="flex items-center gap-2">
                     <KeyRound className="w-4 h-4 text-purple-400" />
                     <span className="font-semibold text-sm text-foreground">Warden Account</span>
@@ -2040,7 +2040,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                       </span>
                     </div>
 
-                    <div className="pt-2 border-t border-border/40 flex items-center justify-between">
+                    <div className="pt-2 border-t border-border/40 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-xs">
                         <span className="text-muted-foreground">Invitation Status:</span>
                         {provisioningResult.wardenAccount.invitationEmailStatus === 'sent' ? (
@@ -2088,11 +2088,11 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
         </div>
 
         {/* Modal Footer */}
-        <div className="p-4 border-t border-border/80 bg-card/60 flex items-center justify-between">
+        <div className="p-4 border-t border-border/80 bg-card/60 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
           <div>
             {currentStep === 6 ? (
               <span className="text-xs text-muted-foreground flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" /> All records and security tokens stored safely
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" /> All records and security tokens stored safely
               </span>
             ) : currentStep === 5 ? (
               <span className="text-xs text-muted-foreground">
@@ -2106,7 +2106,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                   size="sm"
                   onClick={handleBack}
                   disabled={isSubmitting}
-                  className="gap-1 text-xs"
+                  className="w-full sm:w-auto min-h-[38px] sm:min-h-0 gap-1 text-xs"
                 >
                   <ChevronLeft className="w-4 h-4" /> Back
                 </Button>
@@ -2114,7 +2114,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             {currentStep === 6 ? (
               <Button
                 type="button"

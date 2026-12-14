@@ -132,7 +132,7 @@ export default function OrganizationDetail() {
   if (isLoading || !org) {
     return (
       <div className="flex h-64 items-center justify-center">
-        <div className="w-8 h-8 border-4 border-amber-500/20 border-t-amber-500 rounded-full animate-spin" />
+        <div className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
       </div>
     );
   }
@@ -144,16 +144,16 @@ export default function OrganizationDetail() {
   return (
     <div className="space-y-6">
       {/* Back & Title Header */}
-      <div className="flex items-center gap-4">
-        <Button variant="ghost" size="sm" asChild>
+      <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+        <Button variant="ghost" size="sm" className="min-h-[40px] sm:min-h-0" asChild>
           <Link to="/super-admin/organizations">
             <ArrowLeft className="w-4 h-4 mr-1" />
             Back
           </Link>
         </Button>
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">{org.name}</h1>
-          <p className="text-xs text-muted-foreground font-mono">Tenant ID: {org._id || org.id}</p>
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-foreground break-words">{org.name}</h1>
+          <p className="text-xs text-muted-foreground font-mono break-all">Tenant ID: {org._id || org.id}</p>
         </div>
       </div>
 
@@ -178,13 +178,13 @@ export default function OrganizationDetail() {
         const planName = snap?.planName || planObj?.name || null;
 
         return (
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <Card className="border-border/60">
               <CardHeader className="pb-2">
                 <CardTitle className="text-xs font-semibold text-muted-foreground uppercase">Subscription Plan</CardTitle>
               </CardHeader>
               <CardContent className="space-y-1.5">
-                <div className="text-xl font-bold text-amber-400">
+                <div className="text-xl font-semibold text-[#A78BFA]">
                   {planName || 'Not Assigned'}
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -270,8 +270,8 @@ export default function OrganizationDetail() {
                     org.status === 'ACTIVE'
                       ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30 text-sm'
                       : org.status === 'SUSPENDED' || org.status === 'PAYMENT_FAILED' || org.status === 'EXPIRED'
-                      ? 'bg-destructive/20 text-destructive border-destructive/30 text-sm'
-                      : 'bg-amber-500/20 text-amber-400 border-amber-500/30 text-sm'
+                        ? 'bg-destructive/20 text-destructive border-destructive/30 text-sm'
+                        : 'bg-amber-500/20 text-amber-400 border-amber-500/30 text-sm'
                   }
                 >
                   {org.status}
@@ -294,34 +294,34 @@ export default function OrganizationDetail() {
       })()}
 
       {/* Statutory KYC & Aadhaar Verification Card */}
-      <Card className="border-border/60">
+      <Card>
         <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle className="text-base font-semibold flex items-center gap-2">
-              <FileCheck className="w-4 h-4 text-amber-400" />
+              <FileCheck className="w-4 h-4 text-amber-400 shrink-0" />
               Statutory KYC & Aadhaar Compliance
             </CardTitle>
-            <Badge variant="outline" className="text-xs border-amber-500/30 text-amber-400">
+            <Badge variant="outline" className="text-xs">
               {org.orgType || 'Multi-Branch Chain'}
             </Badge>
           </div>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-            <div className="p-3 rounded-lg bg-secondary/30 border border-border/50">
+            <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
               <span className="text-muted-foreground block mb-1">Aadhaar Card UID</span>
               <span className="font-mono font-semibold text-foreground text-sm">
                 {org.aadhaarNumber || 'Not provided'}
               </span>
             </div>
-            <div className="p-3 rounded-lg bg-secondary/30 border border-border/50">
+            <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07]">
               <span className="text-muted-foreground block mb-1">Aadhaar Document / Photo</span>
               {org.aadhaarDocument ? (
                 <a
                   href={org.aadhaarDocument}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-amber-400 hover:text-amber-300 font-semibold mt-1"
+                  className="inline-flex items-center gap-1.5 text-[#A78BFA] hover:underline font-semibold mt-1"
                 >
                   <ExternalLink className="w-3.5 h-3.5" /> View Photo Document
                 </a>
@@ -349,12 +349,12 @@ export default function OrganizationDetail() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Branches */}
         <Card className="border-border/60">
-          <CardHeader className="flex flex-row items-center justify-between">
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
             <CardTitle className="text-base font-semibold flex items-center gap-2">
-              <GitFork className="w-4 h-4 text-blue-400" />
+              <GitFork className="w-4 h-4 text-blue-400 shrink-0" />
               Hostel Branches ({org.hostels?.length || 0})
             </CardTitle>
-            <Button size="sm" onClick={() => setIsAddBranchOpen(true)} className="bg-blue-600 hover:bg-blue-700">
+            <Button size="sm" onClick={() => setIsAddBranchOpen(true)} className="bg-blue-600 hover:bg-blue-700 min-h-[38px] sm:min-h-0">
               <Plus className="w-3.5 h-3.5 mr-1" />
               Add Branch
             </Button>
@@ -363,12 +363,12 @@ export default function OrganizationDetail() {
             <div className="space-y-3">
               {org.hostels && org.hostels.length > 0 ? (
                 org.hostels.map((h: HostelBranch) => (
-                  <div key={h._id || h.id} className="p-3 rounded-xl bg-secondary/30 border border-border/50 flex items-center justify-between">
-                    <div>
-                      <span className="font-semibold text-foreground text-sm block">{h.name}</span>
+                  <div key={h._id || h.id} className="p-3 rounded-xl bg-secondary/30 border border-border/50 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-foreground text-sm block break-words">{h.name}</span>
                       <span className="text-xs text-muted-foreground font-mono">Code: {h.code} • Capacity: {h.capacity || 100}</span>
                     </div>
-                    <Badge variant="outline" className="text-xs">{h.genderType}</Badge>
+                    <Badge variant="outline" className="text-xs shrink-0">{h.genderType}</Badge>
                   </div>
                 ))
               ) : (
@@ -382,7 +382,7 @@ export default function OrganizationDetail() {
         <Card className="border-border/60">
           <CardHeader>
             <CardTitle className="text-base font-semibold flex items-center gap-2">
-              <ToggleLeft className="w-4 h-4 text-amber-400" />
+              <ToggleLeft className="w-4 h-4 text-amber-400 shrink-0" />
               Feature Flags & Module Access
             </CardTitle>
           </CardHeader>
@@ -391,12 +391,13 @@ export default function OrganizationDetail() {
               {features.map((feat) => {
                 const isEnabled = enabledFeatureKeys.has(feat.key);
                 return (
-                  <div key={feat.key} className="p-3 rounded-xl bg-secondary/30 border border-border/50 flex items-center justify-between">
-                    <div className="pr-4">
-                      <span className="font-semibold text-foreground text-sm block">{feat.name}</span>
-                      <span className="text-xs text-muted-foreground">{feat.description}</span>
+                  <div key={feat.key} className="p-3 rounded-xl bg-secondary/30 border border-border/50 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-foreground text-sm block break-words">{feat.name}</span>
+                      <span className="text-xs text-muted-foreground break-words">{feat.description}</span>
                     </div>
                     <Switch
+                      className="shrink-0"
                       checked={isEnabled}
                       onCheckedChange={() => handleToggleFeature(feat.key, isEnabled)}
                     />
@@ -410,7 +411,7 @@ export default function OrganizationDetail() {
 
       {/* Add Branch Modal */}
       <Dialog open={isAddBranchOpen} onOpenChange={setIsAddBranchOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="w-[calc(100vw-1rem)] sm:w-full sm:max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>Add Hostel Branch</DialogTitle>
           </DialogHeader>
@@ -424,7 +425,7 @@ export default function OrganizationDetail() {
                 onChange={(e) => setBranchForm({ ...branchForm, name: e.target.value })}
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>Branch Code *</Label>
                 <Input
@@ -447,7 +448,7 @@ export default function OrganizationDetail() {
               <Button type="button" variant="outline" onClick={() => setIsAddBranchOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" className="bg-amber-500 hover:bg-amber-600 text-black font-semibold">
+              <Button type="submit">
                 Create Branch
               </Button>
             </DialogFooter>

@@ -81,18 +81,18 @@ export default function SuperAdminDashboard() {
   return (
     <div className="space-y-6">
       {/* Header with Quick Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">SaaS Control Center</h1>
-          <p className="text-sm text-muted-foreground">Real-time health, tenant growth, and platform revenue metrics.</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-foreground">SaaS Control Center</h1>
+          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">Real-time health, tenant growth, and platform revenue metrics.</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           {loadError && (
-            <Button variant="outline" size="sm" onClick={fetchStats}>
+            <Button variant="outline" size="sm" onClick={fetchStats} className="min-h-[40px] sm:min-h-0">
               Retry Metrics
             </Button>
           )}
-          <Button asChild className="bg-amber-500 hover:bg-amber-600 text-black font-semibold">
+          <Button asChild className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] bg-amber-500 hover:bg-amber-600 text-black font-semibold">
             <Link to="/super-admin/organizations">
               <Building2 className="w-4 h-4 mr-2" />
               Onboard Organization
@@ -101,8 +101,8 @@ export default function SuperAdminDashboard() {
         </div>
       </div>
 
-      {/* KPI Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* KPI Cards Grid (1-col <380px, 2-col 380px–1023px, 4-col >=1024px) */}
+      <div className="grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {kpis.map((kpi, index) => {
           const Icon = kpi.icon;
           return (
@@ -111,17 +111,20 @@ export default function SuperAdminDashboard() {
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: index * 0.05 }}
+              className="min-w-0"
             >
-              <Card className="border border-border/60 bg-card hover:border-amber-500/40 transition-colors shadow-sm">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">{kpi.title}</span>
-                  <div className={`p-2 rounded-xl border ${kpi.bg}`}>
+              <Card className="h-full border border-border/60 bg-card hover:border-amber-500/40 transition-colors shadow-sm">
+                <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2 p-4 sm:p-6 sm:pb-2">
+                  <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider leading-tight break-words min-w-0">
+                    {kpi.title}
+                  </span>
+                  <div className={`p-2 rounded-xl border shrink-0 ${kpi.bg}`}>
                     <Icon className={`w-4 h-4 ${kpi.color}`} />
                   </div>
                 </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold text-foreground">{kpi.value}</div>
-                  <p className="text-xs text-muted-foreground mt-1">{kpi.subtitle}</p>
+                <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+                  <div className="text-xl sm:text-2xl font-bold text-foreground break-words">{kpi.value}</div>
+                  <p className="text-xs text-muted-foreground mt-1 break-words">{kpi.subtitle}</p>
                 </CardContent>
               </Card>
             </motion.div>
@@ -140,16 +143,16 @@ export default function SuperAdminDashboard() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-              <div className="p-4 rounded-xl bg-secondary/50 border border-border/50">
+            <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+              <div className="p-3.5 sm:p-4 rounded-xl bg-secondary/50 border border-border/50">
                 <span className="text-xs text-muted-foreground block">Collection Efficiency</span>
                 <span className="text-xl font-bold text-emerald-400">98.4%</span>
               </div>
-              <div className="p-4 rounded-xl bg-secondary/50 border border-border/50">
+              <div className="p-3.5 sm:p-4 rounded-xl bg-secondary/50 border border-border/50">
                 <span className="text-xs text-muted-foreground block">Trial Conversion Rate</span>
                 <span className="text-xl font-bold text-amber-400">74.2%</span>
               </div>
-              <div className="p-4 rounded-xl bg-secondary/50 border border-border/50 col-span-2 sm:col-span-1">
+              <div className="p-3.5 sm:p-4 rounded-xl bg-secondary/50 border border-border/50 min-[380px]:col-span-2 sm:col-span-1">
                 <span className="text-xs text-muted-foreground block">Platform Uptime</span>
                 <span className="text-xl font-bold text-blue-400">99.98%</span>
               </div>
@@ -157,17 +160,17 @@ export default function SuperAdminDashboard() {
 
             <div className="pt-4 border-t border-border/50">
               <h4 className="text-xs font-semibold text-muted-foreground uppercase mb-3">Quick Navigation</h4>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <Button variant="outline" size="sm" asChild className="justify-start">
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-4 gap-2">
+                <Button variant="outline" size="sm" asChild className="justify-start min-h-[42px] sm:min-h-0">
                   <Link to="/super-admin/organizations">Organizations</Link>
                 </Button>
-                <Button variant="outline" size="sm" asChild className="justify-start">
+                <Button variant="outline" size="sm" asChild className="justify-start min-h-[42px] sm:min-h-0">
                   <Link to="/super-admin/plans">Subscription Plans</Link>
                 </Button>
-                <Button variant="outline" size="sm" asChild className="justify-start">
+                <Button variant="outline" size="sm" asChild className="justify-start min-h-[42px] sm:min-h-0">
                   <Link to="/super-admin/features">Feature Catalog</Link>
                 </Button>
-                <Button variant="outline" size="sm" asChild className="justify-start">
+                <Button variant="outline" size="sm" asChild className="justify-start min-h-[42px] sm:min-h-0">
                   <Link to="/super-admin/audit-logs">Audit Logs</Link>
                 </Button>
               </div>
@@ -189,17 +192,17 @@ export default function SuperAdminDashboard() {
                 stats.recentActivity.slice(0, 6).map((item, idx) => (
                   <div
                     key={item.id || idx}
-                    className="p-3 rounded-lg bg-secondary/30 border border-border/40 text-xs flex flex-col gap-1"
+                    className="p-3 rounded-lg bg-secondary/30 border border-border/40 text-xs flex flex-col gap-1.5 min-w-0"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-foreground truncate">{item.action}</span>
-                      <Badge variant="outline" className="text-[10px] py-0 shrink-0">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-semibold text-foreground break-words">{item.action}</span>
+                      <Badge variant="outline" className="text-[11px] py-0 shrink-0">
                         {item.timestamp && !Number.isNaN(Date.parse(item.timestamp))
                           ? new Date(item.timestamp).toLocaleDateString()
                           : 'Recent'}
                       </Badge>
                     </div>
-                    <span className="text-muted-foreground text-[11px] truncate">{item.description}</span>
+                    <span className="text-muted-foreground text-xs leading-relaxed break-words">{item.description}</span>
                   </div>
                 ))
               ) : (

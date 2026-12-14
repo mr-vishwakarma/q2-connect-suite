@@ -162,7 +162,7 @@ export default function OrganizationList() {
           <h1 className="text-2xl font-bold text-foreground">Organizations (Tenants)</h1>
           <p className="text-sm text-muted-foreground">Manage tenant companies, branches, subscriptions and isolation.</p>
         </div>
-        <Button onClick={() => setIsCreateOpen(true)} className="bg-amber-500 hover:bg-amber-600 text-black font-semibold">
+        <Button onClick={() => setIsCreateOpen(true)} className="w-full sm:w-auto min-h-[42px] sm:min-h-0 bg-amber-500 hover:bg-amber-600 text-black font-semibold">
           <Plus className="w-4 h-4 mr-2" />
           Onboard New Tenant
         </Button>
@@ -198,10 +198,148 @@ export default function OrganizationList() {
         </div>
       </div>
 
-      {/* Tenants Table */}
+      {/* Tenants Table & Mobile Cards */}
       <Card className="bg-card border-border overflow-hidden">
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          {/* Mobile & Tablet Card View */}
+          <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:gap-4 md:p-4 divide-border/60">
+            {isLoading ? (
+              <div className="p-8 text-center text-muted-foreground">
+                <div className="flex items-center justify-center gap-2 text-sm">
+                  <Loader2 className="w-5 h-5 animate-spin text-amber-500" />
+                  <span>Loading organizations...</span>
+                </div>
+              </div>
+            ) : organizations.length === 0 ? (
+              <div className="p-8 text-center text-muted-foreground">
+                <Building2 className="w-10 h-10 mx-auto mb-2 opacity-30" />
+                <p className="font-semibold text-foreground">No organizations found</p>
+                <p className="text-xs mt-1">Try adjusting your search criteria or onboard a new tenant.</p>
+              </div>
+            ) : (
+              organizations.map((org) => {
+                const orgId = org._id || org.id;
+                const isSuspended = org.status === 'SUSPENDED';
+                const summary = org.subscriptionSummary;
+                const subObj =
+                  typeof org.subscriptionId === 'object' && org.subscriptionId !== null
+                    ? org.subscriptionId
+                    : null;
+                const subPlanObj =
+                  subObj?.planId && typeof subObj.planId === 'object' ? subObj.planId : null;
+                const planName =
+                  summary?.planName ||
+                  subObj?.pricingSnapshot?.planName ||
+                  subPlanObj?.name ||
+                  null;
+                const cycle = summary?.billingCycle || subObj?.billingCycle || 'MONTHLY';
+                const isYearly = String(cycle).toUpperCase() === 'YEARLY';
+                const agreedPrice =
+                  summary?.agreedPriceRupees ??
+                  subObj?.pricingSnapshot?.agreedPriceRupees ??
+                  subObj?.agreedPriceRupees ??
+                  null;
+                const subStatus = summary?.status || subObj?.status;
+                const activationMethod = summary?.activationMethod || subObj?.activationMethod;
+
+                return (
+                  <div
+                    key={orgId}
+                    className={`p-4 md:rounded-xl md:border md:border-border/60 md:bg-secondary/10 space-y-3 ${isSuspended ? 'bg-destructive/5' : ''}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0">
+                          <Building2 className="w-5 h-5 text-amber-500" />
+                        </div>
+                        <div className="min-w-0">
+                          <Link
+                            to={`/super-admin/organizations/${orgId}`}
+                            className="font-semibold text-foreground hover:text-amber-400 transition-colors block break-words"
+                          >
+                            {org.name}
+                          </Link>
+                          <div className="text-xs text-muted-foreground font-mono mt-0.5 break-all">
+                            /{org.slug} &bull; {org.contactEmail}
+                          </div>
+                        </div>
+                      </div>
+                      <Badge
+                        variant="outline"
+                        className={`shrink-0 ${
+                          isSuspended || org.status === 'PAYMENT_FAILED' || org.status === 'EXPIRED'
+                            ? 'border-destructive/40 text-destructive bg-destructive/10'
+                            : org.status === 'ACTIVE'
+                            ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10'
+                            : 'border-amber-500/40 text-amber-400 bg-amber-500/10'
+                        }`}
+                      >
+                        {org.status}
+                      </Badge>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs text-foreground">
+                      <div className="flex items-center gap-1.5 font-medium">
+                        <GitFork className="w-3.5 h-3.5 text-primary shrink-0" />
+                        <span>{org.hostelCount ?? 0} Branches</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 font-medium">
+                        <Users className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                        <span>{org.studentCount ?? 0} Students &bull; {org.roomCount ?? 0} Rooms</span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1 pt-1 border-t border-border/40">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Badge variant="outline" className="border-border text-xs font-semibold">
+                          {planName || 'Not Assigned'}
+                        </Badge>
+                        {subStatus && (
+                          <Badge variant="secondary" className="text-[10px]">
+                            {subStatus}
+                          </Badge>
+                        )}
+                      </div>
+                      {agreedPrice !== null && agreedPrice !== undefined && (
+                        <div className="text-[11px] font-mono text-muted-foreground">
+                          ₹{Number(agreedPrice).toLocaleString('en-IN')} / {isYearly ? 'yr' : 'mo'}
+                          {activationMethod && activationMethod !== 'PENDING'
+                            ? ` • ${activationMethod.replace('_', ' ')}`
+                            : ''}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <Button variant="outline" size="sm" className="flex-1 min-h-[40px]" asChild>
+                        <Link to={`/super-admin/organizations/${orgId}`}>
+                          <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
+                          Manage
+                        </Link>
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSuspendTargetOrg(org)}
+                        className={`min-h-[40px] px-3 ${
+                          isSuspended
+                            ? 'text-emerald-400 hover:text-emerald-300 border-emerald-500/30'
+                            : 'text-destructive hover:text-destructive/80 border-destructive/30'
+                        }`}
+                        title={isSuspended ? 'Activate Organization' : 'Suspend Organization'}
+                      >
+                        {isSuspended ? <CheckCircle2 className="w-4 h-4 mr-1" /> : <Ban className="w-4 h-4 mr-1" />}
+                        <span className="text-xs">{isSuspended ? 'Activate' : 'Suspend'}</span>
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden lg:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-border/80 bg-secondary/30 text-xs font-semibold uppercase text-muted-foreground tracking-wider">
@@ -373,7 +511,7 @@ export default function OrganizationList() {
 
           {/* Server-Side Pagination Bar */}
           {!isLoading && totalCount > 0 && (
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-4 border-t border-border bg-secondary/10">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 sm:px-6 py-4 border-t border-border bg-secondary/10">
               <div className="text-xs text-muted-foreground font-mono">
                 Showing{' '}
                 <strong className="text-foreground">
@@ -418,7 +556,7 @@ export default function OrganizationList() {
 
       {/* Confirmation Dialog for Tenant Suspension / Activation */}
       <AlertDialog open={!!suspendTargetOrg} onOpenChange={(open) => !open && setSuspendTargetOrg(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="w-[calc(100vw-1rem)] sm:w-full max-w-md max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <div className="flex items-center gap-3">
               <div

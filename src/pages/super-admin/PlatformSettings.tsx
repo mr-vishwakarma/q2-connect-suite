@@ -80,7 +80,7 @@ export default function PlatformSettings() {
           <h1 className="text-2xl font-bold text-foreground">Platform Control Settings</h1>
           <p className="text-sm text-muted-foreground">Manage global SaaS policies, authentication rules, trial defaults, and limits.</p>
         </div>
-        <Button onClick={handleSave} disabled={isSaving} className="bg-primary text-primary-foreground font-semibold">
+        <Button onClick={handleSave} disabled={isSaving} className="w-full sm:w-auto min-h-[42px] sm:min-h-0 bg-primary text-primary-foreground font-semibold">
           <Save className="w-4 h-4 mr-2" />
           {isSaving ? 'Saving...' : 'Save Configuration'}
         </Button>
@@ -192,7 +192,7 @@ export default function PlatformSettings() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold uppercase text-muted-foreground">Default Currency</label>
                   <Input

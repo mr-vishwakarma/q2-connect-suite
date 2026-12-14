@@ -285,7 +285,7 @@ export default function FeatureCatalog() {
       </div>
 
       {/* Summary Stat Pills */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+      <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-5 gap-2.5">
         <div className="p-3 rounded-xl bg-card border border-border/60">
           <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider block">Total Modules</span>
           <span className="text-lg sm:text-xl font-bold text-foreground mt-0.5 block">{counts.all}</span>
@@ -302,7 +302,7 @@ export default function FeatureCatalog() {
           <span className="text-[11px] font-medium text-emerald-400 uppercase tracking-wider block">Finance</span>
           <span className="text-lg sm:text-xl font-bold text-emerald-400 mt-0.5 block">{counts.finance}</span>
         </div>
-        <div className="p-3 rounded-xl bg-card border border-border/60 col-span-2 sm:col-span-1">
+        <div className="p-3 rounded-xl bg-card border border-border/60 min-[360px]:col-span-2 sm:col-span-1">
           <span className="text-[11px] font-medium text-amber-400 uppercase tracking-wider block">Advanced / AI</span>
           <span className="text-lg sm:text-xl font-bold text-amber-400 mt-0.5 block">{counts.advanced}</span>
         </div>
@@ -310,7 +310,7 @@ export default function FeatureCatalog() {
 
       {/* Filter and Search Bar */}
       <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-card p-3 rounded-xl border border-border/60">
-        <div className="relative flex-1 min-w-[220px]">
+        <div className="relative flex-1 w-full">
           <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <Input
             value={searchQuery}
@@ -510,7 +510,7 @@ export default function FeatureCatalog() {
           }
         }}
       >
-        <DialogContent className="max-w-md w-[95vw]">
+        <DialogContent className="w-[calc(100vw-1rem)] sm:w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>{editingFeature ? 'Edit Feature Definition' : 'Register New Feature Flag'}</DialogTitle>
             <DialogDescription>
@@ -586,7 +586,7 @@ export default function FeatureCatalog() {
               </Label>
             </div>
 
-            <DialogFooter className="pt-3">
+            <DialogFooter className="pt-3 flex-col-reverse sm:flex-row gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -624,7 +624,7 @@ export default function FeatureCatalog() {
         open={!!deletingFeature}
         onOpenChange={(open) => !open && setDeletingFeature(null)}
       >
-        <AlertDialogContent className="max-w-md w-[95vw]">
+        <AlertDialogContent className="w-[calc(100vw-1rem)] sm:w-full max-w-md max-h-[90dvh] overflow-y-auto">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Feature Module</AlertDialogTitle>
             <AlertDialogDescription>

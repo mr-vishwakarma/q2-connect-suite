@@ -205,7 +205,7 @@ export default function UserManagement() {
           <h1 className="text-2xl font-bold text-foreground">Global User Directory</h1>
           <p className="text-sm text-muted-foreground">Manage user accounts, RBAC roles, security lockouts, and sessions across all tenants.</p>
         </div>
-        <Button onClick={() => fetchUsers(currentPage)} variant="outline" size="sm" className="self-start sm:self-auto">
+        <Button onClick={() => fetchUsers(currentPage)} variant="outline" size="sm" className="w-full sm:w-auto min-h-[42px] sm:min-h-0">
           <RefreshCw className="w-4 h-4 mr-2" />
           Refresh
         </Button>
@@ -226,14 +226,14 @@ export default function UserManagement() {
           />
         </form>
 
-        <div className="flex items-center gap-2">
+        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:flex sm:items-center gap-2">
           <select
             value={roleFilter}
             onChange={(e) => {
               setRoleFilter(e.target.value);
               setCurrentPage(1);
             }}
-            className="h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+            className="w-full sm:w-auto h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
           >
             <option value="ALL">All Roles</option>
             <option value="SUPER_ADMIN">Super Admin</option>
@@ -249,7 +249,7 @@ export default function UserManagement() {
               setStatusFilter(e.target.value);
               setCurrentPage(1);
             }}
-            className="h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+            className="w-full sm:w-auto h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
           >
             <option value="ALL">All Statuses</option>
             <option value="ACTIVE">Active</option>
@@ -261,9 +261,127 @@ export default function UserManagement() {
         </div>
       </div>
 
-      {/* Users Table */}
+      {/* Users Table & Mobile Cards */}
       <Card className="bg-card border-border overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile & Tablet Card View */}
+        <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:gap-4 md:p-4 divide-border/60">
+          {isLoading ? (
+            <div className="px-4 py-10 text-center text-muted-foreground">
+              <div className="inline-flex items-center gap-2 text-sm">
+                <RefreshCw className="w-4 h-4 animate-spin text-primary" />
+                Loading global users...
+              </div>
+            </div>
+          ) : users.length === 0 ? (
+            <div className="px-4 py-10 text-center text-muted-foreground text-sm">
+              <AlertCircle className="w-8 h-8 text-amber-500 mx-auto mb-2 opacity-60" />
+              No users found matching your filters.
+            </div>
+          ) : (
+            users.map((user) => (
+              <div key={user._id} className="p-4 md:rounded-xl md:border md:border-border/60 md:bg-secondary/10 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-foreground break-words">{user.name}</div>
+                    <div className="text-xs text-muted-foreground break-all">{user.email}</div>
+                    {user.username && (
+                      <div className="text-xs font-mono text-muted-foreground">@{user.username}</div>
+                    )}
+                  </div>
+                  <Badge
+                    variant="outline"
+                    className={`shrink-0 ${
+                      user.role === 'SUPER_ADMIN'
+                        ? 'border-red-500/40 text-red-400 bg-red-500/10'
+                        : user.role === 'admin' || user.role === 'ORGANIZATION_OWNER'
+                        ? 'border-amber-500/40 text-amber-400 bg-amber-500/10'
+                        : user.role === 'warden'
+                        ? 'border-blue-500/40 text-blue-400 bg-blue-500/10'
+                        : 'border-zinc-500/40 text-zinc-400 bg-zinc-500/10'
+                    }`}
+                  >
+                    {user.role}
+                  </Badge>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-1.5 text-foreground">
+                    <Building2 className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    <span className="font-medium break-words">
+                      {user.organization?.name || 'Platform Level'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Badge
+                      variant="outline"
+                      className={
+                        user.status === 'ACTIVE' || (!user.status && user.isActive)
+                          ? 'border-emerald-500/30 text-emerald-400 bg-emerald-500/10'
+                          : user.status === 'INVITED'
+                          ? 'border-blue-500/30 text-blue-400 bg-blue-500/10'
+                          : user.status === 'SUSPENDED'
+                          ? 'border-amber-500/30 text-amber-400 bg-amber-500/10'
+                          : 'border-red-500/30 text-red-400 bg-red-500/10'
+                      }
+                    >
+                      {user.status || (user.isActive ? 'ACTIVE' : 'DEACTIVATED')}
+                    </Badge>
+                    {user.isLocked && (
+                      <Badge variant="outline" className="border-amber-500/40 text-amber-400 bg-amber-500/10">
+                        <Lock className="w-3 h-3 mr-1" /> Locked
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <span>Created: {new Date(user.createdAt).toLocaleDateString()}</span>
+                  {user.lastLogin && <span>Last: {new Date(user.lastLogin).toLocaleDateString()}</span>}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  {user.isLocked && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="min-h-[40px] border-amber-500/40 text-amber-400 hover:bg-amber-500/10 col-span-2"
+                      onClick={() => handleUnlock(user)}
+                    >
+                      <Unlock className="w-3.5 h-3.5 mr-1" /> Unlock Account
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="min-h-[40px]"
+                    onClick={() => handleOpenRoleModal(user)}
+                  >
+                    Role
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="min-h-[40px]"
+                    onClick={() => handleRevokeSessions(user)}
+                  >
+                    Revoke
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className={`min-h-[40px] col-span-2 ${user.isActive ? 'text-red-400 hover:bg-red-500/10' : 'text-emerald-400 hover:bg-emerald-500/10'}`}
+                    onClick={() => handleToggleStatus(user)}
+                  >
+                    {user.isActive ? 'Suspend Account' : 'Activate Account'}
+                  </Button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop Table View */}
+        <div className="hidden lg:block overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="bg-secondary/40 border-b border-border text-xs uppercase text-muted-foreground font-semibold">
               <tr>
@@ -403,14 +521,15 @@ export default function UserManagement() {
 
         {/* Pagination Bar */}
         {pagination.totalPages > 1 && (
-          <div className="px-5 py-4 border-t border-border flex items-center justify-between text-sm">
-            <span className="text-muted-foreground">
+          <div className="px-4 sm:px-5 py-4 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-3 text-sm">
+            <span className="text-muted-foreground text-center sm:text-left">
               Showing Page {currentPage} of {pagination.totalPages} ({pagination.total} users)
             </span>
             <div className="flex items-center gap-2">
               <Button
                 variant="outline"
                 size="sm"
+                className="min-h-[38px] sm:min-h-0"
                 disabled={currentPage <= 1}
                 onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
               >
@@ -419,6 +538,7 @@ export default function UserManagement() {
               <Button
                 variant="outline"
                 size="sm"
+                className="min-h-[38px] sm:min-h-0"
                 disabled={currentPage >= pagination.totalPages}
                 onClick={() => setCurrentPage((prev) => Math.min(pagination.totalPages, prev + 1))}
               >
@@ -432,7 +552,7 @@ export default function UserManagement() {
       {/* Role Change Modal */}
       {isRoleModalOpen && selectedUser && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-xl p-6 max-w-md w-full space-y-4 shadow-2xl">
+          <div className="bg-card border border-border rounded-xl p-4 sm:p-6 max-w-md w-full space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <h3 className="font-bold text-lg text-foreground">Change User Role</h3>
               <button

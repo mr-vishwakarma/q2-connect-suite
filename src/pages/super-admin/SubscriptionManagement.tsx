@@ -212,8 +212,8 @@ export default function SubscriptionManagement() {
       </div>
 
       {/* Filter Bar */}
-      <div className="flex flex-wrap items-center gap-3">
-        <form onSubmit={handleSearchSubmit} className="relative flex-1 min-w-[240px]">
+      <div className="grid grid-cols-1 min-[480px]:grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-3">
+        <form onSubmit={handleSearchSubmit} className="relative min-[480px]:col-span-2 lg:flex-1 lg:min-w-[240px]">
           <Search className="w-4 h-4 absolute left-3 top-3 text-muted-foreground" />
           <Input
             placeholder="Search by organization, plan, or voucher ref..."
@@ -233,7 +233,7 @@ export default function SubscriptionManagement() {
             setStatusFilter(e.target.value);
             setCurrentPage(1);
           }}
-          className="h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+          className="w-full lg:w-auto h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
         >
           <option value="ALL">All Statuses</option>
           <option value="ACTIVE">Active</option>
@@ -254,7 +254,7 @@ export default function SubscriptionManagement() {
             setActivationMethodFilter(e.target.value);
             setCurrentPage(1);
           }}
-          className="h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+          className="w-full lg:w-auto h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
         >
           <option value="ALL">All Activation Methods</option>
           <option value="ONLINE_PAYMENT">Online Payment</option>
@@ -264,7 +264,7 @@ export default function SubscriptionManagement() {
           <option value="PENDING">Pending</option>
         </select>
 
-        <label className="inline-flex items-center gap-2 h-10 px-3 rounded-md bg-card border border-border text-xs font-medium text-foreground cursor-pointer select-none">
+        <label className="min-[480px]:col-span-2 lg:col-span-1 inline-flex items-center gap-2 min-h-[40px] px-3 py-2 rounded-md bg-card border border-border text-xs font-medium text-foreground cursor-pointer select-none">
           <input
             type="checkbox"
             checked={hasScheduledChangeOnly}
@@ -278,9 +278,159 @@ export default function SubscriptionManagement() {
         </label>
       </div>
 
-      {/* Table */}
+      {/* Table & Mobile Cards */}
       <Card className="bg-card border-border overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile & Tablet Card View */}
+        <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:gap-4 md:p-4 divide-border/60">
+          {isLoading ? (
+            <div className="px-4 py-10 text-center text-muted-foreground">
+              <div className="inline-flex items-center gap-2 text-sm">
+                <RefreshCw className="w-4 h-4 animate-spin text-primary" />
+                Loading subscriptions...
+              </div>
+            </div>
+          ) : subscriptions.length === 0 ? (
+            <div className="px-4 py-10 text-center text-muted-foreground text-sm">
+              <AlertTriangle className="w-8 h-8 text-amber-500 mx-auto mb-2 opacity-60" />
+              No subscriptions match your filter criteria.
+            </div>
+          ) : (
+            subscriptions.map((sub) => {
+              const snap = sub.pricingSnapshot;
+              const planObj =
+                sub.planId && typeof sub.planId === 'object' ? (sub.planId as PopulatedPlanRef) : null;
+              const orgObj =
+                sub.organizationId && typeof sub.organizationId === 'object'
+                  ? (sub.organizationId as PopulatedOrganizationRef)
+                  : null;
+              const planName = snap?.planName || planObj?.name || 'Not Assigned';
+              const cycle = snap?.billingCycle || sub.billingCycle || 'MONTHLY';
+              const isYearly = String(cycle).toUpperCase() === 'YEARLY';
+              const agreedPrice =
+                snap?.agreedPriceRupees ??
+                sub.agreedPriceRupees ??
+                (isYearly ? planObj?.priceYearly : planObj?.priceMonthly);
+
+              return (
+                <div key={sub._id} className="p-4 md:rounded-xl md:border md:border-border/60 md:bg-secondary/10 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-foreground flex items-center gap-2">
+                        <Building2 className="w-4 h-4 text-muted-foreground shrink-0" />
+                        <span className="break-words">{orgObj?.name || 'Unknown Organization'}</span>
+                      </div>
+                      {orgObj?.contactEmail && (
+                        <div className="text-xs text-muted-foreground break-all mt-0.5 pl-6">
+                          {orgObj.contactEmail}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <Badge variant="outline" className={getStatusBadgeClass(sub.status)}>
+                        {sub.status}
+                      </Badge>
+                      {sub.nearExpiry?.isNearExpiry && (
+                        <Badge variant="destructive" className="text-[10px]">
+                          <Clock className="w-3 h-3 mr-1" />
+                          {sub.nearExpiry.daysRemaining}d left
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <div className="font-semibold text-foreground">{planName}</div>
+                      <div className="text-muted-foreground font-mono">
+                        {agreedPrice !== undefined && agreedPrice !== null
+                          ? `₹${Number(agreedPrice).toLocaleString('en-IN')} / ${isYearly ? 'yr' : 'mo'}`
+                          : 'No price snapshot'}
+                      </div>
+                      {sub.scheduledPlanChange?.status === 'SCHEDULED' && (
+                        <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                          <ArrowRightLeft className="w-3 h-3 shrink-0" />
+                          Next: {sub.scheduledPlanChange.targetPlanName}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-start min-[380px]:justify-end gap-1.5">
+                      <Badge variant="outline" className="border-border text-foreground text-[11px]">
+                        {cycle}
+                      </Badge>
+                      {getActivationBadge(sub.activationMethod)}
+                      {sub.lastVoucherReference && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
+                          <Ticket className="w-3 h-3" /> {sub.lastVoucherReference}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="text-xs text-muted-foreground space-y-0.5 pt-1 border-t border-border/40">
+                    {sub.status === 'TRIAL' ? (
+                      <>
+                        <div>Trial Start: {formatDateTimeSafe(sub.trialStartsAt || sub.currentPeriodStart)}</div>
+                        <div className="text-amber-400 font-medium">
+                          Trial End: {formatDateTimeSafe(sub.trialEndsAt || sub.currentPeriodEnd)}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div>Start: {formatDateTimeSafe(sub.currentPeriodStart)}</div>
+                        <div>End: {formatDateTimeSafe(sub.currentPeriodEnd)}</div>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="flex-1 min-h-[40px]"
+                      onClick={() => handleInspectSubscription(sub._id)}
+                    >
+                      <Eye className="w-3.5 h-3.5 mr-1" />
+                      Inspect
+                    </Button>
+                    {sub.status === 'TRIAL' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="flex-1 min-h-[40px] border-amber-500/40 text-amber-400 hover:bg-amber-500/10"
+                        onClick={() => setExtendingSub(sub)}
+                      >
+                        + Extend
+                      </Button>
+                    )}
+                    {sub.status !== 'ACTIVE' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="flex-1 min-h-[40px] text-emerald-400 hover:bg-emerald-500/10"
+                        onClick={() => handleUpdateStatus(sub._id, 'ACTIVE')}
+                      >
+                        Activate
+                      </Button>
+                    )}
+                    {sub.status === 'ACTIVE' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="flex-1 min-h-[40px] text-red-400 hover:bg-red-500/10"
+                        onClick={() => handleUpdateStatus(sub._id, 'PAST_DUE')}
+                      >
+                        Mark Past Due
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table View */}
+        <div className="hidden lg:block overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="bg-secondary/40 border-b border-border text-xs uppercase text-muted-foreground font-semibold">
               <tr>
@@ -455,14 +605,15 @@ export default function SubscriptionManagement() {
         </div>
 
         {pagination.totalPages > 1 && (
-          <div className="px-5 py-4 border-t border-border flex items-center justify-between text-sm">
-            <span className="text-muted-foreground">
+          <div className="px-4 sm:px-5 py-4 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-3 text-sm">
+            <span className="text-muted-foreground text-center sm:text-left">
               Showing Page {currentPage} of {pagination.totalPages} ({pagination.total} total)
             </span>
             <div className="flex items-center gap-2">
               <Button
                 variant="outline"
                 size="sm"
+                className="min-h-[38px] sm:min-h-0"
                 disabled={currentPage <= 1}
                 onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
               >
@@ -471,6 +622,7 @@ export default function SubscriptionManagement() {
               <Button
                 variant="outline"
                 size="sm"
+                className="min-h-[38px] sm:min-h-0"
                 disabled={currentPage >= pagination.totalPages}
                 onClick={() => setCurrentPage((prev) => Math.min(pagination.totalPages, prev + 1))}
               >
@@ -484,7 +636,7 @@ export default function SubscriptionManagement() {
       {/* Extend Trial Modal */}
       {extendingSub && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-xl p-6 max-w-sm w-full space-y-4 shadow-2xl">
+          <div className="bg-card border border-border rounded-xl p-4 sm:p-6 max-w-sm w-full space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto">
             <h3 className="font-bold text-lg text-foreground">Extend Trial Period</h3>
             <p className="text-sm text-muted-foreground">
               Extend trial for{' '}
@@ -521,18 +673,20 @@ export default function SubscriptionManagement() {
 
       {/* Inspect Subscription Detail Modal */}
       {inspectOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-card border border-border rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl p-6 space-y-5">
-            <div className="flex items-start justify-between gap-4 border-b border-border pb-4">
-              <div>
-                <h3 className="text-lg font-bold text-foreground flex items-center gap-2">
-                  <Building2 className="w-5 h-5 text-amber-400" />
-                  {typeof inspectData?.subscription?.organizationId === 'object' &&
-                  inspectData.subscription.organizationId !== null
-                    ? inspectData.subscription.organizationId.name || 'Subscription Audit Inspection'
-                    : 'Subscription Audit Inspection'}
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+          <div className="bg-card border border-border rounded-2xl max-w-3xl w-full max-h-[92dvh] overflow-y-auto shadow-2xl p-4 sm:p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3 border-b border-border pb-4">
+              <div className="min-w-0">
+                <h3 className="text-base sm:text-lg font-bold text-foreground flex items-center gap-2 break-words">
+                  <Building2 className="w-5 h-5 text-amber-400 shrink-0" />
+                  <span className="break-words">
+                    {typeof inspectData?.subscription?.organizationId === 'object' &&
+                    inspectData.subscription.organizationId !== null
+                      ? inspectData.subscription.organizationId.name || 'Subscription Audit Inspection'
+                      : 'Subscription Audit Inspection'}
+                  </span>
                 </h3>
-                <p className="text-xs text-muted-foreground font-mono mt-0.5">
+                <p className="text-xs text-muted-foreground font-mono mt-0.5 break-all">
                   {typeof inspectData?.subscription?.organizationId === 'object' &&
                   inspectData.subscription.organizationId !== null
                     ? inspectData.subscription.organizationId.contactEmail
@@ -543,6 +697,7 @@ export default function SubscriptionManagement() {
               <Button
                 variant="ghost"
                 size="sm"
+                className="min-w-[40px] min-h-[40px] shrink-0"
                 onClick={() => {
                   setInspectOpen(false);
                   setInspectData(null);
@@ -623,7 +778,7 @@ export default function SubscriptionManagement() {
 
                     {/* Scheduled Plan Change */}
                     {sub.scheduledPlanChange?.status === 'SCHEDULED' && (
-                      <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 flex items-center justify-between gap-2">
+                      <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div>
                           <strong>Scheduled Plan Change:</strong> Switching to{' '}
                           <strong>{sub.scheduledPlanChange.targetPlanName}</strong> (
@@ -631,7 +786,7 @@ export default function SubscriptionManagement() {
                             (sub.scheduledPlanChange as ScheduledPlanChange & { billingCycle?: string }).billingCycle}
                           ) at ₹{Number(sub.scheduledPlanChange.targetPriceRupees || 0).toLocaleString('en-IN')}
                         </div>
-                        <span className="font-mono">
+                        <span className="font-mono shrink-0">
                           Effective:{' '}
                           {formatDateTimeSafe(sub.scheduledPlanChange.effectiveDate)}
                         </span>
@@ -646,36 +801,59 @@ export default function SubscriptionManagement() {
                       </h4>
                       {inspectData.payments?.length ? (
                         <div className="border border-border rounded-xl overflow-hidden">
-                          <table className="w-full text-left">
-                            <thead className="bg-secondary/30 text-[11px] uppercase text-muted-foreground">
-                              <tr>
-                                <th className="px-3 py-2">Date</th>
-                                <th className="px-3 py-2">Plan</th>
-                                <th className="px-3 py-2">Amount</th>
-                                <th className="px-3 py-2">Status</th>
-                                <th className="px-3 py-2">Gateway / Notes</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-border/60">
-                              {inspectData.payments.map((p: SaasPaymentRecord) => (
-                                <tr key={p._id}>
-                                  <td className="px-3 py-2">{formatDateTimeSafe(p.createdAt)}</td>
-                                  <td className="px-3 py-2">{p.planId?.name || 'Plan'}</td>
-                                  <td className="px-3 py-2 font-mono font-semibold">
+                          {/* Mobile Payment Cards */}
+                          <div className="sm:hidden divide-y divide-border/60">
+                            {inspectData.payments.map((p: SaasPaymentRecord) => (
+                              <div key={p._id} className="p-3 space-y-1.5 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-foreground">{p.planId?.name || 'Plan'}</span>
+                                  <Badge variant="outline" className="text-[10px]">{p.status}</Badge>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono font-semibold text-foreground">
                                     ₹{Number(p.amount || 0).toLocaleString('en-IN')}
-                                  </td>
-                                  <td className="px-3 py-2">
-                                    <Badge variant="outline" className="text-[10px]">
-                                      {p.status}
-                                    </Badge>
-                                  </td>
-                                  <td className="px-3 py-2 text-muted-foreground">
-                                    {p.razorpayPaymentId || p.failureReason || p.orderId || '—'}
-                                  </td>
+                                  </span>
+                                  <span className="text-muted-foreground">{formatDateTimeSafe(p.createdAt)}</span>
+                                </div>
+                                <div className="text-muted-foreground font-mono text-[11px] break-all">
+                                  {p.razorpayPaymentId || p.failureReason || p.orderId || '—'}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          {/* Desktop Table */}
+                          <div className="hidden sm:block overflow-x-auto">
+                            <table className="w-full text-left">
+                              <thead className="bg-secondary/30 text-[11px] uppercase text-muted-foreground">
+                                <tr>
+                                  <th className="px-3 py-2">Date</th>
+                                  <th className="px-3 py-2">Plan</th>
+                                  <th className="px-3 py-2">Amount</th>
+                                  <th className="px-3 py-2">Status</th>
+                                  <th className="px-3 py-2">Gateway / Notes</th>
                                 </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                              </thead>
+                              <tbody className="divide-y divide-border/60">
+                                {inspectData.payments.map((p: SaasPaymentRecord) => (
+                                  <tr key={p._id}>
+                                    <td className="px-3 py-2">{formatDateTimeSafe(p.createdAt)}</td>
+                                    <td className="px-3 py-2">{p.planId?.name || 'Plan'}</td>
+                                    <td className="px-3 py-2 font-mono font-semibold">
+                                      ₹{Number(p.amount || 0).toLocaleString('en-IN')}
+                                    </td>
+                                    <td className="px-3 py-2">
+                                      <Badge variant="outline" className="text-[10px]">
+                                        {p.status}
+                                      </Badge>
+                                    </td>
+                                    <td className="px-3 py-2 text-muted-foreground">
+                                      {p.razorpayPaymentId || p.failureReason || p.orderId || '—'}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
                       ) : (
                         <p className="text-muted-foreground">No gateway payment records recorded.</p>

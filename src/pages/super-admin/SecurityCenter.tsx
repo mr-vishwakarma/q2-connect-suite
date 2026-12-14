@@ -59,19 +59,19 @@ export default function SecurityCenter() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">Security Command Center</h1>
-          <p className="text-sm text-muted-foreground">Monitor platform security anomalies, brute-force lockouts, and administrative audit trails.</p>
+          <h1 className="text-xl sm:text-2xl font-bold text-foreground">Security Command Center</h1>
+          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">Monitor platform security anomalies, brute-force lockouts, and administrative audit trails.</p>
         </div>
-        <Button onClick={fetchSecurityOverview} variant="outline" size="sm">
+        <Button onClick={fetchSecurityOverview} variant="outline" size="sm" className="w-full sm:w-auto min-h-[42px] sm:min-h-0 shrink-0">
           <RefreshCw className={`w-4 h-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
-          Scan & Refresh
+          Scan &amp; Refresh
         </Button>
       </div>
 
       {/* Security KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <Card className="bg-card/50 border-border/60">
           <CardContent className="p-5 flex items-center justify-between">
             <div>
@@ -153,11 +153,11 @@ export default function SecurityCenter() {
                 {data?.lockedUsers?.map((u) => (
                   <div
                     key={u._id}
-                    className="p-3.5 rounded-lg bg-secondary/30 border border-border flex items-center justify-between"
+                    className="p-3.5 rounded-lg bg-secondary/30 border border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
-                    <div>
-                      <div className="font-semibold text-foreground text-sm">{u.name}</div>
-                      <div className="text-xs text-muted-foreground">{u.email}</div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-foreground text-sm break-words">{u.name}</div>
+                      <div className="text-xs text-muted-foreground break-all">{u.email}</div>
                       <div className="text-xs text-amber-400 mt-1">
                         Locked until: {new Date(u.lockUntil).toLocaleTimeString()} ({u.failedLoginAttempts} failed attempts)
                       </div>
@@ -165,7 +165,7 @@ export default function SecurityCenter() {
                     <Button
                       size="sm"
                       variant="outline"
-                      className="border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
+                      className="w-full sm:w-auto min-h-[40px] sm:min-h-0 shrink-0 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
                       onClick={() => handleUnlockUser(u._id, u.name)}
                     >
                       <Unlock className="w-3.5 h-3.5 mr-1" />
@@ -198,11 +198,11 @@ export default function SecurityCenter() {
                     key={ev._id}
                     className="p-3 rounded-lg bg-secondary/20 border border-border/50 text-xs space-y-1"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-foreground">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-semibold text-foreground break-words">
                         {ev.description || ev.action?.replace(/_/g, ' ')}
                       </span>
-                      <span className="text-muted-foreground font-mono">
+                      <span className="text-muted-foreground font-mono shrink-0">
                         {new Date(ev.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </span>
                     </div>

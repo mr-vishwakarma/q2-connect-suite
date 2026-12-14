@@ -165,7 +165,7 @@ function SystemHealthContent() {
             Real-time infrastructure telemetry, MongoDB latency, Redis queue state, memory allocations, and third-party SaaS integrations.
           </p>
         </div>
-        <Button onClick={fetchHealth} variant="outline" size="sm" disabled={isLoading} className="border-border/80">
+        <Button onClick={fetchHealth} variant="outline" size="sm" disabled={isLoading} className="w-full sm:w-auto min-h-[42px] sm:min-h-0 border-border/80 shrink-0">
           <RefreshCw className={`w-4 h-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
           Run Health Diagnostics
         </Button>
@@ -217,7 +217,7 @@ function SystemHealthContent() {
 
       {/* Structured Diagnostics Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="bg-secondary/70 border border-border/60 p-1 flex-wrap h-auto gap-1">
+        <TabsList className="bg-secondary/70 border border-border/60 p-1 flex flex-wrap sm:inline-flex w-full sm:w-auto justify-start h-auto gap-1">
           <TabsTrigger value="overview" className="flex items-center gap-1.5 text-xs sm:text-sm">
             <Activity className="w-3.5 h-3.5" />
             Overview
@@ -451,7 +451,7 @@ function SystemHealthContent() {
                 <div className="p-4 bg-secondary/30 rounded-lg border border-border/50 flex items-start gap-3">
                   <CreditCard className="w-5 h-5 text-primary mt-0.5" />
                   <div className="flex-1">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-sm text-foreground">Razorpay SaaS Subscriptions</span>
                       <Badge variant="outline" className="border-emerald-500/30 text-emerald-400 bg-emerald-500/10">
                         CONFIGURED
@@ -467,7 +467,7 @@ function SystemHealthContent() {
                 <div className="p-4 bg-secondary/30 rounded-lg border border-border/50 flex items-start gap-3">
                   <Cloud className="w-5 h-5 text-purple-400 mt-0.5" />
                   <div className="flex-1">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-sm text-foreground">ImageKit Object Storage</span>
                       <Badge variant="outline" className="border-emerald-500/30 text-emerald-400 bg-emerald-500/10">
                         {health?.services?.imageKit?.status || 'CONFIGURED'}
@@ -483,8 +483,8 @@ function SystemHealthContent() {
                 <div className="p-4 bg-secondary/30 rounded-lg border border-border/50 flex items-start gap-3">
                   <Mail className="w-5 h-5 text-blue-400 mt-0.5" />
                   <div className="flex-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-sm text-foreground">SMTP & Nodemailer</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-sm text-foreground">SMTP &amp; Nodemailer</span>
                       <Badge variant="outline" className="border-emerald-500/30 text-emerald-400 bg-emerald-500/10">
                         {health?.services?.emailService?.status || 'CONFIGURED'}
                       </Badge>
@@ -499,7 +499,7 @@ function SystemHealthContent() {
                 <div className="p-4 bg-secondary/30 rounded-lg border border-border/50 flex items-start gap-3">
                   <ShieldCheck className="w-5 h-5 text-emerald-400 mt-0.5" />
                   <div className="flex-1">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-sm text-foreground">Google OAuth 2.0 SSO</span>
                       <Badge variant="outline" className="border-emerald-500/30 text-emerald-400 bg-emerald-500/10">
                         {health?.services?.googleOAuth?.status || 'CONFIGURED'}
@@ -530,7 +530,7 @@ function SystemHealthContent() {
             <CardContent className="space-y-6">
               {/* Heap Progress Bar */}
               <div className="space-y-2">
-                <div className="flex justify-between text-xs sm:text-sm">
+                <div className="flex flex-col sm:flex-row sm:justify-between gap-1 text-xs sm:text-sm">
                   <span className="font-medium text-foreground">Heap Allocation Progress:</span>
                   <span className="font-mono text-purple-400 font-bold">
                     {health?.memory?.heapUsedMb ?? 0} MB / {health?.memory?.heapTotalMb ?? 100} MB (

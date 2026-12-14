@@ -404,13 +404,13 @@ Distribute directly to the authorized organization administrator.
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 w-full sm:w-auto">
           <Button
             variant="outline"
             size="sm"
             onClick={() => fetchVouchers()}
             disabled={loading}
-            className="h-10"
+            className="flex-1 sm:flex-none min-h-[42px] sm:min-h-0 sm:h-10"
           >
             <RefreshCw className={`w-4 h-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -418,7 +418,7 @@ Distribute directly to the authorized organization administrator.
 
           <Button
             onClick={() => setIsCreateOpen(true)}
-            className="h-10 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shadow-md"
+            className="flex-1 sm:flex-none min-h-[42px] sm:min-h-0 sm:h-10 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shadow-md"
           >
             <Plus className="w-4 h-4 mr-2" />
             Create Voucher
@@ -427,7 +427,7 @@ Distribute directly to the authorized organization administrator.
       </div>
 
       {/* Metrics Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="bg-card border-border shadow-sm">
           <CardContent className="p-5 flex items-center justify-between">
             <div>
@@ -494,27 +494,27 @@ Distribute directly to the authorized organization administrator.
 
       {/* Main Tabs: Vouchers List vs Redemptions Report */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <TabsList className="bg-muted/60 p-1 rounded-xl">
-            <TabsTrigger value="vouchers" className="rounded-lg data-[state=active]:bg-card">
-              <Ticket className="w-4 h-4 mr-2" />
-              Voucher Campaigns ({totalCount})
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <TabsList className="bg-muted/60 p-1 rounded-xl w-full sm:w-auto grid grid-cols-2 sm:inline-flex h-auto">
+            <TabsTrigger value="vouchers" className="rounded-lg data-[state=active]:bg-card py-2 text-xs sm:text-sm">
+              <Ticket className="w-4 h-4 mr-1.5 shrink-0" />
+              <span className="truncate">Campaigns ({totalCount})</span>
             </TabsTrigger>
-            <TabsTrigger value="redemptions" className="rounded-lg data-[state=active]:bg-card">
-              <FileText className="w-4 h-4 mr-2" />
-              Redemptions History ({redemptionsTotal})
+            <TabsTrigger value="redemptions" className="rounded-lg data-[state=active]:bg-card py-2 text-xs sm:text-sm">
+              <FileText className="w-4 h-4 mr-1.5 shrink-0" />
+              <span className="truncate">Redemptions ({redemptionsTotal})</span>
             </TabsTrigger>
           </TabsList>
 
           {activeTab === 'vouchers' && (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-64">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
+              <div className="relative col-span-2 sm:w-64">
                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   placeholder="Search name, code, ref..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-9 h-9 text-xs"
+                  className="pl-9 h-10 sm:h-9 text-xs w-full"
                 />
               </div>
 
@@ -522,7 +522,7 @@ Distribute directly to the authorized organization administrator.
                 aria-label="Filter vouchers by type"
                 value={voucherTypeFilter}
                 onChange={(e) => setVoucherTypeFilter(e.target.value)}
-                className="h-9 px-3 text-xs rounded-lg border border-input bg-card text-foreground"
+                className="w-full sm:w-auto h-10 sm:h-9 px-3 text-xs rounded-lg border border-input bg-card text-foreground"
               >
                 <option value="ALL">All Types</option>
                 <option value="DISCOUNT">Discount Coupon</option>
@@ -534,7 +534,7 @@ Distribute directly to the authorized organization administrator.
                 aria-label="Filter vouchers by status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="h-9 px-3 text-xs rounded-lg border border-input bg-card text-foreground"
+                className="w-full sm:w-auto h-10 sm:h-9 px-3 text-xs rounded-lg border border-input bg-card text-foreground"
               >
                 <option value="ALL">All Statuses</option>
                 <option value="ACTIVE">Active</option>
@@ -571,11 +571,157 @@ Distribute directly to the authorized organization administrator.
                   </Button>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="border-border hover:bg-transparent">
-                        <TableHead className="font-semibold text-foreground">Voucher & Ref</TableHead>
+                <>
+                  {/* Mobile & Tablet Card View */}
+                  <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:gap-4 md:p-4 divide-border/60">
+                    {vouchers.map((v) => {
+                      const effectiveStatus = v.effectiveStatus || v.status;
+                      return (
+                        <div key={v._id} className="p-4 md:rounded-xl md:border md:border-border/60 md:bg-secondary/10 space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-semibold text-foreground text-sm break-words">{v.name}</p>
+                              <span className="font-mono text-[11px] text-muted-foreground block break-all">
+                                {v.reference}
+                              </span>
+                            </div>
+                            <div className="shrink-0">
+                              {getStatusBadge(v.status, effectiveStatus)}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-muted/50 border border-border">
+                              {v.codeMasked}
+                            </span>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <Badge
+                                variant="outline"
+                                className={`text-[10px] font-mono ${
+                                  v.voucherType === 'ACTIVATION'
+                                    ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10'
+                                    : v.voucherType === 'TRIAL'
+                                    ? 'border-blue-500/40 text-blue-400 bg-blue-500/10'
+                                    : 'border-amber-500/40 text-amber-400 bg-amber-500/10'
+                                }`}
+                              >
+                                {v.voucherType || 'DISCOUNT'}
+                              </Badge>
+                              <Badge variant="outline" className="text-[10px] font-normal">
+                                {v.scope === 'GLOBAL' ? 'Global' : 'Restricted'}
+                              </Badge>
+                            </div>
+                          </div>
+
+                          <div className="text-xs space-y-1">
+                            <div className="font-bold text-foreground">
+                              {v.voucherType === 'ACTIVATION'
+                                ? v.activationDurationDays
+                                  ? `${v.activationDurationDays}d Direct Activation`
+                                  : 'Full Plan Activation'
+                                : v.voucherType === 'TRIAL'
+                                ? `${v.trialDaysGranted || 14}-Day Trial Grant`
+                                : `₹${(v.discountAmountRupees || 0).toLocaleString('en-IN')} Off`}
+                            </div>
+                            <p className="text-muted-foreground break-words">
+                              Plans:{' '}
+                              <span className="text-foreground font-medium">
+                                {v.eligiblePlans && v.eligiblePlans.length > 0
+                                  ? v.eligiblePlans.map((p) => p.name).join(', ')
+                                  : 'All Active Plans'}
+                              </span>
+                            </p>
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {v.eligibleBillingIntervals?.length ? (
+                                v.eligibleBillingIntervals.map((interval) => (
+                                  <Badge key={interval} variant="outline" className="text-[10px] py-0 px-1.5">
+                                    {interval}
+                                  </Badge>
+                                ))
+                              ) : (
+                                <Badge variant="outline" className="text-[10px] py-0 px-1.5">
+                                  ALL CYCLES
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-border/40">
+                            <div>
+                              <span className="text-[11px] text-muted-foreground block">Validity</span>
+                              <span className="text-foreground font-medium">
+                                {format(parseISO(v.validFrom), 'dd MMM')} – {format(parseISO(v.expiresAt), 'dd MMM yyyy')}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-[11px] text-muted-foreground block">
+                                Redemptions ({v.currentRedemptionCount}/{v.globalRedemptionLimit})
+                              </span>
+                              <div className="w-full bg-muted/50 h-1.5 rounded-full overflow-hidden mt-1.5">
+                                <div
+                                  className="bg-primary h-full rounded-full"
+                                  style={{
+                                    width: `${Math.min(
+                                      100,
+                                      (v.currentRedemptionCount / v.globalRedemptionLimit) * 100
+                                    )}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="flex-1 min-h-[38px]"
+                              onClick={() => handleViewDetails(v._id)}
+                            >
+                              <Eye className="w-3.5 h-3.5 mr-1.5" /> Details
+                            </Button>
+                            {effectiveStatus === 'SUSPENDED' && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="min-h-[38px] text-emerald-400 border-emerald-500/30"
+                                onClick={() => handleStatusChange(v._id, 'ACTIVE')}
+                              >
+                                <PlayCircle className="w-3.5 h-3.5 mr-1" /> Activate
+                              </Button>
+                            )}
+                            {effectiveStatus === 'ACTIVE' && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="min-h-[38px] text-amber-400 border-amber-500/30"
+                                onClick={() => handleStatusChange(v._id, 'SUSPENDED')}
+                              >
+                                <PauseCircle className="w-3.5 h-3.5 mr-1" /> Suspend
+                              </Button>
+                            )}
+                            {effectiveStatus !== 'REVOKED' && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="min-h-[38px] text-rose-500 border-rose-500/30"
+                                onClick={() => handleStatusChange(v._id, 'REVOKED')}
+                              >
+                                <XCircle className="w-3.5 h-3.5 mr-1" /> Revoke
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop Table View */}
+                  <div className="hidden lg:block overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="border-border hover:bg-transparent">
+                          <TableHead className="font-semibold text-foreground">Voucher & Ref</TableHead>
                         <TableHead className="font-semibold text-foreground">Masked Code</TableHead>
                         <TableHead className="font-semibold text-foreground">Type & Benefit</TableHead>
                         <TableHead className="font-semibold text-foreground">Plans & Intervals</TableHead>
@@ -749,7 +895,8 @@ Distribute directly to the authorized organization administrator.
                       })}
                     </TableBody>
                   </Table>
-                </div>
+                  </div>
+                </>
               )}
             </CardContent>
           </Card>
@@ -774,11 +921,69 @@ Distribute directly to the authorized organization administrator.
                   No redemptions recorded yet.
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="border-border hover:bg-transparent">
-                        <TableHead className="font-semibold text-foreground">Voucher</TableHead>
+                <>
+                  {/* Mobile & Tablet Card View */}
+                  <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:gap-4 md:p-4 divide-border/60">
+                    {redemptions.map((r) => (
+                      <div key={r._id} className="p-4 md:rounded-xl md:border md:border-border/60 md:bg-secondary/10 space-y-2.5 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-foreground break-words">{r.voucherId?.name}</p>
+                            <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                              <span className="font-mono text-[10px] text-muted-foreground">
+                                {r.voucherId?.reference}
+                              </span>
+                              {getVoucherTypeBadge(r.voucherId?.voucherType)}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            {r.finalPayableRupees === 0 ? (
+                              <Badge className="bg-emerald-500/20 text-emerald-400 border-emerald-500/30 text-[10px]">
+                                ₹0 ({r.voucherId?.voucherType === 'TRIAL' ? 'Trial' : 'Activated'})
+                              </Badge>
+                            ) : (
+                              <span className="font-bold text-foreground">
+                                ₹{(r.finalPayableRupees ?? 0).toLocaleString('en-IN')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="font-medium text-foreground">
+                          {r.organizationId?.name || 'Organization'} &bull;{' '}
+                          <span className="text-muted-foreground">
+                            {r.planId?.name || 'Assigned Plan'} ({r.billingCycle})
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                          <span>Orig: ₹{(r.originalAmountRupees ?? 0).toLocaleString('en-IN')}</span>
+                          <span className="font-semibold text-emerald-400">
+                            {r.voucherId?.voucherType === 'TRIAL'
+                              ? `${r.voucherId?.trialDaysGranted || 14}d Trial`
+                              : r.voucherId?.voucherType === 'ACTIVATION'
+                              ? '100% Activation'
+                              : `-₹${(r.discountAmountRupees ?? 0).toLocaleString('en-IN')}`}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border/40 text-[11px] text-muted-foreground">
+                          <span className="font-mono">{r.invoiceId?.invoiceNumber || '—'}</span>
+                          <span>
+                            {r.redeemedAt ? format(parseISO(r.redeemedAt), 'dd MMM yyyy HH:mm') : '—'} •{' '}
+                            {r.redeemedBy?.name || r.redeemedBy?.email || 'Admin'}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Desktop Table View */}
+                  <div className="hidden lg:block overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="border-border hover:bg-transparent">
+                          <TableHead className="font-semibold text-foreground">Voucher</TableHead>
                         <TableHead className="font-semibold text-foreground">Organization</TableHead>
                         <TableHead className="font-semibold text-foreground">Plan & Interval</TableHead>
                         <TableHead className="font-semibold text-foreground">Original Price</TableHead>
@@ -865,7 +1070,8 @@ Distribute directly to the authorized organization administrator.
                       ))}
                     </TableBody>
                   </Table>
-                </div>
+                  </div>
+                </>
               )}
             </CardContent>
           </Card>
@@ -874,12 +1080,12 @@ Distribute directly to the authorized organization administrator.
 
       {/* MODAL 1: Create Voucher Dialog */}
       <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-        <DialogContent className="sm:max-w-[650px] max-h-[90vh] overflow-y-auto bg-card border-border rounded-2xl p-6 shadow-2xl animate-fade-in">
+        <DialogContent className="w-[calc(100vw-1rem)] sm:w-full sm:max-w-[650px] max-h-[90dvh] overflow-y-auto bg-card border-border rounded-2xl p-4 sm:p-6 shadow-2xl animate-fade-in">
           <DialogHeader>
             <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary mb-1">
               <Ticket className="w-5 h-5" />
             </div>
-            <DialogTitle className="text-xl font-bold text-foreground">Create Subscription Voucher</DialogTitle>
+            <DialogTitle className="text-lg sm:text-xl font-bold text-foreground">Create Subscription Voucher</DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
               Configure a secure voucher granting a fixed INR discount, direct plan activation, or free trial extension.
             </DialogDescription>
@@ -889,7 +1095,7 @@ Distribute directly to the authorized organization administrator.
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5 sm:col-span-2">
                 <Label className="text-xs font-semibold">Voucher Type *</Label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {[
                     { value: 'DISCOUNT', label: 'INR Discount', desc: 'Deduct ₹ off plan price' },
                     { value: 'ACTIVATION', label: 'Direct Activation', desc: '100% covered activation' },
@@ -1155,7 +1361,7 @@ Distribute directly to the authorized organization administrator.
               </div>
             </div>
 
-            <DialogFooter className="pt-4 border-t border-border">
+            <DialogFooter className="pt-4 border-t border-border flex-col-reverse sm:flex-row gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -1185,7 +1391,7 @@ Distribute directly to the authorized organization administrator.
       {/* MODAL 2: One-Time Credential Reveal Dialog */}
       {credentialsModal && (
         <Dialog open={Boolean(credentialsModal)} onOpenChange={() => setCredentialsModal(null)}>
-          <DialogContent className="sm:max-w-[500px] bg-card border-border rounded-2xl p-6 shadow-2xl animate-fade-in">
+          <DialogContent className="w-[calc(100vw-1rem)] sm:w-full sm:max-w-[500px] max-h-[90dvh] overflow-y-auto bg-card border-border rounded-2xl p-4 sm:p-6 shadow-2xl animate-fade-in">
             <DialogHeader className="text-center space-y-2">
               <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
                 <ShieldCheck className="w-8 h-8" />
@@ -1212,14 +1418,14 @@ Distribute directly to the authorized organization administrator.
                 <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
                   16-Character Voucher Code
                 </Label>
-                <div className="flex items-center justify-between gap-2 mt-1">
-                  <span className="font-mono text-lg font-extrabold tracking-wider text-primary select-all">
+                <div className="flex flex-wrap items-center justify-between gap-2 mt-1">
+                  <span className="font-mono text-base sm:text-lg font-extrabold tracking-wider text-primary select-all break-all">
                     {credentialsModal.credentials.code}
                   </span>
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-8 text-xs font-medium"
+                    className="h-8 text-xs font-medium shrink-0"
                     onClick={() => copyToClipboard(credentialsModal.credentials.code, 'Voucher Code')}
                   >
                     <Copy className="w-3.5 h-3.5 mr-1" /> Copy
@@ -1232,14 +1438,14 @@ Distribute directly to the authorized organization administrator.
                 <Label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
                   6-Digit Secret PIN
                 </Label>
-                <div className="flex items-center justify-between gap-2 mt-1">
-                  <span className="font-mono text-2xl font-black tracking-widest text-emerald-400 select-all">
+                <div className="flex flex-wrap items-center justify-between gap-2 mt-1">
+                  <span className="font-mono text-xl sm:text-2xl font-black tracking-widest text-emerald-400 select-all">
                     {credentialsModal.credentials.pin}
                   </span>
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-8 text-xs font-medium"
+                    className="h-8 text-xs font-medium shrink-0"
                     onClick={() => copyToClipboard(credentialsModal.credentials.pin, 'PIN')}
                   >
                     <Copy className="w-3.5 h-3.5 mr-1" /> Copy PIN
@@ -1292,14 +1498,14 @@ Distribute directly to the authorized organization administrator.
       {/* MODAL 3: Voucher Details & Specific Redemptions Dialog */}
       {selectedVoucherDetails && (
         <Dialog open={Boolean(selectedVoucherDetails)} onOpenChange={() => setSelectedVoucherDetails(null)}>
-          <DialogContent className="sm:max-w-[700px] max-h-[85vh] overflow-y-auto bg-card border-border rounded-2xl p-6 shadow-2xl animate-fade-in">
+          <DialogContent className="w-[calc(100vw-1rem)] sm:w-full sm:max-w-[700px] max-h-[88dvh] overflow-y-auto bg-card border-border rounded-2xl p-4 sm:p-6 shadow-2xl animate-fade-in">
             <DialogHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <DialogTitle className="text-xl font-bold text-foreground">
+              <div className="flex flex-wrap items-start justify-between gap-2 pr-6">
+                <div className="min-w-0">
+                  <DialogTitle className="text-lg sm:text-xl font-bold text-foreground break-words">
                     {selectedVoucherDetails.name}
                   </DialogTitle>
-                  <span className="font-mono text-xs text-muted-foreground">
+                  <span className="font-mono text-xs text-muted-foreground break-all">
                     Reference: {selectedVoucherDetails.reference}
                   </span>
                 </div>
@@ -1307,7 +1513,7 @@ Distribute directly to the authorized organization administrator.
               </div>
             </DialogHeader>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 my-4 p-4 rounded-xl bg-muted/30 border border-border text-xs">
+            <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-3 gap-3 my-4 p-3.5 sm:p-4 rounded-xl bg-muted/30 border border-border text-xs">
               <div>
                 <span className="text-muted-foreground">Masked Code</span>
                 <p className="font-mono font-bold text-foreground mt-0.5">{selectedVoucherDetails.codeMasked}</p>
@@ -1353,7 +1559,7 @@ Distribute directly to the authorized organization administrator.
                   No organizations have redeemed this voucher yet.
                 </p>
               ) : (
-                <div className="border border-border rounded-xl overflow-hidden max-h-60 overflow-y-auto">
+                <div className="border border-border rounded-xl overflow-x-auto max-h-60 overflow-y-auto">
                   <Table>
                     <TableHeader>
                       <TableRow className="border-border hover:bg-transparent text-[11px]">
@@ -1386,8 +1592,8 @@ Distribute directly to the authorized organization administrator.
               )}
             </div>
 
-            <DialogFooter className="pt-4 border-t border-border flex justify-between">
-              <div className="flex gap-2">
+            <DialogFooter className="pt-4 border-t border-border flex flex-col-reverse sm:flex-row sm:justify-between gap-2">
+              <div className="flex flex-wrap gap-2">
                 {selectedVoucherDetails.status === 'ACTIVE' && (
                   <Button
                     size="sm"

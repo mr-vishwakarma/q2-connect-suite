@@ -95,7 +95,7 @@ export default function AuditLogsView() {
             setActionFilter(e.target.value);
             setPage(1);
           }}
-          className="h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+          className="w-full sm:w-auto h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
         >
           <option value="ALL">All Actions</option>
           <option value="LOGIN">LOGIN</option>
@@ -107,9 +107,48 @@ export default function AuditLogsView() {
         </select>
       </div>
 
-      <Card className="border-border/60">
+      <Card className="border-border/60 overflow-hidden">
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          {/* Mobile Card View */}
+          <div className="md:hidden divide-y divide-border/50">
+            {isLoading ? (
+              <div className="p-4">
+                <InlineSkeletonList rows={5} />
+              </div>
+            ) : logs.length === 0 ? (
+              <div className="text-center py-10 px-4 text-sm text-muted-foreground">
+                No compliance audit records found.
+              </div>
+            ) : (
+              logs.map((log) => (
+                <div key={log._id} className="p-4 space-y-2 text-xs content-visibility-auto">
+                  <div className="flex items-start justify-between gap-2">
+                    <Badge variant="outline" className="font-mono text-[10px] shrink-0">
+                      {log.action}
+                    </Badge>
+                    <span className="text-muted-foreground font-mono text-[11px] text-right">
+                      {formatDateTimeSafe(log.timestamp || (log as { createdAt?: string }).createdAt)}
+                    </span>
+                  </div>
+                  <div>
+                    <div className="font-medium text-foreground">{log.actorName || 'System'}</div>
+                    {log.actorEmail && (
+                      <div className="text-[11px] text-muted-foreground font-mono break-all">
+                        {log.actorEmail}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground">
+                    <span className="font-medium text-foreground">Entity: {log.entityType}</span>
+                    <span className="font-mono">IP: {log.ipAddress || '127.0.0.1'}</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-secondary/40 text-muted-foreground text-xs uppercase border-b border-border/50">
                 <tr>
@@ -163,11 +202,11 @@ export default function AuditLogsView() {
 
           {/* Server-Side Pagination Controls */}
           {totalPages > 1 && (
-            <div className="p-4 border-t border-border/60 flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">
+            <div className="p-4 border-t border-border/60 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <span className="text-xs text-muted-foreground text-center sm:text-left">
                 Showing Page {page} of {totalPages} ({totalLogs} total events)
               </span>
-              <Pagination>
+              <Pagination className="w-auto mx-0">
                 <PaginationContent>
                   <PaginationItem>
                     <PaginationPrevious

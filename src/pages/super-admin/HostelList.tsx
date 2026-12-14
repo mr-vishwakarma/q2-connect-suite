@@ -206,14 +206,14 @@ export default function HostelList() {
           />
         </form>
 
-        <div className="flex items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
           <select
             value={genderFilter}
             onChange={(e) => {
               setGenderFilter(e.target.value);
               setCurrentPage(1);
             }}
-            className="h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+            className="w-full sm:w-auto h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
           >
             <option value="ALL">All Types</option>
             <option value="BOYS">Boys</option>
@@ -227,7 +227,7 @@ export default function HostelList() {
               setStatusFilter(e.target.value);
               setCurrentPage(1);
             }}
-            className="h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+            className="w-full sm:w-auto h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
           >
             <option value="ALL">All Status</option>
             <option value="ACTIVE">Active</option>
@@ -236,9 +236,117 @@ export default function HostelList() {
         </div>
       </div>
 
-      {/* Hostels Table */}
+      {/* Hostels Table & Mobile Cards */}
       <Card className="bg-card border-border overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile & Tablet Card View */}
+        <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:gap-4 md:p-4 divide-border/60">
+          {isLoading ? (
+            <div className="px-4 py-10 text-center text-muted-foreground">
+              <div className="inline-flex items-center gap-2 text-sm">
+                <RefreshCw className="w-4 h-4 animate-spin text-primary" />
+                Loading global hostel directory...
+              </div>
+            </div>
+          ) : filteredHostels.length === 0 ? (
+            <div className="px-4 py-10 text-center text-muted-foreground text-sm">
+              <AlertTriangle className="w-8 h-8 text-amber-500 mx-auto mb-2 opacity-60" />
+              No hostels found matching your criteria.
+            </div>
+          ) : (
+            filteredHostels.map((hostel) => {
+              const capacity = hostel.capacity || 0;
+              const occupied = hostel.occupiedCount || 0;
+              const occupancyPercent = capacity > 0 ? Math.min(100, Math.round((occupied / capacity) * 100)) : 0;
+              const orgName =
+                typeof hostel.organizationId === 'object' && hostel.organizationId !== null
+                  ? hostel.organizationId.name || 'Independent / Unlinked'
+                  : 'Independent / Unlinked';
+
+              return (
+                <div key={hostel._id || hostel.id} className="p-4 md:rounded-xl md:border md:border-border/60 md:bg-secondary/10 space-y-3 content-visibility-auto">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-foreground break-words">{hostel.name}</div>
+                      <div className="text-xs text-muted-foreground font-mono mt-0.5">
+                        Code: {hostel.code || 'N/A'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                      <Badge
+                        variant="outline"
+                        className={
+                          hostel.genderType === 'GIRLS'
+                            ? 'border-pink-500/30 text-pink-400 bg-pink-500/10'
+                            : hostel.genderType === 'BOYS'
+                            ? 'border-blue-500/30 text-blue-400 bg-blue-500/10'
+                            : 'border-purple-500/30 text-purple-400 bg-purple-500/10'
+                        }
+                      >
+                        {hostel.genderType || 'COED'}
+                      </Badge>
+                      <Badge
+                        variant="outline"
+                        className={
+                          hostel.status === 'ACTIVE'
+                            ? 'border-emerald-500/30 text-emerald-400 bg-emerald-500/10'
+                            : 'border-zinc-500/30 text-zinc-400 bg-zinc-500/10'
+                        }
+                      >
+                        {hostel.status || 'ACTIVE'}
+                      </Badge>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 text-xs text-foreground">
+                    <Building2 className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    <span className="font-medium break-words">{orgName}</span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-muted-foreground">
+                        {occupied} / {capacity} Beds
+                      </span>
+                      <span className="font-medium text-foreground">{occupancyPercent}%</span>
+                    </div>
+                    <div className="w-full bg-secondary h-2 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          occupancyPercent > 90
+                            ? 'bg-red-500'
+                            : occupancyPercent > 70
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
+                        }`}
+                        style={{ width: `${occupancyPercent}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {(hostel.address || hostel.contactPhone) && (
+                    <div className="text-xs space-y-1 pt-1 border-t border-border/40 text-muted-foreground">
+                      {hostel.address && (
+                        <div className="flex items-start gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span className="break-words">{hostel.address}</span>
+                        </div>
+                      )}
+                      {hostel.contactPhone && (
+                        <div className="flex items-center gap-1.5">
+                          <Phone className="w-3.5 h-3.5 shrink-0" />
+                          <span>{hostel.contactPhone}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table View */}
+        <div className="hidden lg:block overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="bg-secondary/40 border-b border-border text-xs uppercase text-muted-foreground font-semibold">
               <tr>
@@ -363,14 +471,15 @@ export default function HostelList() {
 
         {/* Pagination Bar */}
         {pagination.totalPages > 1 && (
-          <div className="px-5 py-4 border-t border-border flex items-center justify-between text-sm">
-            <span className="text-muted-foreground">
+          <div className="px-4 sm:px-5 py-4 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-3 text-sm">
+            <span className="text-muted-foreground text-center sm:text-left">
               Showing Page {currentPage} of {pagination.totalPages} ({pagination.total} total)
             </span>
             <div className="flex items-center gap-2">
               <Button
                 variant="outline"
                 size="sm"
+                className="min-h-[38px] sm:min-h-0"
                 disabled={currentPage <= 1}
                 onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
               >
@@ -379,6 +488,7 @@ export default function HostelList() {
               <Button
                 variant="outline"
                 size="sm"
+                className="min-h-[38px] sm:min-h-0"
                 disabled={currentPage >= pagination.totalPages}
                 onClick={() => setCurrentPage((prev) => Math.min(pagination.totalPages, prev + 1))}
               >

@@ -96,12 +96,12 @@ export function SuperAdminSidebar({
   return (
     <aside
       className={cn(
-        'h-screen bg-card border-r border-border flex flex-col transition-all duration-300 select-none z-30',
-        isCollapsed ? 'w-20' : 'w-64'
+        'h-dvh bg-card border-r border-border flex flex-col transition-all duration-300 select-none z-30',
+        onClose ? 'w-full' : isCollapsed ? 'w-20' : 'w-64'
       )}
     >
       {/* Header */}
-      <div className="p-5 flex items-center justify-between border-b border-border/50 relative">
+      <div className="p-4 sm:p-5 flex items-center justify-between border-b border-border/50 relative shrink-0">
         <Link to="/super-admin/dashboard" onClick={onClose} className="flex items-center gap-3">
           <img
             src="/hosteliq-logo.png"
@@ -121,8 +121,9 @@ export function SuperAdminSidebar({
         {/* Mobile close button */}
         {onClose && (
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors lg:hidden"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors lg:hidden -mr-1"
             aria-label="Close menu"
           >
             <X className="w-5 h-5" />
@@ -158,7 +159,7 @@ export function SuperAdminSidebar({
                   to={link.to}
                   onClick={onClose}
                   className={cn(
-                    'flex items-center px-3.5 py-2 rounded-xl transition-all duration-200 relative group text-xs font-medium',
+                    'flex items-center px-3.5 min-h-[44px] lg:min-h-[38px] py-2 rounded-xl transition-all duration-200 relative group text-sm lg:text-xs font-medium',
                     isCollapsed ? 'justify-center py-2.5' : 'gap-3',
                     isActive
                       ? 'bg-amber-500/20 text-amber-400 font-semibold border border-amber-500/30 shadow-sm'
@@ -180,16 +181,17 @@ export function SuperAdminSidebar({
       </nav>
 
       {/* Footer */}
-      <div className="p-3 border-t border-border/50">
+      <div className="p-3 border-t border-border/50 shrink-0">
         <button
+          type="button"
           onClick={handleLogout}
           className={cn(
-            'flex items-center w-full rounded-xl text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors p-3 active:scale-95',
+            'flex items-center w-full min-h-[44px] rounded-xl text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors p-3 active:scale-95',
             isCollapsed ? 'justify-center' : 'gap-3'
           )}
         >
           <LogOut className="w-4 h-4 shrink-0" />
-          {!isCollapsed && <span className="text-xs font-medium">Log out</span>}
+          {!isCollapsed && <span className="text-sm lg:text-xs font-medium">Log out</span>}
         </button>
       </div>
     </aside>
