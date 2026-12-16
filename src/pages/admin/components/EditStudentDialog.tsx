@@ -9,6 +9,9 @@ import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import React from 'react';
 
+import { StudentCustomResponsesViewer } from '@/components/registration/DynamicRegistrationRenderer';
+import type { CustomFileAttachment } from '@/services/api/registrationForm.service';
+
 export interface EditStudentFormState {
   name: string;
   room_no: string;
@@ -29,6 +32,17 @@ interface EditStudentDialogProps {
   setEditEndDate: (date: Date | undefined) => void;
   onSubmit: (e: React.FormEvent) => void;
   submitting: boolean;
+  studentId?: string;
+  registrationFormVersion?: number | null;
+  customFieldSnapshots?: Array<{
+    fieldId: string;
+    label: string;
+    type: string;
+    sectionTitle?: string;
+    value: unknown;
+    confidential?: boolean;
+  }>;
+  customFieldFiles?: CustomFileAttachment[];
 }
 
 export function EditStudentDialog({
@@ -41,7 +55,11 @@ export function EditStudentDialog({
   editEndDate,
   setEditEndDate,
   onSubmit,
-  submitting
+  submitting,
+  studentId,
+  registrationFormVersion,
+  customFieldSnapshots,
+  customFieldFiles,
 }: EditStudentDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -144,6 +162,16 @@ export function EditStudentDialog({
           <Button type="submit" className="w-full" disabled={submitting}>
             {submitting ? 'Updating...' : 'Save Changes'}
           </Button>
+          {studentId && ((customFieldSnapshots && customFieldSnapshots.length > 0) || (customFieldFiles && customFieldFiles.length > 0)) && (
+            <div className="pt-3 border-t border-border">
+              <StudentCustomResponsesViewer
+                studentId={studentId}
+                registrationFormVersion={registrationFormVersion}
+                snapshots={customFieldSnapshots}
+                files={customFieldFiles}
+              />
+            </div>
+          )}
         </form>
       </DialogContent>
     </Dialog>

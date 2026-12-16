@@ -665,6 +665,24 @@ export default function AdminSettings() {
                   </div>
                 </div>
               </div>
+
+              <div className="p-4 rounded-xl border border-primary/30 bg-primary/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs space-y-1">
+                  <p className="font-bold text-foreground">Dynamic Student Registration Form Builder</p>
+                  <p className="text-muted-foreground">
+                    Customize registration sections, custom admission fields, branch overrides, and Level 2 requests.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => navigate('/admin/registration-form')}
+                  className="gap-1.5 h-8 text-xs font-semibold shrink-0"
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>Open Form Builder</span>
+                </Button>
+              </div>
             </CardContent>
           </Card>
         </TabsContent>

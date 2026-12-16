@@ -39,7 +39,11 @@ export type FeatureKey =
   | 'notifications'
   | 'custom_branding'
   | 'api_access'
-  | 'biometric_integration';
+  | 'biometric_integration'
+  | 'registration_form_builder'
+  | 'registration_advanced_validation'
+  | 'registration_branch_overrides'
+  | 'registration_multi_file_upload';
 
 export enum HostelAmenity {
   WIFI = 'High-Speed Wi-Fi',
@@ -199,6 +203,8 @@ export interface PlanLimits {
   maxBeds?: number;
   maxStaff: number;
   storageGb?: number;
+  maxRegistrationCustomFields?: number;
+  maxRegistrationCustomSections?: number;
 }
 
 export interface SubscriptionPlan {

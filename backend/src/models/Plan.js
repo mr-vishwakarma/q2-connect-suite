@@ -15,6 +15,8 @@ const planSchema = new mongoose.Schema(
       maxBeds: { type: Number, default: 0 }, // 0 or null denotes unlimited beds
       maxStaff: { type: Number, default: 5 },
       storageGb: { type: Number, default: 5 },
+      maxRegistrationCustomFields: { type: Number, default: 10 }, // 0 denotes unlimited
+      maxRegistrationCustomSections: { type: Number, default: 3 }, // 0 denotes unlimited
     },
     includedFeatures: [{ type: String }],
     allowedBillingCycles: {

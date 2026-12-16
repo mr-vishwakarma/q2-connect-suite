@@ -21,6 +21,28 @@ export interface Student {
   student_code?: string | null;
   studentCode?: string | null;
   isActive?: boolean;
+  registrationFormId?: string | null;
+  registrationFormVersion?: number | null;
+  registrationBranchId?: string | null;
+  customFields?: Record<string, unknown>;
+  customFieldSnapshots?: Array<{
+    fieldId: string;
+    label: string;
+    type: string;
+    sectionId?: string;
+    sectionTitle?: string;
+    value: unknown;
+    confidential?: boolean;
+  }>;
+  customFieldFiles?: Array<{
+    fieldId: string;
+    fileId: string;
+    url: string;
+    name: string;
+    mimeType?: string;
+    size?: number;
+    uploadedAt?: string;
+  }>;
 }
 
 export interface StudentApiRecord {
@@ -45,6 +67,12 @@ export interface StudentApiRecord {
   studentCode?: string | null;
   isActive?: boolean;
   registrationStatus?: string;
+  registrationFormId?: string | null;
+  registrationFormVersion?: number | null;
+  registrationBranchId?: string | null;
+  customFields?: Record<string, unknown>;
+  customFieldSnapshots?: Student['customFieldSnapshots'];
+  customFieldFiles?: Student['customFieldFiles'];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -70,6 +98,16 @@ export interface StudentRegistrationPayload {
   securityDeposit?: number;
   paymentMode?: 'cash' | 'upi' | 'bank';
   notes?: string;
+  registrationFormVersion?: number;
+  customFields?: Record<string, unknown>;
+  customFieldFiles?: Array<{
+    fieldId: string;
+    fileId: string;
+    url: string;
+    name: string;
+    mimeType?: string;
+    size?: number;
+  }>;
 }
 
 export interface StudentAlert {

@@ -66,6 +66,13 @@ const UPLOAD_CATEGORIES = {
     folderPrefix: 'policies',
     ownerModel: 'HostelPolicyVersion',
   },
+  STUDENT_REGISTRATION_DOC: {
+    maxSizeBytes: 5 * 1024 * 1024, // 5 MB
+    allowedMimes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
+    allowedExtensions: ['.jpg', '.jpeg', '.png', '.webp', '.pdf'],
+    folderPrefix: 'student-registrations',
+    ownerModel: 'Student',
+  },
   GENERAL_MEDIA: {
     maxSizeBytes: 10 * 1024 * 1024, // 10 MB
     allowedMimes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],

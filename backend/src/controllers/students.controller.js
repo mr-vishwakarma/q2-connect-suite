@@ -9,6 +9,11 @@ const { addEmailJob } = require('../queues/queueManager');
 const studentService = require('../services/student.service');
 const { parsePagination, getPaginationMeta } = require('../utils/pagination');
 const { startSafeTransaction } = require('../utils/transaction');
+const {
+  resolveAndValidateStudentCustomSubmission,
+  markSubmittedCustomFieldsUsed,
+  redactConfidentialStudentFields,
+} = require('../services/registrationValidation.service');
 
 // @desc    Get all students (with optional hostel filter)
 // @route   GET /api/students
@@ -78,7 +83,7 @@ const getAllStudents = async (req, res) => {
          admin: s.user.admin
        };
        delete s.user;
-       return s;
+       return redactConfidentialStudentFields(s, req.user);
     });
 
     return res.status(200).json({
@@ -122,7 +127,7 @@ const getStudent = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Access denied' });
     }
 
-    return res.status(200).json({ success: true, data: student });
+    return res.status(200).json({ success: true, data: redactConfidentialStudentFields(student, req.user) });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -206,6 +211,15 @@ const createStudent = async (req, res) => {
     // SaaS subscription limits on student capacity removed per policy (unlimited residents)
 
     const resolvedBranchCode = hostelDoc ? hostelDoc.code : (hostel || 'Q2');
+
+    const dynamicCustom = await resolveAndValidateStudentCustomSubmission({
+      organizationId: orgId,
+      hostelId: hostelDoc?._id || null,
+      requestedFormVersion: req.body.registrationFormVersion,
+      rawCustomFields: req.body.customFields,
+      rawCustomFieldFiles: req.body.customFieldFiles,
+      actorUserId: req.user._id,
+    });
 
     // Generate secure single-use activation token for account setup
     const rawActivationToken = crypto.randomBytes(32).toString('hex');
@@ -319,6 +333,12 @@ const createStudent = async (req, res) => {
       validDate: resolvedValidDate,
       studentCode: finalStudentCode,
       welcomeEmailStatus: 'pending',
+      registrationFormId: dynamicCustom.registrationFormId,
+      registrationFormVersion: dynamicCustom.registrationFormVersion,
+      registrationBranchId: dynamicCustom.registrationBranchId,
+      customFields: dynamicCustom.customFields,
+      customFieldSnapshots: dynamicCustom.customFieldSnapshots,
+      customFieldFiles: dynamicCustom.customFieldFiles,
     }], sessionOpts);
     const student = students[0];
 
@@ -496,6 +516,10 @@ const createStudent = async (req, res) => {
 
     await tx.commit();
 
+    if (orgId && dynamicCustom.submittedFieldIds?.length > 0) {
+      await markSubmittedCustomFieldsUsed(orgId, dynamicCustom.submittedFieldIds);
+    }
+
     // Construct structured receipts payload for immediate download / presentation
     const receipts = initialFeePaid ? {
       feeReceipt: (fees > 0 && feeReceiptNo) ? {
@@ -569,7 +593,12 @@ const createStudent = async (req, res) => {
     if (error.code === 112 || (error.hasErrorLabel && error.hasErrorLabel('TransientTransactionError')) || (error.message && error.message.includes('WriteConflict'))) {
       return res.status(409).json({ success: false, message: 'Write conflict during concurrent registration. Room or user was concurrently modified.' });
     }
-    return res.status(error.status || 500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || error.status || 500).json({
+      success: false,
+      code: error.code,
+      message: error.message,
+      details: error.details,
+    });
   }
 };
 
@@ -738,10 +767,10 @@ const updateStudent = async (req, res) => {
       student._id,
       { $set: updateFields },
       session ? { new: true, runValidators: true, session } : { new: true, runValidators: true }
-    );
+    ).lean();
 
     await tx.commit();
-    return res.status(200).json({ success: true, data: updated });
+    return res.status(200).json({ success: true, data: redactConfidentialStudentFields(updated, req.user) });
   } catch (error) {
     await tx.abort();
     return res.status(500).json({ success: false, message: error.message });
@@ -1078,6 +1107,15 @@ const approveAndRegisterStudent = async (req, res) => {
     const Hostel = require('../models/Hostel');
     const hostelDoc = await withSession(Hostel.findOne({ organizationId: targetOrgId, code: finalHostel }));
 
+    const dynamicCustom = await resolveAndValidateStudentCustomSubmission({
+      organizationId: targetOrgId,
+      hostelId: hostelDoc?._id || null,
+      requestedFormVersion: req.body.registrationFormVersion,
+      rawCustomFields: req.body.customFields,
+      rawCustomFieldFiles: req.body.customFieldFiles,
+      actorUserId: req.user._id,
+    });
+
     // Update user properties
     user.name = finalName;
     user.email = finalEmail;
@@ -1137,6 +1175,12 @@ const approveAndRegisterStudent = async (req, res) => {
       student.validDate = validDate || null;
       if (!student.studentCode) student.studentCode = finalStudentCode;
       student.welcomeEmailStatus = 'pending';
+      student.registrationFormId = dynamicCustom.registrationFormId;
+      student.registrationFormVersion = dynamicCustom.registrationFormVersion;
+      student.registrationBranchId = dynamicCustom.registrationBranchId;
+      student.customFields = dynamicCustom.customFields;
+      student.customFieldSnapshots = dynamicCustom.customFieldSnapshots;
+      student.customFieldFiles = dynamicCustom.customFieldFiles;
       await student.save(session ? { session } : undefined);
     } else {
       const createdStudents = await Student.create([{
@@ -1156,6 +1200,12 @@ const approveAndRegisterStudent = async (req, res) => {
         validDate: validDate || null,
         studentCode: finalStudentCode,
         welcomeEmailStatus: 'pending',
+        registrationFormId: dynamicCustom.registrationFormId,
+        registrationFormVersion: dynamicCustom.registrationFormVersion,
+        registrationBranchId: dynamicCustom.registrationBranchId,
+        customFields: dynamicCustom.customFields,
+        customFieldSnapshots: dynamicCustom.customFieldSnapshots,
+        customFieldFiles: dynamicCustom.customFieldFiles,
       }], sessionOpts);
       student = createdStudents[0];
     }
@@ -1346,6 +1396,10 @@ const approveAndRegisterStudent = async (req, res) => {
 
     await tx.commit();
 
+    if (targetOrgId && dynamicCustom.submittedFieldIds?.length > 0) {
+      await markSubmittedCustomFieldsUsed(targetOrgId, dynamicCustom.submittedFieldIds);
+    }
+
     // Construct structured receipts payload for immediate download / presentation
     const receipts = initialFeePaid ? {
       feeReceipt: (fees && parseFloat(fees) > 0 && feeReceiptNo) ? {
@@ -1417,7 +1471,12 @@ const approveAndRegisterStudent = async (req, res) => {
     if (error.code === 11000) {
       return res.status(409).json({ success: false, message: 'A student or user with this email or username already exists' });
     }
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || error.status || 500).json({
+      success: false,
+      code: error.code,
+      message: error.message,
+      details: error.details,
+    });
   }
 };
 

@@ -1,0 +1,584 @@
+const mongoose = require('mongoose');
+const RegistrationForm = require('../models/RegistrationForm');
+const Hostel = require('../models/Hostel');
+const Student = require('../models/Student');
+const AuditLog = require('../models/AuditLog');
+const MediaMetadata = require('../models/MediaMetadata');
+const cacheService = require('../services/cache.service');
+const { logAuditAction } = require('../middleware/audit.middleware');
+const { getSignedPolicyAssetUrl } = require('../services/policyAssetStorage.service');
+const {
+  PROTECTED_SYSTEM_FIELDS,
+  SYSTEM_SECTIONS,
+  STANDARD_SECTION_TEMPLATES,
+  FIELD_LIBRARY_DEFINITIONS,
+  ensureInitialPublishedForm,
+} = require('../services/registrationTemplate.service');
+const {
+  getRegistrationEntitlement,
+  assertFormEntitlements,
+  countActiveCustomStats,
+} = require('../services/registrationEntitlement.service');
+const {
+  SAFE_UPLOAD_MIMES,
+  sanitizePlainText,
+  validateAndNormalizeFormDefinition,
+} = require('../services/registrationValidation.service');
+
+async function resolveVerifiedBranch(organizationId, rawHostelId, user, tenant) {
+  if (!rawHostelId || rawHostelId === 'org' || rawHostelId === 'null') return null;
+  if (!mongoose.Types.ObjectId.isValid(rawHostelId)) {
+    const err = new Error('Invalid branch/hostel identifier.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const hostel = await Hostel.findOne({ _id: rawHostelId, organizationId, isDeleted: { $ne: true } }).lean();
+  if (!hostel) {
+    const err = new Error('Requested branch was not found in your organization.');
+    err.statusCode = 404;
+    throw err;
+  }
+  const isSuperAdmin = user?.isSuperAdmin || user?.role === 'super_admin' || tenant?.isSuperAdmin;
+  const isOrgOwner = Boolean(user?.isPrimaryAdmin || tenant?.role === 'OWNER');
+  if (!isSuperAdmin && !isOrgOwner && user?.role !== 'student') {
+    const allowed = (Array.isArray(tenant?.hostelAccess) && tenant.hostelAccess.length > 0)
+      ? tenant.hostelAccess
+      : (user?.hostels || []);
+    const hasAll = allowed.includes('all');
+    const hasBranch =
+      hasAll ||
+      allowed.includes(hostel.code) ||
+      allowed.includes(String(hostel._id)) ||
+      (user?.activeHostelId && String(user.activeHostelId) === String(hostel._id));
+    if (!hasBranch) {
+      const err = new Error('Unauthorized branch access.');
+      err.statusCode = 403;
+      throw err;
+    }
+  }
+  return hostel;
+}
+
+function diffFormChanges(prevForm, nextNormalized) {
+  if (!prevForm) return [{ action: 'FORM_CREATED', description: 'Created registration form draft' }];
+  const events = [];
+  const prevSecMap = new Map((prevForm.sections || []).map((s) => [s.sectionId, s]));
+  for (const s of nextNormalized.sections) {
+    const oldS = prevSecMap.get(s.sectionId);
+    if (!oldS) {
+      events.push({ action: 'SECTION_ADDED', description: `Added section '${s.title}'` });
+    } else if (oldS.title !== s.title) {
+      events.push({ action: 'SECTION_RENAMED', description: `Renamed section '${oldS.title}' to '${s.title}'` });
+    }
+  }
+
+  const prevFldMap = new Map((prevForm.fields || []).map((f) => [f.fieldId, f]));
+  for (const f of nextNormalized.fields) {
+    const oldF = prevFldMap.get(f.fieldId);
+    if (!oldF) {
+      events.push({ action: 'FIELD_ADDED', description: `Added field '${f.label}' (${f.type})` });
+    } else {
+      if (!oldF.archived && f.archived) {
+        events.push({ action: 'FIELD_ARCHIVED', description: `Archived field '${f.label}'` });
+      }
+      if (Boolean(oldF.required) !== Boolean(f.required)) {
+        events.push({ action: 'REQUIRED_CHANGED', description: `Marked '${f.label}' as ${f.required ? 'required' : 'optional'}` });
+      } else if (
+        oldF.label !== f.label ||
+        oldF.sectionId !== f.sectionId ||
+        oldF.enabled !== f.enabled ||
+        JSON.stringify(oldF.validation || {}) !== JSON.stringify(f.validation || {}) ||
+        JSON.stringify(oldF.options || []) !== JSON.stringify(f.options || [])
+      ) {
+        events.push({ action: 'FIELD_EDITED', description: `Updated field '${f.label}'` });
+      }
+    }
+  }
+  return events;
+}
+
+async function resolveEffectivePublishedForm(organizationId, hostelId = null, actorUserId = null) {
+  const orgDefault = await ensureInitialPublishedForm(organizationId, null, actorUserId);
+
+  if (hostelId) {
+    const branchPublished = await RegistrationForm.findOne({
+      organizationId,
+      hostelId,
+      status: 'PUBLISHED',
+    }).lean();
+    if (branchPublished) {
+      return {
+        form: branchPublished,
+        source: 'BRANCH_OVERRIDE',
+        branchOverridden: true,
+      };
+    }
+  }
+
+  const plainOrg = typeof orgDefault?.toObject === 'function' ? orgDefault.toObject() : orgDefault;
+  return {
+    form: plainOrg,
+    source: 'ORGANIZATION_DEFAULT',
+    branchOverridden: false,
+  };
+}
+
+// GET /api/registration-forms/metadata
+const getFormMetadata = async (req, res) => {
+  try {
+    const orgId = req.tenant?.organizationId || req.organizationId;
+    const entitlement = await getRegistrationEntitlement(orgId);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        fieldLibrary: FIELD_LIBRARY_DEFINITIONS,
+        standardSectionTemplates: STANDARD_SECTION_TEMPLATES,
+        protectedSystemFields: PROTECTED_SYSTEM_FIELDS,
+        systemSections: SYSTEM_SECTIONS,
+        allowedUploadMimes: Array.from(SAFE_UPLOAD_MIMES),
+        entitlement,
+      },
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+// GET /api/registration-forms/effective
+const getEffectiveForm = async (req, res) => {
+  try {
+    const orgId = req.tenant?.organizationId || req.organizationId;
+    if (!orgId) {
+      return res.status(403).json({ success: false, message: 'Organization context required' });
+    }
+    const rawHostelId = req.query.hostelId || req.tenant?.hostelId || null;
+    const branchDoc = await resolveVerifiedBranch(orgId, rawHostelId, req.user, req.tenant);
+    const branchId = branchDoc?._id || null;
+
+    const cacheKey = cacheService.CACHE_KEYS.registrationForm(orgId, branchId);
+    const effective = await cacheService.getOrSet(cacheKey, 180, () =>
+      resolveEffectivePublishedForm(orgId, branchId, req.user._id)
+    );
+    const entitlement = await getRegistrationEntitlement(orgId);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        ...effective,
+        entitlement,
+      },
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+// GET /api/registration-forms/workspace
+const getBuilderWorkspace = async (req, res) => {
+  try {
+    const orgId = req.tenant?.organizationId || req.organizationId;
+    const rawHostelId = req.query.hostelId || null;
+    const branchDoc = await resolveVerifiedBranch(orgId, rawHostelId, req.user, req.tenant);
+    const targetHostelId = branchDoc?._id || null;
+
+    if (!targetHostelId) {
+      await ensureInitialPublishedForm(orgId, null, req.user._id);
+    }
+
+    const [draftForm, publishedForm, versions, entitlement, versionBreakdown, recentAudits] = await Promise.all([
+      RegistrationForm.findOne({ organizationId: orgId, hostelId: targetHostelId, status: 'DRAFT' }).lean(),
+      RegistrationForm.findOne({ organizationId: orgId, hostelId: targetHostelId, status: 'PUBLISHED' }).lean(),
+      RegistrationForm.find({
+        organizationId: orgId,
+        hostelId: targetHostelId,
+        status: { $in: ['PUBLISHED', 'ARCHIVED'] },
+      })
+        .sort({ version: -1 })
+        .limit(20)
+        .populate('publishedBy', 'name email')
+        .select('formName version status changeSummary publishedAt publishedBy updatedAt')
+        .lean(),
+      getRegistrationEntitlement(orgId),
+      Student.aggregate([
+        { $match: { organizationId: new mongoose.Types.ObjectId(orgId), isActive: { $ne: false } } },
+        { $group: { _id: { $ifNull: ['$registrationFormVersion', 0] }, count: { $sum: 1 } } },
+        { $sort: { _id: -1 } },
+      ]),
+      AuditLog.find({
+        organizationId: orgId,
+        entityType: { $in: ['RegistrationForm', 'CustomizationRequest'] },
+      })
+        .sort({ timestamp: -1, createdAt: -1 })
+        .limit(30)
+        .lean(),
+    ]);
+
+    let orgFallbackPublished = null;
+    if (targetHostelId && !publishedForm) {
+      orgFallbackPublished = await RegistrationForm.findOne({
+        organizationId: orgId,
+        hostelId: null,
+        status: 'PUBLISHED',
+      }).lean();
+    }
+
+    const activeBasis = draftForm || publishedForm || orgFallbackPublished;
+    const usage = activeBasis ? countActiveCustomStats(activeBasis.sections, activeBasis.fields) : { customSectionsCount: 0, customFieldsCount: 0 };
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        scope: targetHostelId ? 'BRANCH' : 'ORGANIZATION',
+        branch: branchDoc ? { _id: branchDoc._id, name: branchDoc.name, code: branchDoc.code } : null,
+        draftForm,
+        publishedForm,
+        inheritedOrgForm: orgFallbackPublished,
+        versions,
+        entitlement,
+        usage,
+        legacyVersionBreakdown: versionBreakdown.map((v) => ({
+          version: v._id === 0 ? 'Legacy (Pre-Builder)' : `v${v._id}`,
+          versionNumber: v._id,
+          studentCount: v.count,
+        })),
+        auditHistory: recentAudits,
+      },
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+// PUT /api/registration-forms/draft
+const saveDraftForm = async (req, res) => {
+  try {
+    const orgId = req.tenant?.organizationId || req.organizationId;
+    const { hostelId: rawHostelId, formName, sections, fields, settings, changeSummary } = req.body;
+    const branchDoc = await resolveVerifiedBranch(orgId, rawHostelId, req.user, req.tenant);
+    const targetHostelId = branchDoc?._id || null;
+    const scope = targetHostelId ? 'BRANCH' : 'ORGANIZATION';
+
+    if (!targetHostelId) {
+      await ensureInitialPublishedForm(orgId, null, req.user._id);
+    }
+
+    const [existingDraft, latestPublished] = await Promise.all([
+      RegistrationForm.findOne({ organizationId: orgId, hostelId: targetHostelId, status: 'DRAFT' }),
+      RegistrationForm.findOne({ organizationId: orgId, hostelId: targetHostelId, status: 'PUBLISHED' }).sort({ version: -1 }),
+    ]);
+
+    const referenceExisting = existingDraft || latestPublished;
+    const normalized = validateAndNormalizeFormDefinition({
+      sections,
+      fields,
+      existingForm: referenceExisting,
+    });
+
+    await assertFormEntitlements(orgId, {
+      scope,
+      sections: normalized.sections,
+      fields: normalized.fields,
+    });
+
+    const cleanName = sanitizePlainText(formName || referenceExisting?.formName || 'Student Registration Form', 140) || 'Student Registration Form';
+    const cleanSummary = sanitizePlainText(changeSummary || '', 400);
+    const nextSettings = {
+      allowBranchOverrides: settings?.allowBranchOverrides !== false,
+      requireGuardianInfo: settings?.requireGuardianInfo !== false,
+      showFeeSectionAtRegistration: settings?.showFeeSectionAtRegistration !== false,
+      legacyStudentMigrationNote: sanitizePlainText(settings?.legacyStudentMigrationNote || '', 500),
+    };
+
+    const changes = diffFormChanges(referenceExisting, normalized);
+
+    let savedDraft;
+    if (existingDraft) {
+      existingDraft.formName = cleanName;
+      existingDraft.sections = normalized.sections;
+      existingDraft.fields = normalized.fields;
+      existingDraft.settings = nextSettings;
+      existingDraft.changeSummary = cleanSummary;
+      existingDraft.updatedBy = req.user._id;
+      savedDraft = await existingDraft.save();
+    } else {
+      const nextVersion = latestPublished ? latestPublished.version + 1 : 1;
+      savedDraft = await RegistrationForm.create({
+        organizationId: orgId,
+        hostelId: targetHostelId,
+        scope,
+        formName: cleanName,
+        version: nextVersion,
+        status: 'DRAFT',
+        sections: normalized.sections,
+        fields: normalized.fields,
+        settings: nextSettings,
+        changeSummary: cleanSummary,
+        parentPublishedFormId: latestPublished?._id || null,
+        createdBy: req.user._id,
+        updatedBy: req.user._id,
+      });
+    }
+
+    // Log audit actions cleanly
+    for (const evt of changes.slice(0, 8)) {
+      await logAuditAction({
+        req,
+        action: evt.action,
+        entityType: 'RegistrationForm',
+        entityId: String(savedDraft._id),
+        description: evt.description,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Draft registration form saved.',
+      data: savedDraft,
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || 'DRAFT_SAVE_FAILED',
+      message: error.message,
+      details: error.details || undefined,
+    });
+  }
+};
+
+// POST /api/registration-forms/publish
+const publishForm = async (req, res) => {
+  try {
+    const orgId = req.tenant?.organizationId || req.organizationId;
+    const { hostelId: rawHostelId, formName, sections, fields, settings, changeSummary } = req.body;
+    const branchDoc = await resolveVerifiedBranch(orgId, rawHostelId, req.user, req.tenant);
+    const targetHostelId = branchDoc?._id || null;
+    const scope = targetHostelId ? 'BRANCH' : 'ORGANIZATION';
+
+    const [existingDraft, currentPublished] = await Promise.all([
+      RegistrationForm.findOne({ organizationId: orgId, hostelId: targetHostelId, status: 'DRAFT' }),
+      RegistrationForm.findOne({ organizationId: orgId, hostelId: targetHostelId, status: 'PUBLISHED' }).sort({ version: -1 }),
+    ]);
+
+    const sourceSections = sections || existingDraft?.sections || currentPublished?.sections;
+    const sourceFields = fields || existingDraft?.fields || currentPublished?.fields;
+    if (!sourceSections || !sourceFields) {
+      return res.status(400).json({ success: false, message: 'No form structure found to publish.' });
+    }
+
+    const referenceExisting = existingDraft || currentPublished;
+    const normalized = validateAndNormalizeFormDefinition({
+      sections: sourceSections,
+      fields: sourceFields,
+      existingForm: referenceExisting,
+    });
+
+    await assertFormEntitlements(orgId, {
+      scope,
+      sections: normalized.sections,
+      fields: normalized.fields,
+    });
+
+    const latestVersionDoc = await RegistrationForm.findOne({
+      organizationId: orgId,
+      hostelId: targetHostelId,
+      status: { $in: ['PUBLISHED', 'ARCHIVED'] },
+    })
+      .sort({ version: -1 })
+      .select('version')
+      .lean();
+
+    const newVersionNumber = (latestVersionDoc?.version || 0) + 1;
+    const cleanName = sanitizePlainText(formName || existingDraft?.formName || currentPublished?.formName || 'Student Registration Form', 140);
+    const cleanSummary = sanitizePlainText(changeSummary || existingDraft?.changeSummary || `Published version ${newVersionNumber}`, 400);
+    const nextSettings = {
+      allowBranchOverrides: (settings ?? existingDraft?.settings)?.allowBranchOverrides !== false,
+      requireGuardianInfo: (settings ?? existingDraft?.settings)?.requireGuardianInfo !== false,
+      showFeeSectionAtRegistration: (settings ?? existingDraft?.settings)?.showFeeSectionAtRegistration !== false,
+      legacyStudentMigrationNote: sanitizePlainText((settings ?? existingDraft?.settings)?.legacyStudentMigrationNote || '', 500),
+    };
+
+    // Archive currently published version without modifying historical content
+    if (currentPublished) {
+      await RegistrationForm.updateOne(
+        { _id: currentPublished._id, status: 'PUBLISHED' },
+        { $set: { status: 'ARCHIVED' } }
+      );
+    }
+
+    // Create new immutable published version
+    const publishedDoc = await RegistrationForm.create({
+      organizationId: orgId,
+      hostelId: targetHostelId,
+      scope,
+      formName: cleanName,
+      version: newVersionNumber,
+      status: 'PUBLISHED',
+      sections: normalized.sections,
+      fields: normalized.fields,
+      settings: nextSettings,
+      changeSummary: cleanSummary,
+      parentPublishedFormId: currentPublished?._id || null,
+      createdBy: req.user._id,
+      updatedBy: req.user._id,
+      publishedBy: req.user._id,
+      publishedAt: new Date(),
+    });
+
+    // Clear active draft once promoted so next edit forks cleanly from published version
+    if (existingDraft) {
+      await RegistrationForm.deleteOne({ _id: existingDraft._id });
+    }
+
+    // Invalidate effective form caches across org and branch
+    const keysToInvalidate = [cacheService.CACHE_KEYS.registrationForm(orgId, null)];
+    if (targetHostelId) {
+      keysToInvalidate.push(cacheService.CACHE_KEYS.registrationForm(orgId, targetHostelId));
+    } else {
+      const orgBranches = await Hostel.find({ organizationId: orgId }).select('_id').lean();
+      for (const b of orgBranches) {
+        keysToInvalidate.push(cacheService.CACHE_KEYS.registrationForm(orgId, b._id));
+      }
+    }
+    await cacheService.invalidateKeys(keysToInvalidate);
+
+    await logAuditAction({
+      req,
+      action: 'FORM_PUBLISHED',
+      entityType: 'RegistrationForm',
+      entityId: String(publishedDoc._id),
+      description: `Published ${scope === 'BRANCH' ? `branch '${branchDoc?.name}'` : 'organization'} registration form v${newVersionNumber}: ${cleanSummary}`,
+      oldValue: currentPublished ? { version: currentPublished.version } : null,
+      newValue: { version: newVersionNumber, formId: String(publishedDoc._id) },
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `Published registration form Version ${newVersionNumber}.`,
+      data: publishedDoc,
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || 'FORM_PUBLISH_FAILED',
+      message: error.message,
+      details: error.details || undefined,
+    });
+  }
+};
+
+// POST /api/registration-forms/branch-override/reset
+const resetBranchOverride = async (req, res) => {
+  try {
+    const orgId = req.tenant?.organizationId || req.organizationId;
+    const rawHostelId = req.body.hostelId || req.query.hostelId;
+    const branchDoc = await resolveVerifiedBranch(orgId, rawHostelId, req.user, req.tenant);
+    if (!branchDoc) {
+      return res.status(400).json({ success: false, message: 'hostelId is required to reset a branch override.' });
+    }
+
+    await RegistrationForm.deleteOne({ organizationId: orgId, hostelId: branchDoc._id, status: 'DRAFT' });
+    await RegistrationForm.updateMany(
+      { organizationId: orgId, hostelId: branchDoc._id, status: 'PUBLISHED' },
+      { $set: { status: 'ARCHIVED' } }
+    );
+    await cacheService.invalidateKeys(cacheService.CACHE_KEYS.registrationForm(orgId, branchDoc._id));
+
+    await logAuditAction({
+      req,
+      action: 'FORM_BRANCH_OVERRIDE_RESET',
+      entityType: 'RegistrationForm',
+      entityId: String(branchDoc._id),
+      description: `Reset branch '${branchDoc.name}' registration form to inherit Organization Default.`,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `Branch '${branchDoc.name}' now inherits the Organization Default registration form.`,
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+// GET /api/registration-forms/versions/:versionId
+const getFormVersionById = async (req, res) => {
+  try {
+    const orgId = req.tenant?.organizationId || req.organizationId;
+    const form = await RegistrationForm.findOne({ _id: req.params.versionId, organizationId: orgId })
+      .populate('publishedBy', 'name email')
+      .lean();
+    if (!form) {
+      return res.status(404).json({ success: false, message: 'Form version not found.' });
+    }
+    return res.status(200).json({ success: true, data: form });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// GET /api/registration-forms/signed-file/:studentId/:fileId
+const viewStudentCustomFile = async (req, res) => {
+  try {
+    const { studentId, fileId } = req.params;
+    const orgId = req.tenant?.organizationId || req.organizationId;
+    const isSuperAdmin = req.user.isSuperAdmin || req.user.role === 'super_admin' || req.tenant?.isSuperAdmin;
+
+    const query = { _id: studentId };
+    if (!isSuperAdmin && orgId) {
+      query.organizationId = orgId;
+    }
+
+    const student = await Student.findOne(query)
+      .select('userId organizationId customFieldFiles')
+      .lean();
+    if (!student) {
+      return res.status(404).json({ success: false, message: 'Student record not found' });
+    }
+
+    if (req.user.role === 'student' && String(student.userId) !== String(req.user._id)) {
+      return res.status(403).json({ success: false, message: 'Access denied to another student file' });
+    }
+
+    const fileEntry = (student.customFieldFiles || []).find((f) => f.fileId === fileId);
+    const mediaDoc = await MediaMetadata.findOne({
+      organizationId: student.organizationId,
+      fileId,
+      status: { $ne: 'DELETED' },
+    }).lean();
+
+    const targetRef = fileEntry || mediaDoc;
+    if (!targetRef) {
+      return res.status(404).json({ success: false, message: 'Registration document file not found' });
+    }
+
+    const signedUrl = getSignedPolicyAssetUrl(targetRef, 300) || targetRef.url;
+    if (!signedUrl) {
+      return res.status(404).json({ success: false, message: 'File URL unavailable' });
+    }
+
+    if (req.query.format === 'json') {
+      return res.status(200).json({
+        success: true,
+        url: signedUrl,
+        fileName: targetRef.fileName || targetRef.name || 'document',
+        mimeType: targetRef.mimeType,
+      });
+    }
+    return res.redirect(302, signedUrl);
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+module.exports = {
+  getFormMetadata,
+  getEffectiveForm,
+  getBuilderWorkspace,
+  saveDraftForm,
+  publishForm,
+  resetBranchOverride,
+  getFormVersionById,
+  viewStudentCustomFile,
+  resolveEffectivePublishedForm,
+};

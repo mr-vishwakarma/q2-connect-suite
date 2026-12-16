@@ -43,6 +43,8 @@ const adminManagementRoutes = require('./routes/adminManagement.routes');
 const receiptRoutes = require('./routes/receipt.routes');
 const policiesRoutes = require('./routes/policies.routes');
 const studentDocumentsRoutes = require('./routes/studentDocuments.routes');
+const registrationFormRoutes = require('./routes/registrationForm.routes');
+const customizationRequestRoutes = require('./routes/customizationRequest.routes');
 const enquiryRoutes = require('./routes/enquiry.routes');
 const { verifyPolicyGate } = require('./middleware/policyGate.middleware');
 const { superAdminVoucherRoutes, checkoutVoucherRoutes } = require('./routes/voucher.routes');
@@ -130,6 +132,8 @@ app.use('/api/student/documents', studentDocumentsRoutes);
 // Mandatory Student Policy Acceptance Gate: Blocks protected student endpoints when policy acceptance is pending
 app.use('/api', verifyPolicyGate);
 app.use('/api/students', studentsRoutes);
+app.use('/api/registration-forms', registrationFormRoutes);
+app.use('/api/customization-requests', customizationRequestRoutes);
 app.use('/api/rooms', roomsRoutes);
 app.use('/api/fees', feesRoutes);
 app.use('/api/attendance', attendanceRoutes);

@@ -60,6 +60,10 @@ const STANDARD_FEATURE_OPTIONS: { key: string; label: string }[] = [
   { key: 'complaints', label: 'Complaints & Suggestions' },
   { key: 'reports', label: 'Financial & Occupancy Reports' },
   { key: 'student_help_assistant', label: 'Student Help Assistant' },
+  { key: 'registration_form_builder', label: 'Dynamic Student Registration Builder' },
+  { key: 'registration_advanced_validation', label: 'Registration Advanced Field Validation' },
+  { key: 'registration_branch_overrides', label: 'Branch-Level Registration Overrides' },
+  { key: 'registration_multi_file_upload', label: 'Registration Multi-File Document Upload' },
   { key: 'advanced_analytics', label: 'Advanced Analytics & AI' },
   { key: 'custom_branding', label: 'White-label & Custom Branding' },
   { key: 'biometric_integration', label: 'Biometric Attendance Hardware' },
@@ -101,6 +105,8 @@ export default function PlanManagement() {
     maxBeds: 0,
     maxStaff: 5,
     storageGb: 5,
+    maxRegistrationCustomFields: 10,
+    maxRegistrationCustomSections: 3,
     includedFeatures: [] as string[],
   });
 
@@ -181,6 +187,8 @@ export default function PlanManagement() {
       maxBeds: 0,
       maxStaff: 5,
       storageGb: 5,
+      maxRegistrationCustomFields: 10,
+      maxRegistrationCustomSections: 3,
       includedFeatures: [
         'student_management',
         'room_management',
@@ -220,6 +228,8 @@ export default function PlanManagement() {
       maxBeds: plan.limits?.maxBeds ?? 0,
       maxStaff: plan.limits?.maxStaff ?? 5,
       storageGb: plan.limits?.storageGb ?? 5,
+      maxRegistrationCustomFields: plan.limits?.maxRegistrationCustomFields ?? 10,
+      maxRegistrationCustomSections: plan.limits?.maxRegistrationCustomSections ?? 3,
       includedFeatures: plan.includedFeatures || [],
     });
   };
@@ -278,6 +288,8 @@ export default function PlanManagement() {
           maxBeds: Number(formData.maxBeds || 0),
           maxStaff: Number(formData.maxStaff),
           storageGb: Number(formData.storageGb),
+          maxRegistrationCustomFields: Number(formData.maxRegistrationCustomFields ?? 10),
+          maxRegistrationCustomSections: Number(formData.maxRegistrationCustomSections ?? 3),
         },
         includedFeatures: formData.includedFeatures as SubscriptionPlan['includedFeatures'],
       };
@@ -821,6 +833,26 @@ export default function PlanManagement() {
                     min="0"
                     value={formData.storageGb}
                     onChange={(e) => setFormData({ ...formData, storageGb: Number(e.target.value) })}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="text-[11px] text-muted-foreground block">Max Reg. Fields</span>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={formData.maxRegistrationCustomFields}
+                    onChange={(e) => setFormData({ ...formData, maxRegistrationCustomFields: Number(e.target.value) })}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="text-[11px] text-muted-foreground block">Max Reg. Sections</span>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={formData.maxRegistrationCustomSections}
+                    onChange={(e) => setFormData({ ...formData, maxRegistrationCustomSections: Number(e.target.value) })}
                     className="h-8 text-xs"
                   />
                 </div>

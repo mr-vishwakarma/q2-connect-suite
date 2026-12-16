@@ -17,6 +17,7 @@ export type UploadCategory =
   | 'FEE_RECEIPT'
   | 'ORGANIZATION_LOGO'
   | 'ORGANIZATION_AADHAAR'
+  | 'STUDENT_REGISTRATION_DOC'
   | 'GENERAL_MEDIA';
 
 export interface UploadOptions {
@@ -46,6 +47,7 @@ export async function uploadMedia(file: File, options: UploadOptions): Promise<U
     FEE_RECEIPT: 5 * 1024 * 1024,
     ORGANIZATION_LOGO: 2 * 1024 * 1024,
     ORGANIZATION_AADHAAR: 5 * 1024 * 1024,
+    STUDENT_REGISTRATION_DOC: 5 * 1024 * 1024,
     GENERAL_MEDIA: 10 * 1024 * 1024,
   };
 

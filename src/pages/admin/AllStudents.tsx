@@ -74,6 +74,23 @@ interface Student {
   username: string;
   email?: string;
   created_at: string;
+  registrationFormVersion?: number | null;
+  customFieldSnapshots?: Array<{
+    fieldId: string;
+    label: string;
+    type: string;
+    sectionTitle?: string;
+    value: unknown;
+    confidential?: boolean;
+  }>;
+  customFieldFiles?: Array<{
+    fieldId: string;
+    fileId: string;
+    url: string;
+    name: string;
+    mimeType?: string;
+    size?: number;
+  }>;
 }
 
 interface PendingApplicant {
@@ -90,12 +107,12 @@ interface PendingApplicant {
 // Helper function to get status based on valid_date
 function getStudentStatus(validDate: string | null): { label: string; type: 'expired' | 'warning' | 'active' } {
   if (!validDate) return { label: 'N/A', type: 'active' };
-  
+
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const valid = parseISO(validDate);
   const daysLeft = differenceInDays(valid, today);
-  
+
   if (daysLeft < 0) {
     return { label: 'Expired', type: 'expired' };
   } else if (daysLeft <= 5) {
@@ -158,9 +175,9 @@ export default function AllStudents() {
     try {
       setIsLoading(true);
       setFetchError(null);
-      const response = await api.get('/students', { 
-        params: { 
-          hostel: selectedHostel, 
+      const response = await api.get('/students', {
+        params: {
+          hostel: selectedHostel,
           search: debouncedSearch,
           page: currentPage,
           limit: 20,
@@ -183,6 +200,9 @@ export default function AllStudents() {
             username: s.username || '',
             email: s.email || (typeof s.userId === 'object' && s.userId !== null ? s.userId.email : '') || '',
             created_at: s.createdAt || '',
+            registrationFormVersion: s.registrationFormVersion ?? null,
+            customFieldSnapshots: s.customFieldSnapshots || [],
+            customFieldFiles: s.customFieldFiles || [],
           }));
         setStudents(mapped);
         setTotalPages(response.data.totalPages || 1);
@@ -402,7 +422,7 @@ export default function AllStudents() {
           className={cn(
             "px-4 py-2 text-xs font-bold rounded-xl transition-all flex items-center gap-2 relative",
             activeTab === 'pending'
-              ? "bg-amber-500 text-white shadow-sm"
+              ? "bg-primary text-primary-foreground shadow-sm"
               : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
           )}
         >
@@ -411,7 +431,7 @@ export default function AllStudents() {
           {pendingRegistrations.length > 0 && (
             <span className={cn(
               "px-1.5 py-0.2 rounded-full text-[10px] font-extrabold",
-              activeTab === 'pending' ? "bg-white text-amber-600" : "bg-amber-500 text-white"
+              activeTab === 'pending' ? "bg-white/20 text-white" : "bg-primary/20 text-primary"
             )}>
               {pendingRegistrations.length}
             </span>
@@ -589,221 +609,221 @@ export default function AllStudents() {
           ) : (
             <>
               {/* Mobile Card View */}
-          <div className="block md:hidden space-y-3">
-            {filteredStudents.length === 0 ? (
-              <Card className="bg-card border-border">
-                <CardContent className="py-12 text-center">
-                  <Users className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-                  <p className="text-muted-foreground">
-                    {searchQuery ? 'No students match your search' : `No students found in ${selectedHostel}`}
-                  </p>
-                </CardContent>
-              </Card>
-            ) : (
-              filteredStudents.map((student) => {
-                const status = getStudentStatus(student.valid_date);
-                return (
-                  <Card key={student.id} className="bg-card border-border content-visibility-card">
-                    <CardContent className="p-4 space-y-3">
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <p className="font-semibold text-foreground text-base">{student.name}</p>
-                          <p className="text-xs text-muted-foreground font-mono">@{student.username || '-'}</p>
-                        </div>
-                        <Badge variant="outline" className="text-primary border-primary/30 font-bold">
-                          {student.room_no || 'N/A'}
-                        </Badge>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-sm">
-                        <div>
-                          <p className="text-muted-foreground text-xs">Phone</p>
-                          <p className="text-foreground">{student.phone || '-'}</p>
-                        </div>
-                        <div>
-                          <p className="text-muted-foreground text-xs">Fees</p>
-                          <p className="text-foreground font-semibold">{student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : '-'}</p>
-                        </div>
-                        <div>
-                          <p className="text-muted-foreground text-xs">Start Date</p>
-                          <p className="text-foreground text-xs font-mono">{formatDateDMY(student.start_date)}</p>
-                        </div>
-                        <div>
-                          <p className="text-muted-foreground text-xs">End Date</p>
-                          <p className="text-foreground text-xs font-mono">{formatDateDMY(student.valid_date)}</p>
-                        </div>
-                        <div className="col-span-2">
-                          <p className="text-muted-foreground text-xs mb-1">Status</p>
-                          <span className={cn(
-                            "px-2.5 py-0.5 rounded-full text-xs font-semibold inline-block",
-                            status.type === 'expired' && "bg-destructive/15 text-destructive border border-destructive/30",
-                            status.type === 'warning' && "bg-orange-500/15 text-orange-500 border border-orange-500/30",
-                            status.type === 'active' && "bg-primary/15 text-primary border border-primary/30"
-                          )}>{status.label}</span>
-                        </div>
-                      </div>
-
-                      {/* Mobile Action Buttons Bar */}
-                      <div className="flex items-center gap-2 pt-2.5 border-t border-border/50">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={resendingId === student.id}
-                          onClick={() => handleResendInvite(student.id, student.email || student.username)}
-                          className="flex-1 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10 h-8 px-2 text-xs flex items-center justify-center gap-1.5 rounded-lg"
-                          title="Send Welcome / Activation Email"
-                        >
-                          <Mail className={cn("w-3.5 h-3.5", resendingId === student.id && "animate-spin")} />
-                          <span>{resendingId === student.id ? 'Sending...' : 'Invite'}</span>
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => openEditDialog(student)}
-                          className="flex-1 border-blue-500/30 text-blue-400 hover:bg-blue-500/10 h-8 px-2 text-xs flex items-center justify-center gap-1.5 rounded-lg"
-                          title="Edit Student"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          <span>Edit</span>
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => deleteStudent(student.id)}
-                          className="flex-1 border-red-500/30 text-red-400 hover:bg-red-500/10 h-8 px-2 text-xs flex items-center justify-center gap-1.5 rounded-lg"
-                          title="Delete Student"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete</span>
-                        </Button>
-                      </div>
+              <div className="block md:hidden space-y-3">
+                {filteredStudents.length === 0 ? (
+                  <Card className="bg-card border-border">
+                    <CardContent className="py-12 text-center">
+                      <Users className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+                      <p className="text-muted-foreground">
+                        {searchQuery ? 'No students match your search' : `No students found in ${selectedHostel}`}
+                      </p>
                     </CardContent>
                   </Card>
-                );
-              })
-            )}
-          </div>
-
-          {/* Desktop Table View */}
-          <Card className="bg-card border-border overflow-hidden hidden md:block">
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow className="border-border hover:bg-secondary/50">
-                    <TableHead className="text-foreground font-bold">Name</TableHead>
-                    <TableHead className="text-foreground font-bold">User ID</TableHead>
-                    <TableHead className="text-foreground font-bold hidden lg:table-cell">Phone</TableHead>
-                    <TableHead className="text-foreground font-bold">Room</TableHead>
-                    <TableHead className="text-foreground font-bold">Fees</TableHead>
-                    <TableHead className="text-foreground font-bold hidden lg:table-cell">Start Date</TableHead>
-                    <TableHead className="text-foreground font-bold">End Date</TableHead>
-                    <TableHead className="text-foreground font-bold">Status</TableHead>
-                    <TableHead className="text-foreground font-bold">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredStudents.map((student) => {
+                ) : (
+                  filteredStudents.map((student) => {
                     const status = getStudentStatus(student.valid_date);
                     return (
-                      <TableRow key={student.id} className="border-border hover:bg-secondary/30 content-visibility-auto">
-                        <TableCell className="font-semibold text-foreground">{student.name}</TableCell>
-                        <TableCell className="text-foreground font-medium">{student.username || '-'}</TableCell>
-                        <TableCell className="text-foreground font-medium hidden lg:table-cell">{student.phone || '-'}</TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="text-primary border-primary/30 font-bold">
-                            {student.room_no || 'N/A'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-foreground font-semibold">
-                          {student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : '-'}
-                        </TableCell>
-                        <TableCell className="text-foreground font-medium font-mono hidden lg:table-cell">
-                          {formatDateDMY(student.start_date)}
-                        </TableCell>
-                        <TableCell className="text-foreground font-medium font-mono">
-                          {formatDateDMY(student.valid_date)}
-                        </TableCell>
-                        <TableCell>
-                          <span className={cn(
-                            "px-2.5 py-1 rounded-full text-xs font-semibold inline-block",
-                            status.type === 'expired' && "bg-destructive/15 text-destructive border border-destructive/30",
-                            status.type === 'warning' && "bg-orange-500/15 text-orange-500 border border-orange-500/30",
-                            status.type === 'active' && "bg-primary/15 text-primary border border-primary/30"
-                          )}>
-                            {status.label}
-                          </span>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex gap-1.5 flex-wrap">
+                      <Card key={student.id} className="bg-card border-border content-visibility-card">
+                        <CardContent className="p-4 space-y-3">
+                          <div className="flex items-start justify-between">
+                            <div>
+                              <p className="font-semibold text-foreground text-base">{student.name}</p>
+                              <p className="text-xs text-muted-foreground font-mono">@{student.username || '-'}</p>
+                            </div>
+                            <Badge variant="outline" className="text-primary border-primary/30 font-bold">
+                              {student.room_no || 'N/A'}
+                            </Badge>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-sm">
+                            <div>
+                              <p className="text-muted-foreground text-xs">Phone</p>
+                              <p className="text-foreground">{student.phone || '-'}</p>
+                            </div>
+                            <div>
+                              <p className="text-muted-foreground text-xs">Fees</p>
+                              <p className="text-foreground font-semibold">{student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : '-'}</p>
+                            </div>
+                            <div>
+                              <p className="text-muted-foreground text-xs">Start Date</p>
+                              <p className="text-foreground text-xs font-mono">{formatDateDMY(student.start_date)}</p>
+                            </div>
+                            <div>
+                              <p className="text-muted-foreground text-xs">End Date</p>
+                              <p className="text-foreground text-xs font-mono">{formatDateDMY(student.valid_date)}</p>
+                            </div>
+                            <div className="col-span-2">
+                              <p className="text-muted-foreground text-xs mb-1">Status</p>
+                              <span className={cn(
+                                "px-2.5 py-0.5 rounded-full text-xs font-semibold inline-block",
+                                status.type === 'expired' && "bg-destructive/15 text-destructive border border-destructive/30",
+                                status.type === 'warning' && "bg-orange-500/15 text-orange-500 border border-orange-500/30",
+                                status.type === 'active' && "bg-primary/15 text-primary border border-primary/30"
+                              )}>{status.label}</span>
+                            </div>
+                          </div>
+
+                          {/* Mobile Action Buttons Bar */}
+                          <div className="flex items-center gap-2 pt-2.5 border-t border-border/50">
                             <Button
                               size="sm"
                               variant="outline"
                               disabled={resendingId === student.id}
                               onClick={() => handleResendInvite(student.id, student.email || student.username)}
-                              className="border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10 h-8 px-2"
-                              title="Resend Welcome / Activation Email"
+                              className="flex-1 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10 h-8 px-2 text-xs flex items-center justify-center gap-1.5 rounded-lg"
+                              title="Send Welcome / Activation Email"
                             >
-                              <Mail className="w-3.5 h-3.5 mr-1" />
-                              {resendingId === student.id ? 'Sending...' : 'Invite'}
+                              <Mail className={cn("w-3.5 h-3.5", resendingId === student.id && "animate-spin")} />
+                              <span>{resendingId === student.id ? 'Sending...' : 'Invite'}</span>
                             </Button>
                             <Button
                               size="sm"
                               variant="outline"
                               onClick={() => openEditDialog(student)}
-                              className="border-blue-500/30 text-blue-400 hover:bg-blue-500/10 h-8 px-2"
+                              className="flex-1 border-blue-500/30 text-blue-400 hover:bg-blue-500/10 h-8 px-2 text-xs flex items-center justify-center gap-1.5 rounded-lg"
+                              title="Edit Student"
                             >
-                              <Pencil className="w-3.5 h-3.5 mr-1" /> Edit
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>Edit</span>
                             </Button>
                             <Button
                               size="sm"
                               variant="outline"
                               onClick={() => deleteStudent(student.id)}
-                              className="border-red-500/30 text-red-400 hover:bg-red-500/10 h-8 px-2"
+                              className="flex-1 border-red-500/30 text-red-400 hover:bg-red-500/10 h-8 px-2 text-xs flex items-center justify-center gap-1.5 rounded-lg"
+                              title="Delete Student"
                             >
-                              <Trash2 className="w-3.5 h-3.5 mr-1" /> Delete
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete</span>
                             </Button>
                           </div>
-                        </TableCell>
-                      </TableRow>
+                        </CardContent>
+                      </Card>
                     );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                  })
+                )}
+              </div>
 
-            {filteredStudents.length === 0 && (
-              <CardContent className="py-12 text-center">
-                <Users className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-                <p className="text-muted-foreground">
-                  {searchQuery ? 'No students match your search' : `No students found in ${selectedHostel}`}
-                </p>
-              </CardContent>
-            )}
-          </Card>
+              {/* Desktop Table View */}
+              <Card className="bg-card border-border overflow-hidden hidden md:block">
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="border-border hover:bg-secondary/50">
+                        <TableHead className="text-foreground font-bold">Name</TableHead>
+                        <TableHead className="text-foreground font-bold">User ID</TableHead>
+                        <TableHead className="text-foreground font-bold hidden lg:table-cell">Phone</TableHead>
+                        <TableHead className="text-foreground font-bold">Room</TableHead>
+                        <TableHead className="text-foreground font-bold">Fees</TableHead>
+                        <TableHead className="text-foreground font-bold hidden lg:table-cell">Start Date</TableHead>
+                        <TableHead className="text-foreground font-bold">End Date</TableHead>
+                        <TableHead className="text-foreground font-bold">Status</TableHead>
+                        <TableHead className="text-foreground font-bold">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredStudents.map((student) => {
+                        const status = getStudentStatus(student.valid_date);
+                        return (
+                          <TableRow key={student.id} className="border-border hover:bg-secondary/30 content-visibility-auto">
+                            <TableCell className="font-semibold text-foreground">{student.name}</TableCell>
+                            <TableCell className="text-foreground font-medium">{student.username || '-'}</TableCell>
+                            <TableCell className="text-foreground font-medium hidden lg:table-cell">{student.phone || '-'}</TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className="text-primary border-primary/30 font-bold">
+                                {student.room_no || 'N/A'}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-foreground font-semibold">
+                              {student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : '-'}
+                            </TableCell>
+                            <TableCell className="text-foreground font-medium font-mono hidden lg:table-cell">
+                              {formatDateDMY(student.start_date)}
+                            </TableCell>
+                            <TableCell className="text-foreground font-medium font-mono">
+                              {formatDateDMY(student.valid_date)}
+                            </TableCell>
+                            <TableCell>
+                              <span className={cn(
+                                "px-2.5 py-1 rounded-full text-xs font-semibold inline-block",
+                                status.type === 'expired' && "bg-destructive/15 text-destructive border border-destructive/30",
+                                status.type === 'warning' && "bg-orange-500/15 text-orange-500 border border-orange-500/30",
+                                status.type === 'active' && "bg-primary/15 text-primary border border-primary/30"
+                              )}>
+                                {status.label}
+                              </span>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex gap-1.5 flex-wrap">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={resendingId === student.id}
+                                  onClick={() => handleResendInvite(student.id, student.email || student.username)}
+                                  className="border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10 h-8 px-2"
+                                  title="Resend Welcome / Activation Email"
+                                >
+                                  <Mail className="w-3.5 h-3.5 mr-1" />
+                                  {resendingId === student.id ? 'Sending...' : 'Invite'}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => openEditDialog(student)}
+                                  className="border-blue-500/30 text-blue-400 hover:bg-blue-500/10 h-8 px-2"
+                                >
+                                  <Pencil className="w-3.5 h-3.5 mr-1" /> Edit
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => deleteStudent(student.id)}
+                                  className="border-red-500/30 text-red-400 hover:bg-red-500/10 h-8 px-2"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5 mr-1" /> Delete
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
 
-          {totalPages > 1 && (
-            <div className="mt-4 flex justify-center">
-              <Pagination>
-                <PaginationContent>
-                  <PaginationItem>
-                    <PaginationPrevious 
-                      onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                      className={currentPage === 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
-                    />
-                  </PaginationItem>
-                  <PaginationItem>
-                    <span className="text-sm px-4">Page {currentPage} of {totalPages}</span>
-                  </PaginationItem>
-                  <PaginationItem>
-                    <PaginationNext 
-                      onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                      className={currentPage === totalPages ? "pointer-events-none opacity-50" : "cursor-pointer"}
-                    />
-                  </PaginationItem>
-                </PaginationContent>
-              </Pagination>
-            </div>
-          )}
+                {filteredStudents.length === 0 && (
+                  <CardContent className="py-12 text-center">
+                    <Users className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+                    <p className="text-muted-foreground">
+                      {searchQuery ? 'No students match your search' : `No students found in ${selectedHostel}`}
+                    </p>
+                  </CardContent>
+                )}
+              </Card>
+
+              {totalPages > 1 && (
+                <div className="mt-4 flex justify-center">
+                  <Pagination>
+                    <PaginationContent>
+                      <PaginationItem>
+                        <PaginationPrevious
+                          onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                          className={currentPage === 1 ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                        />
+                      </PaginationItem>
+                      <PaginationItem>
+                        <span className="text-sm px-4">Page {currentPage} of {totalPages}</span>
+                      </PaginationItem>
+                      <PaginationItem>
+                        <PaginationNext
+                          onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                          className={currentPage === totalPages ? "pointer-events-none opacity-50" : "cursor-pointer"}
+                        />
+                      </PaginationItem>
+                    </PaginationContent>
+                  </Pagination>
+                </div>
+              )}
             </>
           )}
         </motion.div>
@@ -820,6 +840,10 @@ export default function AllStudents() {
         setEditEndDate={(date) => setEditForm(prev => ({ ...prev, endDate: date }))}
         onSubmit={handleEditSubmit}
         submitting={isSubmitting}
+        studentId={editingStudent?.id}
+        registrationFormVersion={editingStudent?.registrationFormVersion}
+        customFieldSnapshots={editingStudent?.customFieldSnapshots}
+        customFieldFiles={editingStudent?.customFieldFiles}
       />
 
       <CompleteRegistrationDialog

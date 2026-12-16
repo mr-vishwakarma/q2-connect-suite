@@ -20,6 +20,23 @@ export interface StudentSelfRecord {
   studentCode?: string;
   profilePhoto?: string;
   profilePhotoFileId?: string;
+  registrationFormVersion?: number | null;
+  customFieldSnapshots?: Array<{
+    fieldId: string;
+    label: string;
+    type: string;
+    sectionTitle?: string;
+    value: unknown;
+    confidential?: boolean;
+  }>;
+  customFieldFiles?: Array<{
+    fieldId: string;
+    fileId: string;
+    url: string;
+    name: string;
+    mimeType?: string;
+    size?: number;
+  }>;
 }
 
 /**

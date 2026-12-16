@@ -17,6 +17,7 @@ import { uploadMedia } from '@/utils/uploadService';
 import { getAvatarUrl } from '@/utils/imageUtils';
 import { formatDateDMY } from '@/utils/dateUtils';
 import { StudentPolicyLibrary } from '@/components/student/StudentPolicyLibrary';
+import { StudentCustomResponsesViewer } from '@/components/registration/DynamicRegistrationRenderer';
 import { getErrorMessage } from '@/utils/errorHandling';
 
 export default function Profile() {
@@ -172,7 +173,7 @@ export default function Profile() {
               </div>
             </div>
           </div>
-          
+
           <CardHeader className="pt-16 pb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <CardTitle className="text-2xl">{formData.name}</CardTitle>
@@ -200,7 +201,7 @@ export default function Profile() {
               Official Student ID Card
             </Button>
           </CardHeader>
-          
+
           <CardContent>
             <form onSubmit={handleSave} className="space-y-6">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -292,7 +293,7 @@ export default function Profile() {
                     />
                   </div>
                 </div>
-                
+
                 <div className="space-y-2 md:col-span-2">
                   <Label htmlFor="address">Address</Label>
                   <div className="relative">
@@ -318,13 +319,29 @@ export default function Profile() {
           </CardContent>
         </Card>
 
+        {/* Student's Recorded Custom Registration Responses */}
+        {student?._id &&
+          ((student.customFieldSnapshots && student.customFieldSnapshots.length > 0) ||
+            (student.customFieldFiles && student.customFieldFiles.length > 0)) && (
+            <Card className="bg-card border-border shadow-sm">
+              <CardContent className="pt-6">
+                <StudentCustomResponsesViewer
+                  studentId={student._id}
+                  registrationFormVersion={student.registrationFormVersion}
+                  snapshots={student.customFieldSnapshots}
+                  files={student.customFieldFiles}
+                />
+              </CardContent>
+            </Card>
+          )}
+
         {/* Policies & Document Library */}
         <StudentPolicyLibrary hostelName={formData.hostel || authProfile?.hostel || undefined} />
 
         {/* Clean Separate Logout Section */}
         <div className="flex justify-center mt-6">
-          <Button 
-            variant="ghost" 
+          <Button
+            variant="ghost"
             onClick={handleLogout}
             className="text-destructive hover:bg-destructive/10 hover:text-destructive w-full sm:w-auto px-6 py-6 rounded-xl border border-destructive/20 shadow-sm transition-all active:scale-95"
           >

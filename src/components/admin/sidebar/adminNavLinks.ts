@@ -16,6 +16,7 @@ import {
   Settings,
   Receipt,
   CreditCard,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 export const ADMIN_NAV_LINKS = [
@@ -23,6 +24,7 @@ export const ADMIN_NAV_LINKS = [
   { to: '/admin/analytics', icon: BarChart, label: 'Analytics', featureKey: 'advanced_analytics' },
   { to: '/admin/register-student', icon: UserPlus, label: 'Register Student', featureKey: 'student_management' },
   { to: '/admin/students', icon: Users, label: 'All Students', featureKey: 'student_management' },
+  { to: '/admin/registration-form', icon: SlidersHorizontal, label: 'Registration Form', featureKey: 'registration_form_builder' },
   { to: '/admin/fees', icon: DollarSign, label: 'Fee Management', featureKey: 'fee_management' },
   { to: '/admin/billing', icon: CreditCard, label: 'SaaS Billing' },
   { to: '/admin/rooms', icon: Building2, label: 'Room Management', featureKey: 'room_management' },

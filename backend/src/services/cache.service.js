@@ -163,6 +163,8 @@ function getCacheTelemetry() {
 const CACHE_KEYS = {
   policyMeta: (orgId, hostelId = 'org') => `policy:meta:${String(orgId)}:${hostelId ? String(hostelId) : 'org'}`,
   orgEntitlements: (orgId) => `plan:entitlements:${String(orgId)}`,
+  registrationEntitlement: (orgId) => `plan:entitlements:regform:${String(orgId)}`,
+  registrationForm: (orgId, hostelId = 'org') => `regform:effective:${String(orgId)}:${hostelId ? String(hostelId) : 'org'}`,
   branchSettings: (orgId, hostelId) => `org:branch:cfg:${String(orgId)}:${hostelId ? String(hostelId) : 'default'}`,
   publicPlans: () => 'plan:catalog:public:v1',
 };

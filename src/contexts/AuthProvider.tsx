@@ -149,6 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         'reports',
         'notifications',
         'advanced_analytics',
+        'registration_form_builder',
       ];
       return defaultAdminFeatures.includes(featureKey);
     }

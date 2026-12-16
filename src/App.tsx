@@ -80,6 +80,7 @@ const LaundryManagement = lazy(() => import("./pages/admin/LaundryManagement"));
 const ExpenseManagement = lazy(() => import("./pages/admin/ExpenseManagement"));
 const CashflowAnalyzer = lazy(() => import("./pages/admin/CashflowAnalyzer"));
 const AttendanceManagement = lazy(() => import("./pages/admin/AttendanceManagement"));
+const RegistrationFormBuilder = lazy(() => import("./pages/admin/RegistrationFormBuilder"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const SuperAdminDashboard = lazy(() => import("./pages/super-admin/SuperAdminDashboard"));
 const OrganizationList = lazy(() => import("./pages/super-admin/OrganizationList"));
@@ -95,6 +96,7 @@ const AuditLogsView = lazy(() => import("./pages/super-admin/AuditLogsView"));
 const SecurityCenter = lazy(() => import("./pages/super-admin/SecurityCenter"));
 const ImpersonationCenter = lazy(() => import("./pages/super-admin/ImpersonationCenter"));
 const SystemHealth = lazy(() => import("./pages/super-admin/SystemHealth"));
+const CustomizationRequests = lazy(() => import("./pages/super-admin/CustomizationRequests"));
 const PlatformReports = lazy(() => import("./pages/super-admin/PlatformReports"));
 const PlatformSettings = lazy(() => import("./pages/super-admin/PlatformSettings"));
 const VerifyReceiptPage = lazy(() => import("./pages/verify/VerifyReceiptPage"));
@@ -103,6 +105,7 @@ const adminTitles: Record<string, string> = {
   "/admin/dashboard": "",
   "/admin/analytics": "Analytics",
   "/admin/register-student": "Register Student",
+  "/admin/registration-form": "Student Registration Form",
   "/admin/complaints": "Complaints",
   "/admin/suggestions": "Suggestions",
   "/admin/students": "All Students",
@@ -127,6 +130,7 @@ const superAdminTitles: Record<string, string> = {
   "/super-admin/plans": "Subscription Plans",
   "/super-admin/subscriptions": "Tenant Subscriptions",
   "/super-admin/features": "Feature Catalog",
+  "/super-admin/customization-requests": "Customization Requests",
   "/super-admin/audit-logs": "Audit & Compliance Logs",
   "/super-admin/security": "Security Center",
   "/super-admin/impersonation": "Controlled Impersonation",
@@ -250,6 +254,7 @@ const App = () => (
                 <Route path="dashboard" element={<AdminDashboard />} />
                 <Route path="analytics" element={<AdminAnalytics />} />
                 <Route path="register-student" element={<RegisterStudent />} />
+                <Route path="registration-form" element={<RegistrationFormBuilder />} />
                 <Route path="complaints" element={<AdminComplaints />} />
                 <Route path="suggestions" element={<AdminSuggestions />} />
                 <Route path="students" element={<AllStudents />} />
@@ -282,6 +287,7 @@ const App = () => (
                 <Route path="subscriptions" element={<SubscriptionManagement />} />
                 <Route path="vouchers" element={<CouponsVouchers />} />
                 <Route path="features" element={<FeatureCatalog />} />
+                <Route path="customization-requests" element={<CustomizationRequests />} />
                 <Route path="audit-logs" element={<AuditLogsView />} />
                 <Route path="security" element={<SecurityCenter />} />
                 <Route path="impersonation" element={<ImpersonationCenter />} />

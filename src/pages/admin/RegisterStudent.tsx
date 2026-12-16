@@ -48,6 +48,18 @@ import { ReceiptsSuccessModal } from './components/ReceiptsSuccessModal';
 import { FeeReceiptData, SecurityDepositReceiptData } from '@/lib/receiptPdf';
 import type { Room as ApiRoom } from '@/types';
 import { getErrorMessage } from '@/utils/errorHandling';
+import {
+  EffectiveFormResponse,
+  registrationFormService,
+} from '@/services/api/registrationForm.service';
+import {
+  DynamicRegistrationRenderer,
+} from '@/components/registration/DynamicRegistrationRenderer';
+import {
+  buildInitialCustomValues,
+  extractCustomFileAttachments,
+  validateCustomFieldsSubmission,
+} from '@/components/registration/registrationValidationHelpers';
 
 interface PendingApplicant {
   id: string;
@@ -120,6 +132,9 @@ function RegisterStudentContent() {
   const applicantIdParam = searchParams.get('applicantId');
   const [pendingApplicants, setPendingApplicants] = useState<PendingApplicant[]>([]);
   const [selectedApplicantId, setSelectedApplicantId] = useState<string>(applicantIdParam || '');
+  const [effectiveForm, setEffectiveForm] = useState<EffectiveFormResponse | null>(null);
+  const [customValues, setCustomValues] = useState<Record<string, unknown>>({});
+  const [customErrors, setCustomErrors] = useState<Record<string, string>>({});
 
   const idCardRef = useRef<HTMLDivElement>(null);
 
@@ -155,6 +170,25 @@ function RegisterStudentContent() {
     };
     if (user && isAdmin) fetchPending();
   }, [user, isAdmin, applicantIdParam, applyApplicantData]);
+
+  useEffect(() => {
+    let active = true;
+    const loadFormSchema = async () => {
+      try {
+        const res = await registrationFormService.getEffectiveForm(selectedHostelId || undefined);
+        if (!active) return;
+        setEffectiveForm(res);
+        setCustomValues(buildInitialCustomValues(res.form?.fields || []));
+        setCustomErrors({});
+      } catch (err) {
+        console.warn('Unable to load custom registration schema; falling back to defaults:', err);
+      }
+    };
+    if (user && isAdmin) loadFormSchema();
+    return () => {
+      active = false;
+    };
+  }, [user, isAdmin, selectedHostelId]);
 
   // Auto-generate temp password
   const handleAutoGeneratePassword = () => {
@@ -297,6 +331,18 @@ function RegisterStudentContent() {
       toast.error('Joining Date is required');
       return false;
     }
+    if (effectiveForm?.form) {
+      const check = validateCustomFieldsSubmission(
+        effectiveForm.form.sections || [],
+        effectiveForm.form.fields || [],
+        customValues
+      );
+      setCustomErrors(check.errors);
+      if (!check.valid) {
+        toast.error(check.firstError || 'Please complete all required custom registration fields.');
+        return false;
+      }
+    }
     return true;
   };
 
@@ -353,6 +399,11 @@ function RegisterStudentContent() {
         startDate: startDate ? format(startDate, 'yyyy-MM-dd') : null,
         email: email,
         initialFeePaid: initialFeePaid,
+        registrationFormVersion: effectiveForm?.form?.version || undefined,
+        customFields: effectiveForm?.form ? customValues : undefined,
+        customFieldFiles: effectiveForm?.form
+          ? extractCustomFileAttachments(effectiveForm.form.fields || [], customValues)
+          : undefined,
       });
 
       if (response.data?.success) {
@@ -395,6 +446,8 @@ function RegisterStudentContent() {
         setSelectedRoomId('');
         setStartDate(new Date());
         setInitialFeePaid(false);
+        setCustomValues(buildInitialCustomValues(effectiveForm?.form?.fields || []));
+        setCustomErrors({});
         fetchRooms();
         setViewMode('form');
       }
@@ -1046,6 +1099,39 @@ function RegisterStudentContent() {
                 )}
               </div>
 
+              {/* Dynamic Organization / Branch Custom Registration Sections */}
+              {effectiveForm?.form &&
+                effectiveForm.form.fields?.some((f) => !f.isSystem && !f.archived && f.enabled !== false) && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-2">
+                        <Sparkles className="w-3.5 h-3.5 text-primary" />
+                        Additional Admission Sections ({effectiveForm.source === 'BRANCH_OVERRIDE' ? 'Branch Custom' : 'Hostel Standard'} v{effectiveForm.form.version})
+                      </span>
+                      <Link to="/admin/registration-form" className="text-[11px] text-primary hover:underline">
+                        Customize Form
+                      </Link>
+                    </div>
+                    <DynamicRegistrationRenderer
+                      sections={effectiveForm.form.sections || []}
+                      fields={effectiveForm.form.fields || []}
+                      values={customValues}
+                      onChange={(fieldId, nextVal) => {
+                        setCustomValues((prev) => ({ ...prev, [fieldId]: nextVal }));
+                        if (customErrors[fieldId]) {
+                          setCustomErrors((prev) => {
+                            const copy = { ...prev };
+                            delete copy[fieldId];
+                            return copy;
+                          });
+                        }
+                      }}
+                      errors={customErrors}
+                      mode="registration"
+                    />
+                  </div>
+                )}
+
               {/* Informational Notice Banner */}
               <div className="bg-[#121622] border border-white/5 rounded-xl sm:rounded-2xl p-3 sm:p-4 flex items-center gap-2.5 sm:gap-3.5 text-[11px] sm:text-xs text-zinc-400 shadow-lg">
                 <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-white/5 flex items-center justify-center text-zinc-300 shrink-0">
@@ -1397,6 +1483,26 @@ function RegisterStudentContent() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Dynamic Custom Registration Details in Preview */}
+                  {effectiveForm?.form &&
+                    effectiveForm.form.fields?.some((f) => !f.isSystem && !f.archived && f.enabled !== false) && (
+                      <div className="bg-[#181d2a]/70 border border-white/5 rounded-xl p-4 sm:p-5 space-y-3">
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/5">
+                          <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                            Additional Registration Fields (v{effectiveForm.form.version})
+                          </h4>
+                        </div>
+                        <DynamicRegistrationRenderer
+                          sections={effectiveForm.form.sections || []}
+                          fields={effectiveForm.form.fields || []}
+                          values={customValues}
+                          onChange={() => {}}
+                          mode="registration"
+                          readOnly
+                        />
+                      </div>
+                    )}
 
                   {/* Informational Notice Banner */}
                   <div className="bg-[#181d2a]/50 border border-white/5 rounded-xl p-3.5 flex items-center gap-3 text-xs text-zinc-400">

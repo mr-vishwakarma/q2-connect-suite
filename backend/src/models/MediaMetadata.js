@@ -69,6 +69,7 @@ const mediaMetadataSchema = new mongoose.Schema(
         'ORGANIZATION_LOGO',
         'ORGANIZATION_AADHAAR',
         'HOSTEL_POLICY_ASSET',
+        'STUDENT_REGISTRATION_DOC',
         'GENERAL_MEDIA',
       ],
       required: true,

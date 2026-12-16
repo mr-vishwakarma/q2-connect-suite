@@ -47,11 +47,52 @@ const studentSchema = new mongoose.Schema(
     },
     welcomeEmailSentAt: { type: Date },
     welcomeEmailError: { type: String },
+
+    // Hybrid Dynamic Registration Form Version & Custom Responses
+    registrationFormId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'RegistrationForm',
+      default: null,
+    },
+    registrationFormVersion: {
+      type: Number,
+      default: null,
+    },
+    registrationBranchId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Hostel',
+      default: null,
+    },
+    customFields: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
+    customFieldSnapshots: [
+      {
+        fieldId: { type: String, trim: true },
+        label: { type: String, trim: true },
+        type: { type: String, trim: true },
+        sectionTitle: { type: String, trim: true },
+        sensitivityLevel: { type: String, enum: ['standard', 'confidential'], default: 'standard' },
+      },
+    ],
+    customFieldFiles: [
+      {
+        fieldId: { type: String, trim: true },
+        fileId: { type: String, trim: true },
+        url: { type: String, trim: true },
+        filePath: { type: String, trim: true },
+        fileName: { type: String, trim: true },
+        mimeType: { type: String, trim: true },
+        size: { type: Number, default: 0 },
+      },
+    ],
   },
   { timestamps: true }
 );
 
 studentSchema.index({ organizationId: 1, studentCode: 1 });
+studentSchema.index({ organizationId: 1, registrationFormVersion: 1 });
 studentSchema.index({ organizationId: 1, createdAt: -1 });
 studentSchema.index({ organizationId: 1, hostelId: 1 });
 studentSchema.index({ organizationId: 1, isActive: 1, createdAt: -1 });

@@ -4,6 +4,10 @@ const cacheService = require('./cache.service');
 
 const DEFAULT_FEATURES = [
   { key: 'student_management', name: 'Student Management', description: 'Student onboarding, profiles, room assignment & KYC documents', category: 'core', defaultEnabled: true },
+  { key: 'registration_form_builder', name: 'Dynamic Registration Form Builder', description: 'Self-service Level 1 student registration sections, custom fields, preview & versioning', category: 'operations', defaultEnabled: true },
+  { key: 'registration_advanced_validation', name: 'Advanced Registration Validation', description: 'Custom range, date bounds, pattern rules & extended field controls', category: 'advanced', defaultEnabled: false },
+  { key: 'registration_branch_overrides', name: 'Branch-Level Registration Overrides', description: 'Configure independent branch registration forms inheriting organization defaults', category: 'advanced', defaultEnabled: false },
+  { key: 'registration_multi_file_upload', name: 'Registration Multi-File Uploads', description: 'Collect multi-file registration documents & extended file attachments', category: 'advanced', defaultEnabled: false },
   { key: 'room_management', name: 'Room & Bed Management', description: 'Building, floor, room allocation & live occupancy tracking', category: 'core', defaultEnabled: true },
   { key: 'fee_management', name: 'Fee Collection & Matrix', description: 'Interactive student fee matrix, receipts, grace period & late fees', category: 'finance', defaultEnabled: true },
   { key: 'security_deposit', name: 'Security Deposits', description: 'Deposit ledgers, adjustments, refunds & tracking', category: 'finance', defaultEnabled: true },
@@ -82,7 +86,10 @@ const featureService = {
       { enabled, configuration },
       { upsert: true, new: true }
     );
-    await cacheService.invalidateKeys(cacheService.CACHE_KEYS.orgEntitlements(organizationId));
+    await cacheService.invalidateKeys(
+      cacheService.CACHE_KEYS.orgEntitlements(organizationId),
+      cacheService.CACHE_KEYS.registrationEntitlement(organizationId)
+    );
     return feature;
   },
 };

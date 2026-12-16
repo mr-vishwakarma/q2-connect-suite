@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const superAdminController = require('../controllers/superAdmin.controller');
+const customizationRequestController = require('../controllers/customizationRequest.controller');
 const { protect } = require('../middleware/auth.middleware');
 const { requireSuperAdmin } = require('../middleware/rbac.middleware');
 const { voucherValidateLimiter, voucherRedeemLimiter } = require('./voucher.routes');
@@ -84,5 +85,10 @@ router.get('/reports/:type/export', superAdminController.exportReport);
 // 13. Platform Settings
 router.get('/settings', superAdminController.getPlatformSettings);
 router.put('/settings', superAdminController.updatePlatformSettings);
+
+// 14. Level 2 Customization Requests Governance
+router.get('/customization-requests', customizationRequestController.listAllRequestsSuperAdmin);
+router.get('/customization-requests/:id', customizationRequestController.getRequestDetailSuperAdmin);
+router.patch('/customization-requests/:id/review', customizationRequestController.reviewRequestSuperAdmin);
 
 module.exports = router;
