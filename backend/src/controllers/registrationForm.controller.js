@@ -187,8 +187,13 @@ const getBuilderWorkspace = async (req, res) => {
     }
 
     const [draftForm, publishedForm, versions, entitlement, versionBreakdown, recentAudits] = await Promise.all([
-      RegistrationForm.findOne({ organizationId: orgId, hostelId: targetHostelId, status: 'DRAFT' }).lean(),
-      RegistrationForm.findOne({ organizationId: orgId, hostelId: targetHostelId, status: 'PUBLISHED' }).lean(),
+      RegistrationForm.findOne({ organizationId: orgId, hostelId: targetHostelId, status: 'DRAFT' })
+        .populate('updatedBy', 'name email')
+        .lean(),
+      RegistrationForm.findOne({ organizationId: orgId, hostelId: targetHostelId, status: 'PUBLISHED' })
+        .populate('updatedBy', 'name email')
+        .populate('publishedBy', 'name email')
+        .lean(),
       RegistrationForm.find({
         organizationId: orgId,
         hostelId: targetHostelId,
@@ -284,6 +289,7 @@ const saveDraftForm = async (req, res) => {
     const cleanName = sanitizePlainText(formName || referenceExisting?.formName || 'Student Registration Form', 140) || 'Student Registration Form';
     const cleanSummary = sanitizePlainText(changeSummary || '', 400);
     const nextSettings = {
+      formDescription: sanitizePlainText(settings?.formDescription || '', 500),
       allowBranchOverrides: settings?.allowBranchOverrides !== false,
       requireGuardianInfo: settings?.requireGuardianInfo !== false,
       showFeeSectionAtRegistration: settings?.showFeeSectionAtRegistration !== false,
@@ -392,6 +398,7 @@ const publishForm = async (req, res) => {
     const cleanName = sanitizePlainText(formName || existingDraft?.formName || currentPublished?.formName || 'Student Registration Form', 140);
     const cleanSummary = sanitizePlainText(changeSummary || existingDraft?.changeSummary || `Published version ${newVersionNumber}`, 400);
     const nextSettings = {
+      formDescription: sanitizePlainText((settings ?? existingDraft?.settings)?.formDescription || '', 500),
       allowBranchOverrides: (settings ?? existingDraft?.settings)?.allowBranchOverrides !== false,
       requireGuardianInfo: (settings ?? existingDraft?.settings)?.requireGuardianInfo !== false,
       showFeeSectionAtRegistration: (settings ?? existingDraft?.settings)?.showFeeSectionAtRegistration !== false,

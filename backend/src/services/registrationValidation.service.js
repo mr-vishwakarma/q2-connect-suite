@@ -247,6 +247,7 @@ function validateAndNormalizeFormDefinition({
         maxFileSizeMb: Math.min(10, Math.max(0.1, Number(rawVal.maxFileSizeMb || 5))),
         maxFiles: type === 'file_single' ? 1 : Math.min(5, Math.max(1, Number(rawVal.maxFiles || 3))),
       },
+      uiVariant: ['default', 'radio', 'dropdown'].includes(rawField.uiVariant) ? rawField.uiVariant : 'default',
       sensitivityLevel: 'standard', // Confidential fields require Level 2 Super Admin approval workflow
     });
   }

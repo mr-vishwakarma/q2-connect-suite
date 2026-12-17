@@ -175,3 +175,41 @@ export function extractCustomFileAttachments(
   }
   return attachments;
 }
+
+export type BuilderUiType =
+  | 'short_answer'
+  | 'paragraph'
+  | 'multiple_choice'
+  | 'checkboxes'
+  | 'dropdown'
+  | 'date'
+  | 'file_upload';
+
+export type ShortAnswerSubType = 'short_text' | 'number' | 'email' | 'phone' | 'url';
+
+export function mapFieldToUiType(field: RegistrationField): BuilderUiType {
+  switch (field.type) {
+    case 'short_text':
+    case 'number':
+    case 'email':
+    case 'phone':
+    case 'url':
+      return 'short_answer';
+    case 'long_text':
+      return 'paragraph';
+    case 'multi_select':
+    case 'checkbox':
+      return 'checkboxes';
+    case 'yes_no':
+      return 'multiple_choice';
+    case 'dropdown':
+      return field.uiVariant === 'radio' ? 'multiple_choice' : 'dropdown';
+    case 'date':
+      return 'date';
+    case 'file_single':
+    case 'file_multiple':
+      return 'file_upload';
+    default:
+      return 'short_answer';
+  }
+}

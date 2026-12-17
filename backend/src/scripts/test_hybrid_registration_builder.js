@@ -386,6 +386,7 @@ async function runSuite() {
         sectionId: 'sec_academic_details',
         label: 'Department',
         type: 'dropdown',
+        uiVariant: 'radio',
         required: true,
         order: 7,
         enabled: true,
@@ -420,11 +421,17 @@ async function runSuite() {
         formName: 'Alpha Custom Intake 2027',
         sections: fullSections,
         fields: [...baseFields, ...custom13Fields],
+        settings: { formDescription: 'Complete 2027 intake questionnaire' },
         changeSummary: 'Added 13-field academic & additional sections',
       },
       aHeaders
     );
     assert(pubV2.status === 200 && pubV2.body?.data?.version === 2, 'Published v2 with all 13 custom field types', JSON.stringify(pubV2.body));
+    assert(
+      pubV2.body?.data?.settings?.formDescription === 'Complete 2027 intake questionnaire' &&
+        (pubV2.body?.data?.fields || []).find((f) => f.fieldId === 'department')?.uiVariant === 'radio',
+      'Preserves settings.formDescription and field uiVariant across save/publish'
+    );
 
     // 4. Plan Entitlements Enforcement on Org B (Starter limit: 2 fields, 1 custom section, no multi-file, no branch override)
     const wsB = await makeRequest('GET', '/api/registration-forms/workspace', null, bHeaders);

@@ -68,10 +68,12 @@ export interface RegistrationField {
   hasResponses?: boolean;
   options?: FieldOption[];
   validation?: FieldValidation;
+  uiVariant?: 'default' | 'radio' | 'dropdown';
   sensitivityLevel?: 'standard' | 'confidential';
 }
 
 export interface RegistrationFormSettings {
+  formDescription?: string;
   allowBranchOverrides?: boolean;
   requireGuardianInfo?: boolean;
   showFeeSectionAtRegistration?: boolean;
@@ -90,6 +92,7 @@ export interface RegistrationFormDoc {
   fields: RegistrationField[];
   settings?: RegistrationFormSettings;
   changeSummary?: string;
+  updatedBy?: { _id?: string; name?: string; email?: string } | string | null;
   publishedBy?: { _id?: string; name?: string; email?: string } | string | null;
   publishedAt?: string | null;
   updatedAt?: string;
@@ -122,6 +125,16 @@ export interface StandardSectionTemplate {
   title: string;
   description: string;
   isSystem?: boolean;
+  suggestedFields?: Array<{
+    fieldId: string;
+    label: string;
+    type: RegistrationFieldType;
+    placeholder?: string;
+    helpText?: string;
+    required?: boolean;
+    options?: FieldOption[];
+    validation?: FieldValidation;
+  }>;
 }
 
 export interface FormMetadataResponse {

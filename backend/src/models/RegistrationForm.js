@@ -87,6 +87,11 @@ const fieldSchema = new mongoose.Schema(
     hasResponses: { type: Boolean, default: false },
     options: [fieldOptionSchema],
     validation: { type: fieldValidationSchema, default: () => ({}) },
+    uiVariant: {
+      type: String,
+      enum: ['default', 'radio', 'dropdown'],
+      default: 'default',
+    },
     sensitivityLevel: {
       type: String,
       enum: ['standard', 'confidential'],
@@ -147,6 +152,7 @@ const registrationFormSchema = new mongoose.Schema(
       default: [],
     },
     settings: {
+      formDescription: { type: String, trim: true, default: '', maxlength: 500 },
       allowBranchOverrides: { type: Boolean, default: true },
       requireGuardianInfo: { type: Boolean, default: true },
       showFeeSectionAtRegistration: { type: Boolean, default: true },

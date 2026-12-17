@@ -3,11 +3,15 @@ import {
   Check,
   ExternalLink,
   FileText,
+  Home,
   Info,
   Loader2,
   Lock,
+  Sparkles,
   Trash2,
   Upload,
+  User,
+  Users,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -46,7 +50,37 @@ interface DynamicRegistrationRendererProps {
   errors?: Record<string, string>;
   mode: 'preview' | 'registration';
   showSystemSectionsInPreview?: boolean;
+  forceSingleColumn?: boolean;
   readOnly?: boolean;
+}
+
+function SectionBadgeIcon({ sectionId, isSystem }: { sectionId: string; isSystem?: boolean }) {
+  if (sectionId === 'personal_info') {
+    return (
+      <div className="w-8 h-8 rounded-lg bg-primary/15 border border-primary/30 flex items-center justify-center text-primary shrink-0">
+        <User className="w-4 h-4" />
+      </div>
+    );
+  }
+  if (sectionId === 'guardian_details') {
+    return (
+      <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+        <Users className="w-4 h-4" />
+      </div>
+    );
+  }
+  if (sectionId === 'hostel_assignment') {
+    return (
+      <div className="w-8 h-8 rounded-lg bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0">
+        <Home className="w-4 h-4" />
+      </div>
+    );
+  }
+  return (
+    <div className="w-8 h-8 rounded-lg bg-secondary border border-border flex items-center justify-center text-primary shrink-0">
+      {isSystem ? <Lock className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
+    </div>
+  );
 }
 
 export function DynamicRegistrationRenderer({
@@ -57,6 +91,7 @@ export function DynamicRegistrationRenderer({
   errors = {},
   mode,
   showSystemSectionsInPreview = false,
+  forceSingleColumn = false,
   readOnly = false,
 }: DynamicRegistrationRendererProps) {
   const [uploadingFieldId, setUploadingFieldId] = useState<string | null>(null);
@@ -167,25 +202,28 @@ export function DynamicRegistrationRenderer({
         return (
           <div
             key={section.sectionId}
-            className="bg-card/80 border border-border rounded-xl sm:rounded-2xl p-4 sm:p-5 space-y-4 shadow-sm"
+            className="bg-card border border-border rounded-2xl p-4 sm:p-5 space-y-4 shadow-card"
           >
-            <div className="flex items-start justify-between gap-2 pb-2 border-b border-border/60">
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h4 className="text-sm font-bold text-foreground tracking-tight">
-                    {section.title}
-                  </h4>
-                  {section.isSystem && (
-                    <Badge variant="outline" className="text-[10px] gap-1 text-muted-foreground">
-                      <Lock className="w-2.5 h-2.5" /> System Section
-                    </Badge>
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-border/60">
+              <div className="flex items-start gap-3 min-w-0">
+                <SectionBadgeIcon sectionId={section.sectionId} isSystem={section.isSystem} />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className="text-sm sm:text-base font-bold text-foreground tracking-tight">
+                      {section.title}
+                    </h4>
+                    {section.isSystem && (
+                      <Badge variant="outline" className="text-[10px] gap-1 text-muted-foreground">
+                        <Lock className="w-2.5 h-2.5" /> System Section
+                      </Badge>
+                    )}
+                  </div>
+                  {section.description && (
+                    <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5">
+                      {section.description}
+                    </p>
                   )}
                 </div>
-                {section.description && (
-                  <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5">
-                    {section.description}
-                  </p>
-                )}
               </div>
             </div>
 
@@ -194,15 +232,17 @@ export function DynamicRegistrationRenderer({
                 No fields assigned to this section yet.
               </p>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className={cn('grid gap-4', forceSingleColumn ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2')}>
                 {sectionFields.map((field) => {
                   const errMsg = errors[field.fieldId];
                   const val = values[field.fieldId];
                   const isWide =
-                    field.type === 'long_text' ||
-                    field.type === 'multi_select' ||
-                    field.type === 'file_single' ||
-                    field.type === 'file_multiple';
+                    !forceSingleColumn &&
+                    (field.type === 'long_text' ||
+                      field.type === 'multi_select' ||
+                      (field.type === 'dropdown' && field.uiVariant === 'radio') ||
+                      field.type === 'file_single' ||
+                      field.type === 'file_multiple');
 
                   const activeOptions = [...(field.options || [])]
                     .filter((o) => !o.archived)
@@ -229,11 +269,35 @@ export function DynamicRegistrationRenderer({
                       </div>
 
                       {field.isSystem && showSystemSectionsInPreview ? (
-                        <Input
-                          disabled
-                          placeholder={field.placeholder || `System-managed (${field.systemKey || field.fieldId})`}
-                          className="h-9 text-xs bg-secondary/50 opacity-80"
-                        />
+                        field.type === 'phone' ? (
+                          <div className="flex gap-2">
+                            <div className="h-9 px-3 rounded-md border border-border bg-secondary/40 flex items-center text-xs text-muted-foreground shrink-0">
+                              {field.validation?.defaultCountryCode || '+91'}
+                            </div>
+                            <Input
+                              disabled
+                              placeholder={field.placeholder || 'Enter mobile number'}
+                              className="h-9 text-xs bg-secondary/40 opacity-85"
+                            />
+                          </div>
+                        ) : field.type === 'dropdown' ? (
+                          <Input
+                            disabled
+                            placeholder={
+                              activeOptions.length > 0
+                                ? activeOptions[0].label
+                                : field.placeholder || `Select ${field.label}`
+                            }
+                            className="h-9 text-xs bg-secondary/40 opacity-85"
+                          />
+                        ) : (
+                          <Input
+                            disabled
+                            type={field.type === 'date' ? 'date' : 'text'}
+                            placeholder={field.placeholder || `Enter ${field.label.toLowerCase()}`}
+                            className="h-9 text-xs bg-secondary/40 opacity-85"
+                          />
+                        )
                       ) : field.type === 'short_text' ? (
                         <Input
                           value={String(val ?? '')}
@@ -339,6 +403,40 @@ export function DynamicRegistrationRenderer({
                             </div>
                           );
                         })()
+                      ) : field.type === 'dropdown' && field.uiVariant === 'radio' ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {activeOptions.length === 0 ? (
+                            <span className="text-xs text-muted-foreground">No options configured.</span>
+                          ) : (
+                            activeOptions.map((opt) => {
+                              const selected = String(val ?? '') === opt.value;
+                              return (
+                                <button
+                                  key={opt.optionId}
+                                  type="button"
+                                  disabled={readOnly}
+                                  onClick={() => onChange(field.fieldId, opt.value)}
+                                  className={cn(
+                                    'flex items-center gap-2.5 px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors',
+                                    selected
+                                      ? 'bg-primary/15 border-primary text-primary'
+                                      : 'bg-secondary/20 border-border text-muted-foreground hover:text-foreground'
+                                  )}
+                                >
+                                  <span
+                                    className={cn(
+                                      'w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0',
+                                      selected ? 'border-primary' : 'border-muted-foreground/60'
+                                    )}
+                                  >
+                                    {selected && <span className="w-2 h-2 rounded-full bg-primary" />}
+                                  </span>
+                                  <span className="truncate">{opt.label}</span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
                       ) : field.type === 'dropdown' ? (
                         <Select
                           disabled={readOnly}
