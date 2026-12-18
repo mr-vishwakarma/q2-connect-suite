@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Users,
   Search,
@@ -12,6 +13,7 @@ import {
   Building2,
   RefreshCw,
   MoreVertical,
+  Mail,
 } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -37,9 +39,11 @@ type SaasUserRow = SaasUserListItem & { status?: string };
 import { useDebounce } from '@/hooks/useDebounce';
 
 export default function UserManagement() {
+  const [searchParams] = useSearchParams();
   const [users, setUsers] = useState<SaasUserRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(() => searchParams.get('search') || '');
+  const [resendingUserId, setResendingUserId] = useState<string | null>(null);
   const debouncedSearch = useDebounce(searchTerm, 300);
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -181,6 +185,24 @@ export default function UserManagement() {
     setSelectedUser(user);
     setNewRole(user.role);
     setIsRoleModalOpen(true);
+  };
+
+  const handleResendUserInvite = async (user: SaasUserRow) => {
+    try {
+      setResendingUserId(user._id);
+      const res = await superAdminService.resendInvitation(user._id);
+      if (res.data?.alreadyActive) {
+        toast.info(res.data.message || 'Account has already been activated.');
+      } else if (res.success) {
+        toast.success(`Fresh invitation sent to ${user.email}`);
+      } else {
+        toast.error(res.message || 'Failed to resend invitation');
+      }
+    } catch (error: unknown) {
+      toast.error(getErrorMessage(error, 'Error resending invitation'));
+    } finally {
+      setResendingUserId(null);
+    }
   };
 
   const handleSaveRole = async () => {
@@ -350,6 +372,17 @@ export default function UserManagement() {
                       <Unlock className="w-3.5 h-3.5 mr-1" /> Unlock Account
                     </Button>
                   )}
+                  {user.status === 'INVITED' && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={resendingUserId === user._id}
+                      className="min-h-[40px] border-purple-500/40 text-purple-300 hover:bg-purple-500/10 col-span-2"
+                      onClick={() => handleResendUserInvite(user)}
+                    >
+                      <Mail className="w-3.5 h-3.5 mr-1" /> {resendingUserId === user._id ? 'Sending...' : 'Resend Invitation'}
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="outline"
@@ -482,6 +515,18 @@ export default function UserManagement() {
                             title="Unlock locked account"
                           >
                             <Unlock className="w-3.5 h-3.5 mr-1" /> Unlock
+                          </Button>
+                        )}
+                        {user.status === 'INVITED' && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={resendingUserId === user._id}
+                            className="h-8 border-purple-500/40 text-purple-300 hover:bg-purple-500/10"
+                            onClick={() => handleResendUserInvite(user)}
+                            title="Resend activation invitation email"
+                          >
+                            <Mail className="w-3.5 h-3.5 mr-1" /> {resendingUserId === user._id ? 'Sending...' : 'Resend Invite'}
                           </Button>
                         )}
                         <Button

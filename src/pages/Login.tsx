@@ -187,7 +187,7 @@ export default function Login() {
     if (user && !roleParam) {
       if (user.role === 'super_admin' || user.isSuperAdmin) {
         navigate('/super-admin/dashboard', { replace: true });
-      } else if (user.role === 'admin' || isAdmin) {
+      } else if (user.role === 'admin' || user.role === 'warden' || isAdmin) {
         navigate('/admin/dashboard', { replace: true });
       } else {
         navigate(resolveStudentDestination(policyStatus), { replace: true });
@@ -259,7 +259,7 @@ export default function Login() {
 
       if (isSuper) {
         navigate('/super-admin/dashboard', { replace: true });
-      } else if (verifiedRole === 'admin') {
+      } else if (verifiedRole === 'admin' || verifiedRole === 'warden') {
         navigate('/admin/dashboard', { replace: true });
       } else {
         navigate(resolveStudentDestination(loginPolicyStatus), { replace: true });
@@ -293,7 +293,7 @@ export default function Login() {
         const u = response.data.user;
         if (u?.isSuperAdmin || u?.role === 'super_admin') {
           navigate('/super-admin/dashboard', { replace: true });
-        } else if (u?.role === 'admin') {
+        } else if (u?.role === 'admin' || u?.role === 'warden') {
           navigate('/admin/dashboard', { replace: true });
         } else {
           navigate(resolveStudentDestination(response.data.policyStatus), { replace: true });
@@ -368,7 +368,7 @@ export default function Login() {
       const isSuper = Boolean(loggedUser?.isSuperAdmin || verifiedRole === 'super_admin');
       if (isSuper) {
         navigate('/super-admin/dashboard', { replace: true });
-      } else if (verifiedRole === 'admin') {
+      } else if (verifiedRole === 'admin' || verifiedRole === 'warden') {
         navigate('/admin/dashboard', { replace: true });
       } else {
         navigate(resolveStudentDestination(result.policyStatus), { replace: true });

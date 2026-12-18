@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Dialog,
   DialogContent,
@@ -54,9 +55,15 @@ import {
   Tag,
   IndianRupee,
   Clock,
+  Phone,
+  ExternalLink,
   LucideIcon,
 } from 'lucide-react';
-import { superAdminService, TenantOnboardingResult } from '@/services/api/superAdmin.service';
+import {
+  superAdminService,
+  TenantOnboardingResult,
+  AccountAvailabilityCheckResult,
+} from '@/services/api/superAdmin.service';
 import { billingService, SaaSPlan } from '@/services/api/billing.service';
 import { ApplyVoucherResponse } from '@/services/api/voucher.service';
 import { openRazorpayOrderCheckout } from '@/utils/razorpay';
@@ -86,14 +93,43 @@ const AMENITY_CONFIG: Array<{ value: HostelAmenity; label: string; icon: LucideI
   { value: HostelAmenity.HOUSEKEEPING, label: 'Daily Housekeeping', icon: Sparkle },
 ];
 
+const COUNTRY_CODES = ['+91', '+1', '+44', '+971', '+65', '+61'];
+const USERNAME_REGEX = /^[a-zA-Z0-9._-]{3,40}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function generateIdempotencyKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `onboard-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function buildSuggestedUsername(fullName: string, fallbackPrefix: string) {
+  const cleaned = String(fullName || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('.');
+  if (cleaned.length >= 3) return cleaned;
+  return `${fallbackPrefix}.${Math.random().toString(36).slice(2, 6)}`;
+}
+
 export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenantModalProps) {
+  const navigate = useNavigate();
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCheckingAvailability, setIsCheckingAvailability] = useState(false);
   const [isUploadingAadhaar, setIsUploadingAadhaar] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
   const [provisioningResult, setProvisioningResult] = useState<TenantOnboardingResult | null>(null);
   const [isResendingAdmin, setIsResendingAdmin] = useState(false);
   const [isResendingWarden, setIsResendingWarden] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => generateIdempotencyKey());
+  const [adminCountryCode, setAdminCountryCode] = useState('+91');
+  const [wardenCountryCode, setWardenCountryCode] = useState('+91');
+  const [availability, setAvailability] = useState<AccountAvailabilityCheckResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Authoritative Live Plan Catalog
@@ -152,6 +188,8 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
       HostelAmenity.HOT_WATER,
     ],
     wardenName: '',
+    wardenEmail: '',
+    wardenUsername: '',
     wardenPhone: '',
     emergencyContact: '',
 
@@ -160,7 +198,6 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
     adminEmail: '',
     adminUsername: '',
     adminPhone: '',
-    adminPassword: '',
     adminDesignation: 'General Manager',
 
     // Stage 4: Authoritative SaaS Plan Selection (selected live from catalog)
@@ -222,6 +259,37 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
     setActivationMethodTab('ONLINE');
   };
 
+  const checkAccountsAvailabilityNow = useCallback(async () => {
+    const adminEmail = (formData.adminEmail || '').trim().toLowerCase();
+    const adminUsername = (formData.adminUsername || '').trim();
+    const wardenEmail = (formData.wardenEmail || '').trim().toLowerCase();
+    const wardenUsername = (formData.wardenUsername || '').trim();
+
+    if (!adminEmail && !adminUsername && !wardenEmail && !wardenUsername) {
+      setAvailability(null);
+      return null;
+    }
+
+    try {
+      setIsCheckingAvailability(true);
+      const res = await superAdminService.checkAccountAvailability({
+        email: adminEmail || undefined,
+        username: adminUsername || undefined,
+        secondEmail: wardenEmail || undefined,
+        secondUsername: wardenUsername || undefined,
+      });
+      if (res.success && res.data) {
+        setAvailability(res.data);
+        return res.data;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      setIsCheckingAvailability(false);
+    }
+  }, [formData.adminEmail, formData.adminUsername, formData.wardenEmail, formData.wardenUsername]);
+
   // Slug auto-generator
   const handleNameChange = (val: string) => {
     const slug = val.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-');
@@ -231,18 +299,6 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
       slug: prev.slug === '' || prev.slug === prev.name.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-') ? slug : prev.slug,
       branchName: prev.branchName === '' ? `${val} - Main Campus` : prev.branchName,
     }));
-  };
-
-  // Generate strong random password
-  const generatePassword = () => {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#$';
-    let pwd = '';
-    for (let i = 0; i < 10; i++) {
-      pwd += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    pwd += '@26!';
-    setFormData((prev) => ({ ...prev, adminPassword: pwd }));
-    toast.info('Secure temporary password generated!');
   };
 
   // Handle Aadhaar Document Upload
@@ -330,16 +386,47 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
     }
 
     if (step === 3) {
+      const adminEmail = (formData.adminEmail || '').trim().toLowerCase();
+      const adminUsername = (formData.adminUsername || '').trim();
+      const wardenName = (formData.wardenName || '').trim();
+      const wardenEmail = (formData.wardenEmail || '').trim().toLowerCase();
+      const wardenUsername = (formData.wardenUsername || '').trim();
+      const wardenPhoneDigits = (formData.wardenPhone || '').replace(/\D/g, '');
+
       if (!formData.adminName?.trim()) {
-        toast.error('Administrator Name is required');
+        toast.error('Hostel Admin Full Name is required');
         return false;
       }
-      if (!formData.adminEmail?.trim() || !formData.adminEmail.includes('@')) {
-        toast.error('Administrator Login Email is required');
+      if (!adminEmail || !EMAIL_REGEX.test(adminEmail)) {
+        toast.error('Valid Hostel Admin Email Address is required');
         return false;
       }
-      if (!formData.adminPassword || formData.adminPassword.length < 6) {
-        toast.error('Temporary password must be at least 6 characters');
+      if (!adminUsername || !USERNAME_REGEX.test(adminUsername)) {
+        toast.error('Hostel Admin Username must be 3-40 characters (letters, numbers, ., _, -)');
+        return false;
+      }
+      if (!wardenName) {
+        toast.error('Warden Full Name is required');
+        return false;
+      }
+      if (!wardenEmail || !EMAIL_REGEX.test(wardenEmail)) {
+        toast.error('Valid Warden Email Address is required');
+        return false;
+      }
+      if (!wardenUsername || !USERNAME_REGEX.test(wardenUsername)) {
+        toast.error('Warden Username must be 3-40 characters (letters, numbers, ., _, -)');
+        return false;
+      }
+      if (wardenPhoneDigits.length < 7) {
+        toast.error('Valid Warden Mobile Number is required');
+        return false;
+      }
+      if (adminEmail === wardenEmail) {
+        toast.error('Hostel Admin and Warden must use distinct email addresses');
+        return false;
+      }
+      if (adminUsername.toLowerCase() === wardenUsername.toLowerCase()) {
+        toast.error('Hostel Admin and Warden must use distinct usernames');
         return false;
       }
       return true;
@@ -356,10 +443,30 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
     return true;
   };
 
-  const handleNext = () => {
-    if (validateStep(currentStep)) {
-      setCurrentStep((prev) => Math.min(prev + 1, 4));
+  const handleNext = async () => {
+    if (!validateStep(currentStep)) return;
+    if (currentStep === 3) {
+      const check = await checkAccountsAvailabilityNow();
+      if (check) {
+        if (!check.email.available) {
+          toast.error(check.email.message || 'Hostel Admin email is already registered');
+          return;
+        }
+        if (!check.username.available) {
+          toast.error(check.username.message || 'Hostel Admin username is already taken');
+          return;
+        }
+        if (!check.secondEmail.available) {
+          toast.error(check.secondEmail.message || 'Warden email is invalid or already registered');
+          return;
+        }
+        if (!check.secondUsername.available) {
+          toast.error(check.secondUsername.message || 'Warden username is invalid or already taken');
+          return;
+        }
+      }
     }
+    setCurrentStep((prev) => Math.min(prev + 1, 4));
   };
 
   const handleBack = () => {
@@ -406,7 +513,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
       setIsResendingWarden(true);
       const res = await superAdminService.resendInvitation(provisioningResult.wardenAccount.id);
       if (res.success) {
-        toast.success('Warden invitation re-sent to Hostel Admin successfully!');
+        toast.success('Warden invitation re-sent directly to the Warden!');
         setProvisioningResult((prev) =>
           prev
             ? {
@@ -441,13 +548,32 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
 
     try {
       setIsSubmitting(true);
+      const rawAdminPhone = (formData.adminPhone || '').trim();
+      const formattedAdminPhone = rawAdminPhone
+        ? rawAdminPhone.startsWith('+')
+          ? rawAdminPhone
+          : `${adminCountryCode} ${rawAdminPhone}`
+        : '';
+      const rawWardenPhone = (formData.wardenPhone || '').trim();
+      const formattedWardenPhone = rawWardenPhone
+        ? rawWardenPhone.startsWith('+')
+          ? rawWardenPhone
+          : `${wardenCountryCode} ${rawWardenPhone}`
+        : '';
+
       const payload: OnboardTenantPayload = {
         ...formData,
+        adminPhone: formattedAdminPhone,
+        wardenPhone: formattedWardenPhone,
+        adminUsername: (formData.adminUsername || '').trim(),
+        wardenUsername: (formData.wardenUsername || '').trim(),
+        idempotencyKey,
         planId: selectedPlan!._id,
         planCode: selectedPlan!.code,
         billingCycle: formData.billingCycle || 'MONTHLY',
         activationMode: 'PENDING_PAYMENT',
       };
+      delete payload.adminPassword;
       const res = await superAdminService.createOrganization(payload);
       if (res.success && res.data) {
         toast.success(`Organization '${formData.name}' created on ${selectedPlan!.name}. Choose an activation method next.`);
@@ -786,7 +912,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
             {[
               { num: 1, label: 'KYC & Entity' },
               { num: 2, label: 'Property' },
-              { num: 3, label: 'Admin Account' },
+              { num: 3, label: 'Admin & Warden' },
               { num: 4, label: 'Select Plan' },
               { num: 5, label: 'Activate' },
               { num: 6, label: 'Summary' },
@@ -1177,28 +1303,10 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                 </div>
               </div>
 
-              {/* Warden / Manager in-charge */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="wardenName">Warden / Manager Name</Label>
-                  <Input
-                    id="wardenName"
-                    placeholder="e.g., Mrs. Lakshmi Rao"
-                    value={formData.wardenName}
-                    onChange={(e) => setFormData({ ...formData, wardenName: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="wardenPhone">Warden Phone</Label>
-                  <Input
-                    id="wardenPhone"
-                    placeholder="+91 9988776655"
-                    value={formData.wardenPhone}
-                    onChange={(e) => setFormData({ ...formData, wardenPhone: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="emergencyContact">24x7 Emergency Contact</Label>
+              {/* Property Emergency Contact */}
+              <div className="pt-2">
+                <div className="space-y-1.5 max-w-md">
+                  <Label htmlFor="emergencyContact">24x7 Hostel Emergency Contact</Label>
                   <Input
                     id="emergencyContact"
                     placeholder="+91 9112233445"
@@ -1210,98 +1318,261 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
             </div>
           )}
 
-          {/* STEP 3: ADMINISTRATOR ACCOUNT */}
+          {/* STEP 3: HOSTEL ADMIN & WARDEN DETAILS */}
           {currentStep === 3 && (
-            <div className="space-y-4">
-              <div className="p-4 rounded-xl border border-blue-500/30 bg-blue-500/5 flex items-start gap-3">
-                <UserCheck className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
-                <div className="text-xs text-muted-foreground leading-relaxed">
-                  <span className="font-semibold text-foreground block mb-0.5">Primary Tenant Administrator</span>
-                  This administrator will receive full Organization Owner rights, branch access, student records management, and staff account provisioning.
+            <div className="space-y-6">
+              {/* Section B: Hostel Admin Details */}
+              <div className="p-4 rounded-xl border border-blue-500/25 bg-blue-500/[0.03] space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/60 pb-3">
+                  <div className="flex items-start gap-2.5">
+                    <UserCheck className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
+                    <div className="text-xs leading-relaxed">
+                      <span className="font-semibold text-foreground text-sm block">Section B — Hostel Admin Details</span>
+                      <span className="text-muted-foreground">
+                        Full organization access, branch configuration, student records, billing, and staff provisioning.
+                      </span>
+                    </div>
+                  </div>
+                  <Badge variant="outline" className="border-blue-500/40 text-blue-300 bg-blue-500/10 text-[11px]">
+                    Role: Hostel Admin
+                  </Badge>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="adminName">Hostel Admin Full Name *</Label>
+                    <Input
+                      id="adminName"
+                      required
+                      placeholder="e.g., Rajesh Kumar"
+                      value={formData.adminName}
+                      onChange={(e) => setFormData({ ...formData, adminName: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="adminDesignation">Designation / Title</Label>
+                    <Input
+                      id="adminDesignation"
+                      placeholder="e.g., Managing Director"
+                      value={formData.adminDesignation}
+                      onChange={(e) => setFormData({ ...formData, adminDesignation: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="adminEmail">Hostel Admin Email Address *</Label>
+                    <Input
+                      id="adminEmail"
+                      type="email"
+                      required
+                      placeholder="rajesh@apexliving.com"
+                      value={formData.adminEmail}
+                      onChange={(e) => {
+                        setAvailability(null);
+                        setFormData({ ...formData, adminEmail: e.target.value });
+                      }}
+                    />
+                    {availability?.email?.provided && (
+                      <p className={`text-[11px] ${availability.email.available ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {availability.email.available ? '✓ Email available' : availability.email.message}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor="adminUsername">Hostel Admin Username *</Label>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-5 px-1.5 text-[11px] text-amber-400 hover:text-amber-300 gap-1"
+                        onClick={() => {
+                          setAvailability(null);
+                          setFormData((prev) => ({
+                            ...prev,
+                            adminUsername: buildSuggestedUsername(prev.adminName || '', 'admin'),
+                          }));
+                        }}
+                      >
+                        <Sparkles className="w-3 h-3" /> Suggest
+                      </Button>
+                    </div>
+                    <Input
+                      id="adminUsername"
+                      required
+                      placeholder="e.g., rajesh.admin"
+                      value={formData.adminUsername || ''}
+                      onChange={(e) => {
+                        setAvailability(null);
+                        setFormData({ ...formData, adminUsername: e.target.value.replace(/\s+/g, '') });
+                      }}
+                    />
+                    {availability?.username?.provided && (
+                      <p className={`text-[11px] ${availability.username.available ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {availability.username.available ? '✓ Username available' : availability.username.message}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 max-w-md">
+                  <Label htmlFor="adminPhone">Hostel Admin Mobile Number</Label>
+                  <div className="flex gap-2">
+                    <Select value={adminCountryCode} onValueChange={setAdminCountryCode}>
+                      <SelectTrigger className="w-24 shrink-0">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {COUNTRY_CODES.map((code) => (
+                          <SelectItem key={code} value={code}>
+                            {code}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      id="adminPhone"
+                      placeholder="9876543210"
+                      value={formData.adminPhone}
+                      onChange={(e) => setFormData({ ...formData, adminPhone: e.target.value })}
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="adminName">Administrator Full Name *</Label>
-                  <Input
-                    id="adminName"
-                    required
-                    placeholder="e.g., Rajesh Kumar"
-                    value={formData.adminName}
-                    onChange={(e) => setFormData({ ...formData, adminName: e.target.value })}
-                  />
+              {/* Section C: Warden Details */}
+              <div className="p-4 rounded-xl border border-purple-500/25 bg-purple-500/[0.03] space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/60 pb-3">
+                  <div className="flex items-start gap-2.5">
+                    <KeyRound className="w-5 h-5 text-purple-400 shrink-0 mt-0.5" />
+                    <div className="text-xs leading-relaxed">
+                      <span className="font-semibold text-foreground text-sm block">Section C — Warden Details</span>
+                      <span className="text-muted-foreground">
+                        Dedicated branch-scoped Warden account. Receives a direct onboarding email to set their own password.
+                      </span>
+                    </div>
+                  </div>
+                  <Badge variant="outline" className="border-purple-500/40 text-purple-300 bg-purple-500/10 text-[11px]">
+                    Role: Warden (Branch Scoped)
+                  </Badge>
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="adminDesignation">Designation / Role</Label>
-                  <Input
-                    id="adminDesignation"
-                    placeholder="e.g., Managing Director / Head Warden"
-                    value={formData.adminDesignation}
-                    onChange={(e) => setFormData({ ...formData, adminDesignation: e.target.value })}
-                  />
-                </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="adminEmail">Official Login Email *</Label>
-                  <Input
-                    id="adminEmail"
-                    type="email"
-                    required
-                    placeholder="rajesh@apexliving.com"
-                    value={formData.adminEmail}
-                    onChange={(e) => setFormData({ ...formData, adminEmail: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="adminPhone">Mobile & WhatsApp Number</Label>
-                  <Input
-                    id="adminPhone"
-                    placeholder="+91 9876543210"
-                    value={formData.adminPhone}
-                    onChange={(e) => setFormData({ ...formData, adminPhone: e.target.value })}
-                  />
-                </div>
-              </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="wardenName">Warden Full Name *</Label>
+                    <Input
+                      id="wardenName"
+                      required
+                      placeholder="e.g., Mrs. Lakshmi Rao"
+                      value={formData.wardenName}
+                      onChange={(e) => setFormData({ ...formData, wardenName: e.target.value })}
+                    />
+                  </div>
 
-              {/* Password Section */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="adminPassword">Initial Temporary Password *</Label>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="wardenEmail">Warden Email Address *</Label>
+                    <Input
+                      id="wardenEmail"
+                      type="email"
+                      required
+                      placeholder="lakshmi.warden@apexliving.com"
+                      value={formData.wardenEmail || ''}
+                      onChange={(e) => {
+                        setAvailability(null);
+                        setFormData({ ...formData, wardenEmail: e.target.value });
+                      }}
+                    />
+                    {availability?.secondEmail?.provided && (
+                      <p className={`text-[11px] ${availability.secondEmail.available ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {availability.secondEmail.available ? '✓ Email available' : availability.secondEmail.message}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor="wardenUsername">Warden Username *</Label>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-5 px-1.5 text-[11px] text-purple-300 hover:text-purple-200 gap-1"
+                        onClick={() => {
+                          setAvailability(null);
+                          setFormData((prev) => ({
+                            ...prev,
+                            wardenUsername: buildSuggestedUsername(prev.wardenName || '', 'warden'),
+                          }));
+                        }}
+                      >
+                        <Sparkles className="w-3 h-3" /> Suggest from Name
+                      </Button>
+                    </div>
+                    <Input
+                      id="wardenUsername"
+                      required
+                      placeholder="e.g., lakshmi.warden"
+                      value={formData.wardenUsername || ''}
+                      onChange={(e) => {
+                        setAvailability(null);
+                        setFormData({ ...formData, wardenUsername: e.target.value.replace(/\s+/g, '') });
+                      }}
+                    />
+                    {availability?.secondUsername?.provided && (
+                      <p className={`text-[11px] ${availability.secondUsername.available ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {availability.secondUsername.available ? '✓ Username available' : availability.secondUsername.message}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="wardenPhone">Warden Mobile Number *</Label>
+                    <div className="flex gap-2">
+                      <Select value={wardenCountryCode} onValueChange={setWardenCountryCode}>
+                        <SelectTrigger className="w-24 shrink-0">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {COUNTRY_CODES.map((code) => (
+                            <SelectItem key={code} value={code}>
+                              {code}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Input
+                        id="wardenPhone"
+                        required
+                        placeholder="9988776655"
+                        value={formData.wardenPhone}
+                        onChange={(e) => setFormData({ ...formData, wardenPhone: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/40 text-xs">
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>No temporary passwords sent in email — both accounts activate via personal one-time links.</span>
+                  </div>
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="outline"
                     size="sm"
-                    className="h-6 text-xs text-amber-400 hover:text-amber-300 gap-1 p-0"
-                    onClick={generatePassword}
+                    disabled={isCheckingAvailability}
+                    onClick={checkAccountsAvailabilityNow}
+                    className="h-7 text-xs gap-1.5"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Auto-Generate Password
+                    {isCheckingAvailability ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                    Verify Availability
                   </Button>
                 </div>
-                <div className="relative">
-                  <Input
-                    id="adminPassword"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    placeholder="Enter or generate temporary password"
-                    value={formData.adminPassword}
-                    onChange={(e) => setFormData({ ...formData, adminPassword: e.target.value })}
-                    className="pr-10"
-                  />
-                  <button
-                    type="button"
-                    className="absolute right-3 top-2.5 text-muted-foreground hover:text-foreground"
-                    onClick={() => setShowPassword(!showPassword)}
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  The administrator will be prompted to reset their password upon first sign-in.
-                </p>
               </div>
             </div>
           )}
@@ -1911,14 +2182,34 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
                   <div className="flex items-center gap-2">
                     <Building2 className="w-4 h-4 text-amber-400" />
-                    <span className="font-semibold text-sm text-foreground">Hostel Branch Record</span>
+                    <span className="font-semibold text-sm text-foreground">Organization &amp; Hostel Record</span>
                   </div>
-                  <Badge variant="outline" className="border-emerald-500/40 text-emerald-400 bg-emerald-500/10 text-xs">
-                    {provisioningResult.hostel?.status || 'ACTIVE'}
-                  </Badge>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline" className="border-emerald-500/40 text-emerald-400 bg-emerald-500/10 text-xs">
+                      {provisioningResult.hostel?.status || 'ACTIVE'}
+                    </Badge>
+                    {orgId && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          onClose();
+                          navigate(`/super-admin/organizations/${orgId}`);
+                        }}
+                        className="h-7 text-xs gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" /> View Hostel
+                      </Button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div>
+                    <span className="text-muted-foreground block">Organization</span>
+                    <span className="font-semibold text-foreground">{provisioningResult.organization?.name || formData.name}</span>
+                  </div>
                   <div>
                     <span className="text-muted-foreground block">Hostel Name</span>
                     <span className="font-semibold text-foreground">{provisioningResult.hostel?.name || formData.branchName}</span>
@@ -1929,11 +2220,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                   </div>
                   <div>
                     <span className="text-muted-foreground block">Bed Capacity</span>
-                    <span className="font-semibold text-foreground">{provisioningResult.hostel?.capacity || formData.capacity} Beds</span>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block">Gender Scoping</span>
-                    <span className="font-semibold text-foreground">{provisioningResult.hostel?.genderType || formData.genderType}</span>
+                    <span className="font-semibold text-foreground">{provisioningResult.hostel?.capacity || formData.capacity} Beds ({provisioningResult.hostel?.genderType || formData.genderType})</span>
                   </div>
                 </div>
               </div>
@@ -1943,37 +2230,51 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
                   <div className="flex items-center gap-2">
                     <UserCheck className="w-4 h-4 text-blue-400" />
-                    <span className="font-semibold text-sm text-foreground">Hostel Administrator Account</span>
+                    <span className="font-semibold text-sm text-foreground">Hostel Admin Account</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Badge variant="outline" className="text-xs">
-                      Status: {provisioningResult.adminAccount?.status === 'ACTIVE' ? 'ACTIVE (Accepted)' : 'INVITED (Pending Activation)'}
+                      Account Status: {provisioningResult.adminAccount?.status === 'ACTIVE' ? 'ACTIVE' : 'Pending Activation'}
                     </Badge>
+                    {provisioningResult.adminAccount?.email && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          onClose();
+                          navigate(`/super-admin/users?search=${encodeURIComponent(provisioningResult.adminAccount?.email || '')}`);
+                        }}
+                        className="h-7 text-xs gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" /> View Hostel Admin
+                      </Button>
+                    )}
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                   <div>
-                    <span className="text-muted-foreground block">Administrator Name</span>
+                    <span className="text-muted-foreground block">Admin Name</span>
                     <span className="font-semibold text-foreground">{provisioningResult.adminAccount?.name}</span>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block">Login Email</span>
-                    <span className="font-mono text-foreground">{provisioningResult.adminAccount?.email}</span>
                   </div>
                   <div>
                     <span className="text-muted-foreground block">Username</span>
                     <span className="font-mono text-foreground">{provisioningResult.adminAccount?.username}</span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground block">Email Address</span>
+                    <span className="font-mono text-foreground">{provisioningResult.adminAccount?.email}</span>
                   </div>
                 </div>
 
                 <div className="pt-2 border-t border-border/40 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs">
                     <Mail className="w-3.5 h-3.5 text-muted-foreground" />
-                    <span className="text-muted-foreground">Welcome Email Status:</span>
+                    <span className="text-muted-foreground">Email Status:</span>
                     {provisioningResult.adminAccount?.invitationEmailStatus === 'sent' ? (
                       <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/30 text-xs">
-                        Sent (Activation Link Emailed)
+                        Sent directly to Hostel Admin
                       </Badge>
                     ) : provisioningResult.adminAccount?.invitationEmailStatus === 'failed' ? (
                       <Badge className="bg-destructive/20 text-destructive border-destructive/30 text-xs">
@@ -1993,7 +2294,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                     className="h-7 text-xs gap-1 border-amber-500/30 hover:border-amber-500/60"
                   >
                     {isResendingAdmin ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-                    Resend Welcome Email
+                    Resend Hostel Admin Invitation
                   </Button>
                 </div>
               </div>
@@ -2005,47 +2306,70 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                     <KeyRound className="w-4 h-4 text-purple-400" />
                     <span className="font-semibold text-sm text-foreground">Warden Account</span>
                   </div>
-                  {provisioningResult.wardenAccount ? (
-                    <Badge variant="outline" className="text-xs">
-                      Status: {provisioningResult.wardenAccount.status === 'ACTIVE' ? 'ACTIVE (Accepted)' : 'INVITED (Pending Activation)'}
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline" className="text-xs text-muted-foreground">
-                      Not Provisioned
-                    </Badge>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {provisioningResult.wardenAccount ? (
+                      <Badge variant="outline" className="text-xs">
+                        Account Status: {provisioningResult.wardenAccount.status === 'ACTIVE' ? 'ACTIVE' : 'Pending Activation'}
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-xs text-muted-foreground">
+                        Not Provisioned
+                      </Badge>
+                    )}
+                    {provisioningResult.wardenAccount?.email && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          onClose();
+                          navigate(`/super-admin/users?search=${encodeURIComponent(provisioningResult.wardenAccount?.email || '')}`);
+                        }}
+                        className="h-7 text-xs gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" /> View Warden
+                      </Button>
+                    )}
+                  </div>
                 </div>
 
                 {provisioningResult.wardenAccount ? (
                   <>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
                       <div>
                         <span className="text-muted-foreground block">Warden Name</span>
                         <span className="font-semibold text-foreground">{provisioningResult.wardenAccount.name}</span>
                       </div>
                       <div>
-                        <span className="text-muted-foreground block">Login Email / ID</span>
-                        <span className="font-mono text-foreground">{provisioningResult.wardenAccount.email}</span>
-                      </div>
-                      <div>
                         <span className="text-muted-foreground block">Username</span>
                         <span className="font-mono text-foreground">{provisioningResult.wardenAccount.username}</span>
                       </div>
+                      <div>
+                        <span className="text-muted-foreground block">Email Address</span>
+                        <span className="font-mono text-foreground">{provisioningResult.wardenAccount.email}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground block">Mobile</span>
+                        <span className="font-mono text-foreground flex items-center gap-1">
+                          <Phone className="w-3 h-3 text-muted-foreground" />
+                          {provisioningResult.wardenAccount.phone || formData.wardenPhone || 'N/A'}
+                        </span>
+                      </div>
                     </div>
 
-                    <div className="p-2.5 rounded-lg bg-blue-500/5 border border-blue-500/20 text-xs text-muted-foreground flex items-center gap-2">
-                      <Mail className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                    <div className="p-2.5 rounded-lg bg-purple-500/5 border border-purple-500/20 text-xs text-muted-foreground flex items-center gap-2">
+                      <Mail className="w-3.5 h-3.5 text-purple-400 shrink-0" />
                       <span>
-                        Warden invitation and activation link were addressed to the Hostel Admin (<strong>{provisioningResult.adminAccount?.email}</strong>) to forward to the Warden.
+                        A dedicated Warden onboarding email with a one-time password setup link was sent directly to <strong>{provisioningResult.wardenAccount.email}</strong>.
                       </span>
                     </div>
 
                     <div className="pt-2 border-t border-border/40 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-xs">
-                        <span className="text-muted-foreground">Invitation Status:</span>
+                        <span className="text-muted-foreground">Email Status:</span>
                         {provisioningResult.wardenAccount.invitationEmailStatus === 'sent' ? (
                           <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/30 text-xs">
-                            Sent to Admin for Forwarding
+                            Sent directly to Warden
                           </Badge>
                         ) : provisioningResult.wardenAccount.invitationEmailStatus === 'failed' ? (
                           <Badge className="bg-destructive/20 text-destructive border-destructive/30 text-xs">
@@ -2123,6 +2447,8 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                   onClose();
                   setCurrentStep(1);
                   setProvisioningResult(null);
+                  setAvailability(null);
+                  setIdempotencyKey(generateIdempotencyKey());
                   resetActivationState();
                 }}
                 className="bg-emerald-500 hover:bg-emerald-600 text-black font-semibold text-xs gap-1.5 shadow"
@@ -2158,9 +2484,18 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                     type="button"
                     size="sm"
                     onClick={handleNext}
+                    disabled={isCheckingAvailability}
                     className="bg-amber-500 hover:bg-amber-600 text-black font-semibold text-xs gap-1"
                   >
-                    Next Step <ChevronRight className="w-4 h-4" />
+                    {isCheckingAvailability ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Checking...
+                      </>
+                    ) : (
+                      <>
+                        Next Step <ChevronRight className="w-4 h-4" />
+                      </>
+                    )}
                   </Button>
                 ) : (
                   <Button

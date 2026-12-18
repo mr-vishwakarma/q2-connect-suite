@@ -122,7 +122,8 @@ function getStudentStatus(validDate: string | null): { label: string; type: 'exp
 }
 
 export default function AllStudents() {
-  const { user, isAdmin, loading } = useAuth();
+  const { user, isAdmin, isWarden, loading } = useAuth();
+  const hasStaffAccess = isAdmin || isWarden;
   const { selectedHostel } = useHostel();
   const navigate = useNavigate();
   const [students, setStudents] = useState<Student[]>([]);
@@ -155,10 +156,10 @@ export default function AllStudents() {
   const [fetchError, setFetchError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!loading && (!user || !isAdmin)) {
+    if (!loading && (!user || !hasStaffAccess)) {
       navigate('/login?role=admin');
     }
-  }, [user, isAdmin, loading, navigate]);
+  }, [user, hasStaffAccess, loading, navigate]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -243,20 +244,20 @@ export default function AllStudents() {
   }, [pendingBranchFilter]);
 
   useEffect(() => {
-    if (user && isAdmin) {
+    if (user && hasStaffAccess) {
       const controller = new AbortController();
       fetchStudents(controller.signal);
       return () => {
         controller.abort();
       };
     }
-  }, [user, isAdmin, fetchStudents]);
+  }, [user, hasStaffAccess, fetchStudents]);
 
   useEffect(() => {
-    if (user && isAdmin) {
+    if (user && hasStaffAccess) {
       fetchPendingRegistrations();
     }
-  }, [user, isAdmin, fetchPendingRegistrations]);
+  }, [user, hasStaffAccess, fetchPendingRegistrations]);
 
   const handleApproveRegistration = async (applicantId: string, applicantName: string) => {
     try {

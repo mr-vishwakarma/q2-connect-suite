@@ -10,7 +10,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useHostel } from "@/contexts/HostelContext";
 import { AuthProvider } from "@/contexts/AuthProvider";
 import { HostelProvider } from "@/contexts/HostelProvider";
-import { ProtectedAdminRoute } from "@/components/auth/ProtectedAdminRoute";
+import { ProtectedAdminRoute, AdminOnlyRoute } from "@/components/auth/ProtectedAdminRoute";
 import { AdminLayout } from "@/components/admin/AdminLayout";
 import ScrollToTop from "@/components/ScrollToTop";
 import { GlobalErrorBoundary } from "@/components/common/GlobalErrorBoundary";
@@ -18,7 +18,7 @@ import { PageErrorBoundary } from "@/components/common/PageErrorBoundary";
 import { OfflineBanner } from "@/components/common/OfflineBanner";
 
 function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
-  const { user, isSuperAdmin, isAdmin, loading, policyStatus } = useAuth();
+  const { user, isSuperAdmin, isAdmin, isWarden, loading, policyStatus } = useAuth();
   const location = useLocation();
 
   if (loading) return null;
@@ -31,7 +31,7 @@ function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
     if (isSuperAdmin || user.role === 'super_admin' || user.isSuperAdmin) {
       return <Navigate to="/super-admin/dashboard" replace />;
     }
-    if (isAdmin || user.role === 'admin') {
+    if (isAdmin || isWarden || user.role === 'admin' || user.role === 'warden') {
       return <Navigate to="/admin/dashboard" replace />;
     }
     if (policyStatus && (!policyStatus.allAccepted || policyStatus.requiresAcceptance)) {
@@ -248,29 +248,29 @@ const App = () => (
                 <Route path="fee-history" element={<FeeHistory />} />
               </Route>
 
-              {/* Tenant Hostel Admin Protected Routes */}
+              {/* Tenant Hostel Admin & Warden Protected Routes */}
               <Route path="/admin" element={<AdminShell />}>
                 <Route index element={<Navigate to="/admin/dashboard" replace />} />
                 <Route path="dashboard" element={<AdminDashboard />} />
-                <Route path="analytics" element={<AdminAnalytics />} />
-                <Route path="register-student" element={<RegisterStudent />} />
-                <Route path="registration-form" element={<RegistrationFormBuilder />} />
+                <Route path="analytics" element={<AdminOnlyRoute><AdminAnalytics /></AdminOnlyRoute>} />
+                <Route path="register-student" element={<AdminOnlyRoute><RegisterStudent /></AdminOnlyRoute>} />
+                <Route path="registration-form" element={<AdminOnlyRoute><RegistrationFormBuilder /></AdminOnlyRoute>} />
                 <Route path="complaints" element={<AdminComplaints />} />
                 <Route path="suggestions" element={<AdminSuggestions />} />
                 <Route path="students" element={<AllStudents />} />
                 <Route path="alerts" element={<AdminAlerts />} />
-                <Route path="admin-management" element={<AdminManagement />} />
+                <Route path="admin-management" element={<AdminOnlyRoute><AdminManagement /></AdminOnlyRoute>} />
                 <Route path="admins" element={<Navigate to="/admin/admin-management" replace />} />
-                <Route path="fees" element={<FeeManagement />} />
+                <Route path="fees" element={<AdminOnlyRoute><FeeManagement /></AdminOnlyRoute>} />
                 <Route path="payments" element={<Navigate to="/admin/fees" replace />} />
-                <Route path="billing" element={<Billing />} />
-                <Route path="rooms" element={<RoomManagement />} />
+                <Route path="billing" element={<AdminOnlyRoute><Billing /></AdminOnlyRoute>} />
+                <Route path="rooms" element={<AdminOnlyRoute><RoomManagement /></AdminOnlyRoute>} />
                 <Route path="attendance" element={<AttendanceManagement />} />
-                <Route path="expenses" element={<ExpenseManagement />} />
-                <Route path="cashflow" element={<CashflowAnalyzer />} />
+                <Route path="expenses" element={<AdminOnlyRoute><ExpenseManagement /></AdminOnlyRoute>} />
+                <Route path="cashflow" element={<AdminOnlyRoute><CashflowAnalyzer /></AdminOnlyRoute>} />
                 <Route path="leave-requests" element={<LeaveRequests />} />
                 <Route path="laundry" element={<LaundryManagement />} />
-                <Route path="settings" element={<AdminSettings />} />
+                <Route path="settings" element={<AdminOnlyRoute><AdminSettings /></AdminOnlyRoute>} />
                 <Route path="notifications" element={<Notifications />} />
               </Route>
 

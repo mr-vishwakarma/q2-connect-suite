@@ -18,6 +18,7 @@ const {
   getAdmins,
   deleteAdmin,
   requestPasswordReset,
+  verifyPasswordToken,
   resetPassword,
   googleLogin,
   initiateGoogleOAuth,
@@ -67,6 +68,7 @@ router.delete('/sessions/:sessionId', protect, revokeActiveSession);
 router.get('/admin-exists', checkAdminExists);
 
 // Password Reset (dedicated rate limiter)
+router.get('/password/verify', passwordResetLimiter, verifyPasswordToken);
 router.post('/password/forgot', passwordResetLimiter, requestPasswordReset);
 router.post('/password/reset', passwordResetLimiter, resetPassword);
 router.post('/request-reset', passwordResetLimiter, requestPasswordReset);

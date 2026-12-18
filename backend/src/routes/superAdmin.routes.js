@@ -35,6 +35,7 @@ router.post('/hostels', superAdminController.createHostel);
 router.post('/hostels/:id/provision-warden', superAdminController.provisionHostelWarden);
 
 // 4. Global User Management
+router.get('/users/check-availability', superAdminController.checkAccountAvailability);
 router.get('/users', superAdminController.getUsers);
 router.get('/users/:id', superAdminController.getUser);
 router.patch('/users/:id/status', superAdminController.updateUserStatus);

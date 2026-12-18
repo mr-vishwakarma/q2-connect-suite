@@ -8,7 +8,32 @@ const Student = require('../models/Student');
 const Room = require('../models/Room');
 const User = require('../models/User');
 const Settings = require('../models/Settings');
+const { startSafeTransaction } = require('../utils/transaction');
+const {
+  isValidEmail,
+  sendHostelOnboardingWelcomeEmail,
+  sendWardenWelcomeEmail,
+  getTrustedFrontendUrl,
+} = require('../utils/email');
 const { DEFAULT_FEATURES } = require('../constants/saas.constants');
+
+const USERNAME_REGEX = /^[a-zA-Z0-9._-]{3,40}$/;
+
+function createHttpError(message, statusCode = 400, code = undefined) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  if (code) err.code = code;
+  return err;
+}
+
+function getInvitationExpiryHours() {
+  const parsed = Number(process.env.INVITATION_TOKEN_EXPIRY_HOURS || 168);
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : 168;
+}
+
+function normalizePhoneDigits(phone) {
+  return String(phone || '').replace(/[^0-9]/g, '');
+}
 const {
   getPublishedPlanOrFail,
   validatePlanAndCycle,
@@ -167,15 +192,170 @@ const organizationService = {
     };
   },
 
-  async createOrganization(data, creatorUserId) {
-    if (!data.name || !data.name.trim()) {
-      throw new Error('Organization name is required');
-    }
-    if (!data.contactEmail || !data.contactEmail.trim()) {
-      throw new Error('Official contact email is required');
+  async checkAvailability({ username, email, secondUsername, secondEmail } = {}) {
+    const cleanEmail = email ? String(email).toLowerCase().trim() : '';
+    const cleanUsername = username ? String(username).trim() : '';
+    const cleanUsernameLower = cleanUsername.toLowerCase();
+
+    const cleanSecondEmail = secondEmail ? String(secondEmail).toLowerCase().trim() : '';
+    const cleanSecondUsername = secondUsername ? String(secondUsername).trim() : '';
+    const cleanSecondUsernameLower = cleanSecondUsername.toLowerCase();
+
+    const result = {
+      email: { provided: Boolean(cleanEmail), valid: true, available: true, message: null },
+      username: { provided: Boolean(cleanUsername), valid: true, available: true, message: null },
+      secondEmail: { provided: Boolean(cleanSecondEmail), valid: true, available: true, message: null },
+      secondUsername: { provided: Boolean(cleanSecondUsername), valid: true, available: true, message: null },
+    };
+
+    const orClauses = [];
+    if (cleanEmail) {
+      if (!isValidEmail(cleanEmail)) {
+        result.email.valid = false;
+        result.email.available = false;
+        result.email.message = 'Invalid email address format';
+      } else {
+        orClauses.push({ email: cleanEmail });
+      }
     }
 
-    // Validate Plan & Billing Frequency strictly BEFORE creating any tenant/user records
+    if (cleanUsername) {
+      if (!USERNAME_REGEX.test(cleanUsername)) {
+        result.username.valid = false;
+        result.username.available = false;
+        result.username.message = 'Username must be 3-40 characters (letters, numbers, ., _, -)';
+      } else {
+        orClauses.push({ usernameLower: cleanUsernameLower }, { username: cleanUsername });
+      }
+    }
+
+    if (cleanSecondEmail) {
+      if (!isValidEmail(cleanSecondEmail)) {
+        result.secondEmail.valid = false;
+        result.secondEmail.available = false;
+        result.secondEmail.message = 'Invalid email address format';
+      } else if (cleanEmail && cleanSecondEmail === cleanEmail) {
+        result.secondEmail.available = false;
+        result.secondEmail.message = 'Warden email must differ from Hostel Admin email';
+      } else {
+        orClauses.push({ email: cleanSecondEmail });
+      }
+    }
+
+    if (cleanSecondUsername) {
+      if (!USERNAME_REGEX.test(cleanSecondUsername)) {
+        result.secondUsername.valid = false;
+        result.secondUsername.available = false;
+        result.secondUsername.message = 'Username must be 3-40 characters (letters, numbers, ., _, -)';
+      } else if (cleanUsernameLower && cleanSecondUsernameLower === cleanUsernameLower) {
+        result.secondUsername.available = false;
+        result.secondUsername.message = 'Warden username must differ from Hostel Admin username';
+      } else {
+        orClauses.push({ usernameLower: cleanSecondUsernameLower }, { username: cleanSecondUsername });
+      }
+    }
+
+    if (orClauses.length > 0) {
+      const existingUsers = await User.find({ $or: orClauses })
+        .select('email username usernameLower')
+        .lean();
+
+      for (const u of existingUsers) {
+        const uEmail = String(u.email || '').toLowerCase();
+        const uUsername = String(u.usernameLower || u.username || '').toLowerCase();
+
+        if (cleanEmail && uEmail === cleanEmail) {
+          result.email.available = false;
+          result.email.message = `Email '${cleanEmail}' is already registered`;
+        }
+        if (cleanSecondEmail && uEmail === cleanSecondEmail) {
+          result.secondEmail.available = false;
+          result.secondEmail.message = `Email '${cleanSecondEmail}' is already registered`;
+        }
+        if (cleanUsernameLower && uUsername === cleanUsernameLower) {
+          result.username.available = false;
+          result.username.message = `Username '${cleanUsername}' is already taken`;
+        }
+        if (cleanSecondUsernameLower && uUsername === cleanSecondUsernameLower) {
+          result.secondUsername.available = false;
+          result.secondUsername.message = `Username '${cleanSecondUsername}' is already taken`;
+        }
+      }
+    }
+
+    return result;
+  },
+
+  async createOrganization(data, creatorUserId) {
+    if (!data.name || !data.name.trim()) {
+      throw createHttpError('Organization name is required', 400);
+    }
+    if (!data.contactEmail || !data.contactEmail.trim() || !isValidEmail(data.contactEmail)) {
+      throw createHttpError('Valid official contact email is required', 400);
+    }
+
+    const idempotencyKey =
+      data.idempotencyKey && String(data.idempotencyKey).trim()
+        ? String(data.idempotencyKey).trim()
+        : null;
+
+    if (idempotencyKey) {
+      const existingByKey = await Organization.findOne({
+        onboardingIdempotencyKey: idempotencyKey,
+        isDeleted: false,
+      });
+      if (existingByKey) {
+        const [existingHostel, existingSub, existingAdmin, existingWarden] = await Promise.all([
+          Hostel.findOne({ organizationId: existingByKey._id }).sort({ createdAt: 1 }),
+          existingByKey.subscriptionId
+            ? Subscription.findById(existingByKey.subscriptionId)
+            : Subscription.findOne({ organizationId: existingByKey._id }),
+          existingByKey.primaryAdminUserId
+            ? User.findById(existingByKey.primaryAdminUserId)
+            : User.findOne({ activeOrganizationId: existingByKey._id, role: 'admin' }),
+          existingByKey.primaryWardenUserId
+            ? User.findById(existingByKey.primaryWardenUserId)
+            : User.findOne({ activeOrganizationId: existingByKey._id, role: 'warden' }),
+        ]);
+
+        return {
+          idempotentReplay: true,
+          organization: existingByKey,
+          hostel: existingHostel,
+          subscription: existingSub,
+          adminUser: existingAdmin,
+          adminAccount: existingAdmin
+            ? {
+                id: existingAdmin._id,
+                name: existingAdmin.name,
+                email: existingAdmin.email,
+                username: existingAdmin.username,
+                phone: existingAdmin.phone || '',
+                role: existingAdmin.role,
+                status: existingAdmin.status,
+                invitationEmailStatus: existingAdmin.invitationEmailStatus,
+                invitationEmailSentAt: existingAdmin.invitationEmailSentAt,
+                invitationEmailError: existingAdmin.invitationEmailError,
+              }
+            : null,
+          wardenAccount: existingWarden
+            ? {
+                id: existingWarden._id,
+                name: existingWarden.name,
+                email: existingWarden.email,
+                username: existingWarden.username,
+                phone: existingWarden.phone || '',
+                role: existingWarden.role,
+                status: existingWarden.status,
+                invitationEmailStatus: existingWarden.invitationEmailStatus,
+                invitationEmailSentAt: existingWarden.invitationEmailSentAt,
+                invitationEmailError: existingWarden.invitationEmailError,
+              }
+            : null,
+        };
+      }
+    }
+
     const selectedPlan = await getPublishedPlanOrFail(
       { planId: data.planId, planCode: data.planCode },
       { requirePublished: true }
@@ -193,12 +373,11 @@ const organizationService = {
     let trialDays = 0;
     if (isTrialRequested) {
       if (selectedPlan.trialEligible === false) {
-        const err = new Error(
-          `Free trial is not permitted for plan '${selectedPlan.name}'. Please activate via Online Payment or Voucher.`
+        throw createHttpError(
+          `Free trial is not permitted for plan '${selectedPlan.name}'. Please activate via Online Payment or Voucher.`,
+          400,
+          'TRIAL_NOT_ELIGIBLE'
         );
-        err.statusCode = 400;
-        err.code = 'TRIAL_NOT_ELIGIBLE';
-        throw err;
       }
       trialDays =
         data.trialDays !== undefined && Number(data.trialDays) > 0
@@ -212,287 +391,426 @@ const organizationService = {
     const slug = (data.slug || data.name.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-')).trim();
     const existing = await Organization.findOne({ slug });
     if (existing) {
-      throw new Error(`Organization with slug identifier '${slug}' already exists`);
+      throw createHttpError(`Organization with slug identifier '${slug}' already exists`, 409, 'SLUG_CONFLICT');
     }
 
-    // Check if admin user email or username is already taken
+    const adminName = data.adminName && data.adminName.trim() ? data.adminName.trim() : null;
+    if (!adminName) {
+      throw createHttpError('Hostel Admin full name is required', 400);
+    }
     const adminEmail = data.adminEmail ? data.adminEmail.toLowerCase().trim() : null;
-    if (!adminEmail) {
-      throw new Error('Administrator login email is required');
+    if (!adminEmail || !isValidEmail(adminEmail)) {
+      throw createHttpError('Valid Hostel Admin email address is required', 400);
     }
-    const adminUsername = (data.adminUsername || adminEmail.split('@')[0]).trim();
+    const adminUsername = data.adminUsername ? data.adminUsername.trim() : '';
+    if (!adminUsername || !USERNAME_REGEX.test(adminUsername)) {
+      throw createHttpError('Hostel Admin username must be 3-40 characters (letters, numbers, ., _, -)', 400);
+    }
 
-    const existingAdminUser = await User.findOne({
-      $or: [{ email: adminEmail }, { username: adminUsername }],
-    });
+    const wardenName = data.wardenName && data.wardenName.trim() ? data.wardenName.trim() : null;
+    if (!wardenName) {
+      throw createHttpError('Warden full name is required', 400);
+    }
+    const wardenEmail = data.wardenEmail ? data.wardenEmail.toLowerCase().trim() : null;
+    if (!wardenEmail || !isValidEmail(wardenEmail)) {
+      throw createHttpError('Valid Warden email address is required', 400);
+    }
+    const wardenUsername = data.wardenUsername ? data.wardenUsername.trim() : null;
+    if (!wardenUsername || !USERNAME_REGEX.test(wardenUsername)) {
+      throw createHttpError('Warden username must be 3-40 characters (letters, numbers, ., _, -)', 400);
+    }
+    const wardenPhone = data.wardenPhone ? data.wardenPhone.trim() : '';
+    if (normalizePhoneDigits(wardenPhone).length < 7) {
+      throw createHttpError('Valid Warden mobile number is required', 400);
+    }
+
+    if (adminEmail === wardenEmail) {
+      throw createHttpError('Hostel Admin and Warden must have distinct email addresses', 409, 'EMAIL_CONFLICT');
+    }
+    if (adminUsername.toLowerCase() === wardenUsername.toLowerCase()) {
+      throw createHttpError('Hostel Admin and Warden must have distinct usernames', 409, 'USERNAME_CONFLICT');
+    }
+
+    const [existingAdminUser, existingWardenUser] = await Promise.all([
+      User.findOne({
+        $or: [
+          { email: adminEmail },
+          { usernameLower: adminUsername.toLowerCase() },
+          { username: adminUsername },
+        ],
+      }),
+      User.findOne({
+        $or: [
+          { email: wardenEmail },
+          { usernameLower: wardenUsername.toLowerCase() },
+          { username: wardenUsername },
+        ],
+      }),
+    ]);
+
     if (existingAdminUser) {
       if (existingAdminUser.email === adminEmail) {
-        throw new Error(`An administrator account with email '${adminEmail}' already exists`);
+        throw createHttpError(`An account with email '${adminEmail}' already exists`, 409, 'EMAIL_CONFLICT');
       }
-      throw new Error(`Username '${adminUsername}' is already taken`);
+      throw createHttpError(`Username '${adminUsername}' is already taken`, 409, 'USERNAME_CONFLICT');
     }
 
-    // Check Warden details if provided in onboarding
-    const wardenName = data.wardenName && data.wardenName.trim() ? data.wardenName.trim() : null;
+    if (existingWardenUser) {
+      if (existingWardenUser.email === wardenEmail) {
+        throw createHttpError(`An account with email '${wardenEmail}' already exists`, 409, 'EMAIL_CONFLICT');
+      }
+      throw createHttpError(`Username '${wardenUsername}' is already taken`, 409, 'USERNAME_CONFLICT');
+    }
+
     const branchCode = (data.branchCode || 'MAIN').toUpperCase().trim();
-
-    let wardenEmail = data.wardenEmail ? data.wardenEmail.toLowerCase().trim() : null;
-    let wardenUsername = data.wardenUsername ? data.wardenUsername.trim() : null;
-
-    if (wardenName) {
-      if (!wardenEmail) {
-        wardenEmail = `warden_${branchCode.toLowerCase()}.${Date.now().toString(36)}@${slug}.hosteliq.internal`;
-      }
-      if (!wardenUsername) {
-        wardenUsername = `warden_${branchCode.toLowerCase()}_${Math.random().toString(36).substring(2, 6)}`;
-      }
-
-      const existingWarden = await User.findOne({
-        $or: [{ email: wardenEmail }, { username: wardenUsername }],
-      });
-      if (existingWarden) {
-        if (existingWarden.email === wardenEmail) {
-          throw new Error(`A user account with email '${wardenEmail}' already exists`);
-        }
-        throw new Error(`Warden username '${wardenUsername}' is already taken`);
-      }
-    }
-
-    // 1. Create Organization with KYC & Aadhaar
-    const initialOrgStatus = isTrialRequested ? 'TRIAL' : 'PENDING_PAYMENT';
-    const org = await Organization.create({
-      name: data.name.trim(),
-      legalName: data.legalName ? data.legalName.trim() : data.name.trim(),
-      slug,
-      contactEmail: data.contactEmail.toLowerCase().trim(),
-      phone: data.phone || '',
-      address: data.address || '',
-      city: data.city || '',
-      state: data.state || '',
-      pincode: data.pincode || '',
-      country: data.country || 'India',
-      aadhaarNumber: data.aadhaarNumber || '',
-      aadhaarDocument: data.aadhaarDocument || '',
-      gstin: data.gstin || '',
-      pan: data.pan || '',
-      orgType: data.orgType || 'Multi-Branch Chain',
-      primaryColor: data.primaryColor || '#f59e0b',
-      status: initialOrgStatus,
-    });
-
-    // 2. Create Authoritative Subscription with Exact Selected Plan & Immutable Pricing Snapshot
-    const now = new Date();
-    const catalogPrice = getPlanPriceForCycle(selectedPlan, billingCycle);
-    const snapshot = buildPricingSnapshot({
-      plan: selectedPlan,
-      billingCycle,
-      agreedPriceRupees: catalogPrice,
-      finalPayableRupees: catalogPrice,
-      source: isTrialRequested ? 'ONBOARDING_FREE_TRIAL' : 'ONBOARDING',
-    });
-
-    let periodStart = now;
-    let periodEnd;
-    let trialStartsAt = undefined;
-    let trialEndsAt = undefined;
-
-    if (isTrialRequested) {
-      trialStartsAt = now;
-      trialEndsAt = new Date(now.getTime() + trialDays * 24 * 60 * 60 * 1000);
-      periodEnd = trialEndsAt;
-    } else {
-      const calc = calculateSubscriptionPeriod({
-        activationDate: now,
-        billingCycle,
-        durationCycles: 1,
-      });
-      periodStart = calc.periodStart;
-      periodEnd = calc.periodEnd;
-    }
-
-    const subStatus = isTrialRequested ? 'TRIAL' : 'PENDING_PAYMENT';
-    const activationMethod = isTrialRequested ? 'FREE_TRIAL' : 'PENDING';
-
-    const subscription = await Subscription.create({
-      organizationId: org._id,
-      planId: selectedPlan._id,
-      status: subStatus,
-      activationMethod,
-      billingCycle,
-      renewalMode: 'MANUAL',
-      autoRenew: false,
-      agreedPriceRupees: catalogPrice,
-      amount: isTrialRequested ? 0 : catalogPrice,
-      amountPaise: isTrialRequested ? 0 : Math.round(catalogPrice * 100),
-      currency: (selectedPlan.currency || 'INR').toUpperCase(),
-      pricingSnapshot: snapshot,
-      startedAt: isTrialRequested ? now : undefined,
-      trialStartsAt,
-      trialEndsAt,
-      trialUsed: isTrialRequested,
-      currentPeriodStart: periodStart,
-      currentPeriodEnd: periodEnd,
-      history: [
-        buildHistoryEntry({
-          eventType: isTrialRequested ? 'TRIAL_STARTED' : 'ONBOARDING_SUBSCRIPTION_CREATED',
-          toStatus: subStatus,
-          toPlanId: selectedPlan._id,
-          toPlanName: selectedPlan.name,
-          billingCycle,
-          amountRupees: isTrialRequested ? 0 : catalogPrice,
-          activationMethod,
-          actor: creatorUserId ? { _id: creatorUserId } : null,
-          notes: isTrialRequested
-            ? `Onboarded with ${trialDays}-day free trial on ${selectedPlan.name} (${billingCycle})`
-            : `Onboarded with ${selectedPlan.name} (${billingCycle}); awaiting payment or voucher activation`,
-        }),
-      ],
-    });
-
-    org.subscriptionId = subscription._id;
-    await org.save();
-
-    // 3. Initialize Feature Catalog synced strictly to selected plan
-    const featuresToEnable =
-      selectedPlan.includedFeatures?.length > 0 ? selectedPlan.includedFeatures : DEFAULT_FEATURES;
-    await syncOrganizationFeatures(org._id, featuresToEnable, {
-      enabled: isTrialRequested,
-    });
-
-    // 4. Create First Property / Branch Hostel with Amenities & Policy
-    const mainHostel = await Hostel.create({
-      organizationId: org._id,
-      name: data.branchName ? data.branchName.trim() : `${data.name} - Main Branch`,
-      code: branchCode,
-      address: data.propertyAddress || data.address || '',
-      capacity: Number(data.capacity) || 100,
-      floors: Number(data.floors) || 1,
-      totalRooms: Number(data.totalRooms) || 10,
-      genderType: data.genderType || 'GIRLS',
-      amenities: Array.isArray(data.amenities) ? data.amenities : [],
-      contactPhone: data.wardenPhone || data.phone || '',
-      contactEmail: data.contactEmail || '',
-      wardenName: wardenName || '',
-      wardenPhone: data.wardenPhone || '',
-      emergencyContact: data.emergencyContact || '',
-      status: 'ACTIVE',
-      settings: {
-        lateFeePerDay: Number(data.lateFeePerDay) || 20,
-        gracePeriodDays: Number(data.gracePeriodDays) || 5,
-        laundrySlotsPerDay: 1,
-        monthlyRentDueDay: Number(data.monthlyRentDueDay) || 5,
-        securityDeposit: Number(data.securityDeposit) || 5000,
-        hasMess: data.hasMess !== false,
-        messOffNoticeHours: Number(data.messOffNoticeHours) || 24,
-        messRebatePerDay: Number(data.messRebatePerDay) || 120,
-        laundrySlotsPerWeek: Number(data.laundrySlotsPerWeek) || 2,
-        curfewTime: data.curfewTime || '21:30',
-        parentConsentRequired: data.parentConsentRequired !== false,
-      },
-    });
-
-    // Initialize hostel operational settings document (Living Operations & Rules)
-    await Settings.findOneAndUpdate(
-      { organizationId: org._id, hostel: branchCode },
-      {
-        $setOnInsert: {
-          organizationId: org._id,
-          hostelId: mainHostel._id,
-          hostel: branchCode,
-          lateFeePerDay: Number(data.lateFeePerDay) || 20,
-          gracePeriodDays: Number(data.gracePeriodDays) || 5,
-          monthlyRentDueDay: Number(data.monthlyRentDueDay) || 5,
-          securityDeposit: Number(data.securityDeposit) || 5000,
-          curfewTime: data.curfewTime || '21:30',
-          weeklyLaundrySlots: Number(data.laundrySlotsPerWeek) || 2,
-          laundrySlotsPerWeek: Number(data.laundrySlotsPerWeek) || 2,
-        },
-      },
-      { upsert: true, new: true }
-    );
-
-    // 5. Create Primary Administrator Account (Secure Token + No Plaintext Password)
     const crypto = require('crypto');
+    const expiryHours = getInvitationExpiryHours();
+    const activationExpires = new Date(Date.now() + expiryHours * 60 * 60 * 1000);
+
     const rawAdminToken = crypto.randomBytes(32).toString('hex');
     const hashedAdminToken = crypto.createHash('sha256').update(rawAdminToken).digest('hex');
-    const activationExpires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
     const randomAdminTempPassword = crypto.randomBytes(24).toString('hex') + 'A1!';
 
-    const adminUser = await User.create({
-      name: data.adminName ? data.adminName.trim() : `${data.name} Administrator`,
-      email: adminEmail,
-      username: adminUsername,
-      password: randomAdminTempPassword,
-      phone: data.adminPhone || data.phone || '',
-      role: 'admin',
-      isPrimaryAdmin: true,
-      isSuperAdmin: false,
-      activeOrganizationId: org._id,
-      activeHostelId: mainHostel._id,
-      hostels: [mainHostel.code],
-      status: 'INVITED',
-      isActive: true,
-      mustChangePassword: true,
-      activationToken: hashedAdminToken,
-      activationExpires,
-      invitationEmailStatus: 'pending',
-    });
+    const rawWardenToken = crypto.randomBytes(32).toString('hex');
+    const hashedWardenToken = crypto.createHash('sha256').update(rawWardenToken).digest('hex');
+    const randomWardenTempPassword = crypto.randomBytes(24).toString('hex') + 'W1!';
 
-    await Membership.create({
-      userId: adminUser._id,
-      organizationId: org._id,
-      role: 'ORGANIZATION_OWNER',
-      hostelAccess: ['all', mainHostel.code, mainHostel._id.toString()],
-      status: 'ACTIVE',
-    });
+    const tx = await startSafeTransaction();
+    const createdTracker = {
+      orgId: null,
+      subscriptionId: null,
+      hostelId: null,
+      settingsId: null,
+      adminUserId: null,
+      wardenUserId: null,
+      membershipIds: [],
+    };
 
-    // 6. Create Warden Account if Warden details are provided
-    let wardenUser = null;
-    let rawWardenToken = null;
+    let org;
+    let subscription;
+    let mainHostel;
+    let adminUser;
+    let wardenUser;
 
-    if (wardenName) {
-      rawWardenToken = crypto.randomBytes(32).toString('hex');
-      const hashedWardenToken = crypto.createHash('sha256').update(rawWardenToken).digest('hex');
-      const randomWardenTempPassword = crypto.randomBytes(24).toString('hex') + 'W1!';
+    try {
 
-      wardenUser = await User.create({
-        name: wardenName,
-        email: wardenEmail,
-        username: wardenUsername,
-        password: randomWardenTempPassword,
-        phone: data.wardenPhone ? data.wardenPhone.trim() : '',
-        role: 'warden',
-        isPrimaryAdmin: false,
-        isSuperAdmin: false,
-        activeOrganizationId: org._id,
-        activeHostelId: mainHostel._id,
-        hostels: [mainHostel.code],
-        status: 'INVITED',
-        isActive: true,
-        mustChangePassword: true,
-        activationToken: hashedWardenToken,
-        activationExpires,
-        invitationEmailStatus: 'pending',
+      const initialOrgStatus = isTrialRequested ? 'TRIAL' : 'PENDING_PAYMENT';
+      const [createdOrg] = await Organization.create(
+        [
+          {
+            name: data.name.trim(),
+            legalName: data.legalName ? data.legalName.trim() : data.name.trim(),
+            slug,
+            contactEmail: data.contactEmail.toLowerCase().trim(),
+            phone: data.phone || '',
+            address: data.address || '',
+            city: data.city || '',
+            state: data.state || '',
+            pincode: data.pincode || '',
+            country: data.country || 'India',
+            aadhaarNumber: data.aadhaarNumber || '',
+            aadhaarDocument: data.aadhaarDocument || '',
+            gstin: data.gstin || '',
+            pan: data.pan || '',
+            orgType: data.orgType || 'Multi-Branch Chain',
+            primaryColor: data.primaryColor || '#f59e0b',
+            status: initialOrgStatus,
+            ...(idempotencyKey ? { onboardingIdempotencyKey: idempotencyKey } : {}),
+          },
+        ],
+        tx.options
+      );
+      org = createdOrg;
+      createdTracker.orgId = org._id;
+
+      // 2. Create Authoritative Subscription with Exact Selected Plan & Immutable Pricing Snapshot
+      const now = new Date();
+      const catalogPrice = getPlanPriceForCycle(selectedPlan, billingCycle);
+      const snapshot = buildPricingSnapshot({
+        plan: selectedPlan,
+        billingCycle,
+        agreedPriceRupees: catalogPrice,
+        finalPayableRupees: catalogPrice,
+        source: isTrialRequested ? 'ONBOARDING_FREE_TRIAL' : 'ONBOARDING',
       });
 
-      await Membership.create({
-        userId: wardenUser._id,
-        organizationId: org._id,
-        role: 'WARDEN',
-        hostelAccess: [mainHostel.code, mainHostel._id.toString()],
-        status: 'ACTIVE',
+      let periodStart = now;
+      let periodEnd;
+      let trialStartsAt = undefined;
+      let trialEndsAt = undefined;
+
+      if (isTrialRequested) {
+        trialStartsAt = now;
+        trialEndsAt = new Date(now.getTime() + trialDays * 24 * 60 * 60 * 1000);
+        periodEnd = trialEndsAt;
+      } else {
+        const calc = calculateSubscriptionPeriod({
+          activationDate: now,
+          billingCycle,
+          durationCycles: 1,
+        });
+        periodStart = calc.periodStart;
+        periodEnd = calc.periodEnd;
+      }
+
+      const subStatus = isTrialRequested ? 'TRIAL' : 'PENDING_PAYMENT';
+      const activationMethod = isTrialRequested ? 'FREE_TRIAL' : 'PENDING';
+
+      const [createdSub] = await Subscription.create(
+        [
+          {
+            organizationId: org._id,
+            planId: selectedPlan._id,
+            status: subStatus,
+            activationMethod,
+            billingCycle,
+            renewalMode: 'MANUAL',
+            autoRenew: false,
+            agreedPriceRupees: catalogPrice,
+            amount: isTrialRequested ? 0 : catalogPrice,
+            amountPaise: isTrialRequested ? 0 : Math.round(catalogPrice * 100),
+            currency: (selectedPlan.currency || 'INR').toUpperCase(),
+            pricingSnapshot: snapshot,
+            startedAt: isTrialRequested ? now : undefined,
+            trialStartsAt,
+            trialEndsAt,
+            trialUsed: isTrialRequested,
+            currentPeriodStart: periodStart,
+            currentPeriodEnd: periodEnd,
+            history: [
+              buildHistoryEntry({
+                eventType: isTrialRequested ? 'TRIAL_STARTED' : 'ONBOARDING_SUBSCRIPTION_CREATED',
+                toStatus: subStatus,
+                toPlanId: selectedPlan._id,
+                toPlanName: selectedPlan.name,
+                billingCycle,
+                amountRupees: isTrialRequested ? 0 : catalogPrice,
+                activationMethod,
+                actor: creatorUserId ? { _id: creatorUserId } : null,
+                notes: isTrialRequested
+                  ? `Onboarded with ${trialDays}-day free trial on ${selectedPlan.name} (${billingCycle})`
+                  : `Onboarded with ${selectedPlan.name} (${billingCycle}); awaiting payment or voucher activation`,
+              }),
+            ],
+          },
+        ],
+        tx.options
+      );
+      subscription = createdSub;
+      createdTracker.subscriptionId = subscription._id;
+
+      // 3. Initialize Feature Catalog synced strictly to selected plan
+      const featuresToEnable =
+        selectedPlan.includedFeatures?.length > 0 ? selectedPlan.includedFeatures : DEFAULT_FEATURES;
+      await syncOrganizationFeatures(org._id, featuresToEnable, {
+        enabled: isTrialRequested,
+        session: tx.session,
       });
+
+      // 4. Create First Property / Branch Hostel with Amenities & Policy
+      const [createdHostel] = await Hostel.create(
+        [
+          {
+            organizationId: org._id,
+            name: data.branchName ? data.branchName.trim() : `${data.name} - Main Branch`,
+            code: branchCode,
+            address: data.propertyAddress || data.address || '',
+            capacity: Number(data.capacity) || 100,
+            floors: Number(data.floors) || 1,
+            totalRooms: Number(data.totalRooms) || 10,
+            genderType: data.genderType || 'GIRLS',
+            amenities: Array.isArray(data.amenities) ? data.amenities : [],
+            contactPhone: wardenPhone || data.phone || '',
+            contactEmail: data.contactEmail.toLowerCase().trim(),
+            wardenName,
+            wardenPhone,
+            emergencyContact: data.emergencyContact || '',
+            status: 'ACTIVE',
+            settings: {
+              lateFeePerDay: Number(data.lateFeePerDay) || 20,
+              gracePeriodDays: Number(data.gracePeriodDays) || 5,
+              laundrySlotsPerDay: 1,
+              monthlyRentDueDay: Number(data.monthlyRentDueDay) || 5,
+              securityDeposit: Number(data.securityDeposit) || 5000,
+              hasMess: data.hasMess !== false,
+              messOffNoticeHours: Number(data.messOffNoticeHours) || 24,
+              messRebatePerDay: Number(data.messRebatePerDay) || 120,
+              laundrySlotsPerWeek: Number(data.laundrySlotsPerWeek) || 2,
+              curfewTime: data.curfewTime || '21:30',
+              parentConsentRequired: data.parentConsentRequired !== false,
+            },
+          },
+        ],
+        tx.options
+      );
+      mainHostel = createdHostel;
+      createdTracker.hostelId = mainHostel._id;
+
+      // Initialize hostel operational settings document
+      const settingsDoc = await Settings.findOneAndUpdate(
+        { organizationId: org._id, hostel: branchCode },
+        {
+          $setOnInsert: {
+            organizationId: org._id,
+            hostelId: mainHostel._id,
+            hostel: branchCode,
+            lateFeePerDay: Number(data.lateFeePerDay) || 20,
+            gracePeriodDays: Number(data.gracePeriodDays) || 5,
+            monthlyRentDueDay: Number(data.monthlyRentDueDay) || 5,
+            securityDeposit: Number(data.securityDeposit) || 5000,
+            curfewTime: data.curfewTime || '21:30',
+            weeklyLaundrySlots: Number(data.laundrySlotsPerWeek) || 2,
+            laundrySlotsPerWeek: Number(data.laundrySlotsPerWeek) || 2,
+          },
+        },
+        { upsert: true, new: true, ...tx.options }
+      );
+      if (settingsDoc?._id) createdTracker.settingsId = settingsDoc._id;
+
+      // 5. Create Primary Hostel Administrator Account
+      const [createdAdmin] = await User.create(
+        [
+          {
+            name: adminName,
+            email: adminEmail,
+            username: adminUsername,
+            password: randomAdminTempPassword,
+            phone: data.adminPhone || data.phone || '',
+            role: 'admin',
+            isPrimaryAdmin: true,
+            isSuperAdmin: false,
+            activeOrganizationId: org._id,
+            activeHostelId: mainHostel._id,
+            hostels: [mainHostel.code],
+            status: 'INVITED',
+            isActive: true,
+            mustChangePassword: true,
+            activationToken: hashedAdminToken,
+            activationExpires,
+            invitationEmailStatus: 'pending',
+          },
+        ],
+        tx.options
+      );
+      adminUser = createdAdmin;
+      createdTracker.adminUserId = adminUser._id;
+
+      const [adminMembership] = await Membership.create(
+        [
+          {
+            userId: adminUser._id,
+            organizationId: org._id,
+            role: 'ORGANIZATION_OWNER',
+            hostelAccess: ['all', mainHostel.code, mainHostel._id.toString()],
+            status: 'ACTIVE',
+          },
+        ],
+        tx.options
+      );
+      createdTracker.membershipIds.push(adminMembership._id);
+
+      // 6. Create Dedicated Warden Account
+      const [createdWarden] = await User.create(
+        [
+          {
+            name: wardenName,
+            email: wardenEmail,
+            username: wardenUsername,
+            password: randomWardenTempPassword,
+            phone: wardenPhone,
+            role: 'warden',
+            isPrimaryAdmin: false,
+            isSuperAdmin: false,
+            activeOrganizationId: org._id,
+            activeHostelId: mainHostel._id,
+            hostels: [mainHostel.code],
+            status: 'INVITED',
+            isActive: true,
+            mustChangePassword: true,
+            activationToken: hashedWardenToken,
+            activationExpires,
+            invitationEmailStatus: 'pending',
+          },
+        ],
+        tx.options
+      );
+      wardenUser = createdWarden;
+      createdTracker.wardenUserId = wardenUser._id;
+
+      const [wardenMembership] = await Membership.create(
+        [
+          {
+            userId: wardenUser._id,
+            organizationId: org._id,
+            role: 'WARDEN',
+            hostelAccess: [mainHostel.code, mainHostel._id.toString()],
+            status: 'ACTIVE',
+          },
+        ],
+        tx.options
+      );
+      createdTracker.membershipIds.push(wardenMembership._id);
+
+      org.subscriptionId = subscription._id;
+      org.primaryAdminUserId = adminUser._id;
+      org.primaryWardenUserId = wardenUser._id;
+      await org.save(tx.options);
+
+      if (creatorUserId && String(creatorUserId) !== String(adminUser._id)) {
+        const [creatorMembership] = await Membership.create(
+          [
+            {
+              userId: creatorUserId,
+              organizationId: org._id,
+              role: 'SUPER_ADMIN',
+              hostelAccess: ['all'],
+              status: 'ACTIVE',
+            },
+          ],
+          tx.options
+        );
+        createdTracker.membershipIds.push(creatorMembership._id);
+      }
+
+      await tx.commit();
+    } catch (persistErr) {
+      await tx.abort();
+
+      if (!tx.hasTransaction) {
+        if (createdTracker.membershipIds.length > 0) {
+          await Membership.deleteMany({ _id: { $in: createdTracker.membershipIds } }).catch(() => {});
+        }
+        const userIdsToDelete = [createdTracker.wardenUserId, createdTracker.adminUserId].filter(Boolean);
+        if (userIdsToDelete.length > 0) {
+          await User.deleteMany({ _id: { $in: userIdsToDelete } }).catch(() => {});
+        }
+        if (createdTracker.settingsId) {
+          await Settings.deleteOne({ _id: createdTracker.settingsId }).catch(() => {});
+        }
+        if (createdTracker.hostelId) {
+          await Hostel.deleteOne({ _id: createdTracker.hostelId }).catch(() => {});
+        }
+        if (createdTracker.orgId) {
+          await OrganizationFeature.deleteMany({ organizationId: createdTracker.orgId }).catch(() => {});
+        }
+        if (createdTracker.subscriptionId) {
+          await Subscription.deleteOne({ _id: createdTracker.subscriptionId }).catch(() => {});
+        }
+        if (createdTracker.orgId) {
+          await Organization.deleteOne({ _id: createdTracker.orgId }).catch(() => {});
+        }
+      }
+
+      if (persistErr?.code === 11000) {
+        throw createHttpError('Duplicate organization, email, or username detected. Please review and try again.', 409, 'DUPLICATE_KEY');
+      }
+      throw persistErr;
     }
 
-    // 7. Dispatch Account Invitations & Record Delivery Status
-    const {
-      sendHostelOnboardingWelcomeEmail,
-      sendWardenInvitationToAdminEmail,
-      getTrustedFrontendUrl,
-    } = require('../utils/email');
-
+    // 7. Dispatch Separate Direct Activation Emails After Commit
     const frontendUrl = getTrustedFrontendUrl();
     const adminActivationLink = `${frontendUrl}/reset-password?token=${rawAdminToken}&type=activation`;
+    const wardenActivationLink = `${frontendUrl}/reset-password?token=${rawWardenToken}&type=activation`;
     const loginLink = `${frontendUrl}/login?role=admin`;
 
     try {
@@ -502,9 +820,10 @@ const organizationService = {
         username: adminUser.username,
         orgName: org.name,
         branchName: mainHostel.name,
-        role: 'Organization Owner & Administrator',
+        role: 'Hostel Admin',
         activationLink: adminActivationLink,
         loginLink,
+        expiryHours,
         correlationId: `onboard-admin-${adminUser._id}-${Date.now()}`,
       });
 
@@ -522,83 +841,76 @@ const organizationService = {
     }
     await adminUser.save();
 
-    if (wardenUser && rawWardenToken) {
-      const wardenActivationLink = `${frontendUrl}/reset-password?token=${rawWardenToken}&type=activation`;
-      try {
-        const wardenMailResult = await sendWardenInvitationToAdminEmail({
-          adminEmail: adminUser.email,
-          adminName: adminUser.name,
-          wardenName: wardenUser.name,
-          wardenEmail: wardenUser.email,
-          wardenUsername: wardenUser.username,
-          wardenPhone: wardenUser.phone,
-          branchName: mainHostel.name,
-          orgName: org.name,
-          activationLink: wardenActivationLink,
-          loginLink,
-          correlationId: `onboard-warden-${wardenUser._id}-${Date.now()}`,
-        });
+    try {
+      const wardenMailResult = await sendWardenWelcomeEmail({
+        to: wardenUser.email,
+        wardenEmail: wardenUser.email,
+        wardenName: wardenUser.name,
+        wardenUsername: wardenUser.username,
+        branchName: mainHostel.name,
+        orgName: org.name,
+        activationLink: wardenActivationLink,
+        loginLink,
+        expiryHours,
+        correlationId: `onboard-warden-${wardenUser._id}-${Date.now()}`,
+      });
 
-        if (wardenMailResult) {
-          wardenUser.invitationEmailStatus = 'sent';
-          wardenUser.invitationEmailSentAt = new Date();
-          wardenUser.invitationEmailError = null;
-        } else {
-          wardenUser.invitationEmailStatus = 'failed';
-          wardenUser.invitationEmailError = 'Email delivery transport returned unconfirmed status';
-        }
-      } catch (wEmailErr) {
+      if (wardenMailResult) {
+        wardenUser.invitationEmailStatus = 'sent';
+        wardenUser.invitationEmailSentAt = new Date();
+        wardenUser.invitationEmailError = null;
+      } else {
         wardenUser.invitationEmailStatus = 'failed';
-        wardenUser.invitationEmailError = wEmailErr.message;
+        wardenUser.invitationEmailError = 'Email delivery transport returned unconfirmed status';
       }
-      await wardenUser.save();
+    } catch (wEmailErr) {
+      wardenUser.invitationEmailStatus = 'failed';
+      wardenUser.invitationEmailError = wEmailErr.message;
     }
-
-    // 8. Link creator user if super admin
-    if (creatorUserId && (!adminUser || String(creatorUserId) !== String(adminUser._id))) {
-      await Membership.create({
-        userId: creatorUserId,
-        organizationId: org._id,
-        role: 'SUPER_ADMIN',
-        hostelAccess: ['all'],
-        status: 'ACTIVE',
-      }).catch(() => {});
-    }
+    await wardenUser.save();
 
     return {
+      idempotentReplay: false,
       organization: org,
       hostel: mainHostel,
       subscription,
+      plan: {
+        id: selectedPlan._id,
+        name: selectedPlan.name,
+        code: selectedPlan.code,
+      },
       adminUser,
       adminAccount: {
         id: adminUser._id,
         name: adminUser.name,
         email: adminUser.email,
         username: adminUser.username,
+        phone: adminUser.phone || '',
         role: adminUser.role,
         status: adminUser.status,
         invitationEmailStatus: adminUser.invitationEmailStatus,
         invitationEmailSentAt: adminUser.invitationEmailSentAt,
         invitationEmailError: adminUser.invitationEmailError,
       },
-      wardenAccount: wardenUser ? {
+      wardenAccount: {
         id: wardenUser._id,
         name: wardenUser.name,
         email: wardenUser.email,
         username: wardenUser.username,
+        phone: wardenUser.phone || '',
         role: wardenUser.role,
         status: wardenUser.status,
         invitationEmailStatus: wardenUser.invitationEmailStatus,
         invitationEmailSentAt: wardenUser.invitationEmailSentAt,
         invitationEmailError: wardenUser.invitationEmailError,
-      } : null,
+      },
     };
   },
 
   async resendInvitation(userId) {
     const crypto = require('crypto');
     const user = await User.findById(userId);
-    if (!user) throw new Error('User not found');
+    if (!user) throw createHttpError('User not found', 404);
 
     if (user.status === 'ACTIVE' && !user.activationToken) {
       return {
@@ -608,21 +920,16 @@ const organizationService = {
       };
     }
 
+    const expiryHours = getInvitationExpiryHours();
     const rawToken = crypto.randomBytes(32).toString('hex');
     const hashedToken = crypto.createHash('sha256').update(rawToken).digest('hex');
-    const activationExpires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const activationExpires = new Date(Date.now() + expiryHours * 60 * 60 * 1000);
 
     user.activationToken = hashedToken;
     user.activationExpires = activationExpires;
     user.invitationEmailStatus = 'pending';
     user.invitationEmailError = null;
     await user.save();
-
-    const {
-      sendHostelOnboardingWelcomeEmail,
-      sendWardenInvitationToAdminEmail,
-      getTrustedFrontendUrl,
-    } = require('../utils/email');
 
     const frontendUrl = getTrustedFrontendUrl();
     const activationLink = `${frontendUrl}/reset-password?token=${rawToken}&type=activation`;
@@ -644,9 +951,10 @@ const organizationService = {
           username: user.username,
           orgName,
           branchName,
-          role: 'Organization Owner & Administrator',
+          role: 'Hostel Admin',
           activationLink,
           loginLink,
+          expiryHours,
           correlationId: `resend-admin-${user._id}-${Date.now()}`,
         });
         if (res) {
@@ -663,31 +971,17 @@ const organizationService = {
         user.invitationEmailError = err.message;
       }
     } else if (user.role === 'warden') {
-      // Find primary admin to send the forwardable invitation
-      const primaryAdmin = await User.findOne({
-        activeOrganizationId: user.activeOrganizationId,
-        role: 'admin',
-        isPrimaryAdmin: true,
-      }) || await User.findOne({
-        activeOrganizationId: user.activeOrganizationId,
-        role: 'admin',
-      });
-
-      const recipientEmail = primaryAdmin ? primaryAdmin.email : user.email;
-      const recipientName = primaryAdmin ? primaryAdmin.name : 'Hostel Administrator';
-
       try {
-        const res = await sendWardenInvitationToAdminEmail({
-          adminEmail: recipientEmail,
-          adminName: recipientName,
-          wardenName: user.name,
+        const res = await sendWardenWelcomeEmail({
+          to: user.email,
           wardenEmail: user.email,
+          wardenName: user.name,
           wardenUsername: user.username,
-          wardenPhone: user.phone,
           branchName,
           orgName,
           activationLink,
           loginLink,
+          expiryHours,
           correlationId: `resend-warden-${user._id}-${Date.now()}`,
         });
         if (res) {
@@ -709,6 +1003,8 @@ const organizationService = {
 
     return {
       success: emailSent,
+      alreadyActive: false,
+      emailSent,
       user: {
         id: user._id,
         name: user.name,
@@ -734,27 +1030,33 @@ const organizationService = {
     const wardenName = wardenData.name && wardenData.name.trim() ? wardenData.name.trim() : null;
     if (!wardenName) throw new Error('Warden name is required');
 
-    let wardenEmail = wardenData.email ? wardenData.email.toLowerCase().trim() : null;
-    let wardenUsername = wardenData.username ? wardenData.username.trim() : null;
-
-    if (!wardenEmail) {
-      wardenEmail = `warden_${hostel.code.toLowerCase()}.${Date.now().toString(36)}@${org.slug}.hosteliq.internal`;
+    const wardenEmail = wardenData.email ? wardenData.email.toLowerCase().trim() : null;
+    if (!wardenEmail || !isValidEmail(wardenEmail)) {
+      throw createHttpError('Valid Warden email address is required', 400);
     }
-    if (!wardenUsername) {
-      wardenUsername = `warden_${hostel.code.toLowerCase()}_${Math.random().toString(36).substring(2, 6)}`;
+    const wardenUsername = wardenData.username ? wardenData.username.trim() : null;
+    if (!wardenUsername || !USERNAME_REGEX.test(wardenUsername)) {
+      throw createHttpError('Warden username must be 3-40 characters (letters, numbers, ., _, -)', 400);
     }
 
     const existing = await User.findOne({
-      $or: [{ email: wardenEmail }, { username: wardenUsername }],
+      $or: [
+        { email: wardenEmail },
+        { usernameLower: wardenUsername.toLowerCase() },
+        { username: wardenUsername },
+      ],
     });
     if (existing) {
-      if (existing.email === wardenEmail) throw new Error(`A user account with email '${wardenEmail}' already exists`);
-      throw new Error(`Username '${wardenUsername}' is already taken`);
+      if (existing.email === wardenEmail) {
+        throw createHttpError(`A user account with email '${wardenEmail}' already exists`, 409, 'EMAIL_CONFLICT');
+      }
+      throw createHttpError(`Username '${wardenUsername}' is already taken`, 409, 'USERNAME_CONFLICT');
     }
 
+    const expiryHours = getInvitationExpiryHours();
     const rawToken = crypto.randomBytes(32).toString('hex');
     const hashedToken = crypto.createHash('sha256').update(rawToken).digest('hex');
-    const activationExpires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const activationExpires = new Date(Date.now() + expiryHours * 60 * 60 * 1000);
     const randomTempPassword = crypto.randomBytes(24).toString('hex') + 'W1!';
 
     const wardenUser = await User.create({
@@ -785,45 +1087,25 @@ const organizationService = {
       status: 'ACTIVE',
     });
 
-    // Update hostel with warden info
     hostel.wardenName = wardenName;
     if (wardenData.phone) hostel.wardenPhone = wardenData.phone.trim();
     await hostel.save();
-
-    // Send invitation to Primary Admin
-    const primaryAdmin = await User.findOne({
-      activeOrganizationId: org._id,
-      role: 'admin',
-      isPrimaryAdmin: true,
-    }) || await User.findOne({
-      activeOrganizationId: org._id,
-      role: 'admin',
-    });
-
-    const recipientEmail = primaryAdmin ? primaryAdmin.email : wardenEmail;
-    const recipientName = primaryAdmin ? primaryAdmin.name : 'Hostel Administrator';
-
-    const {
-      sendWardenInvitationToAdminEmail,
-      getTrustedFrontendUrl,
-    } = require('../utils/email');
 
     const frontendUrl = getTrustedFrontendUrl();
     const activationLink = `${frontendUrl}/reset-password?token=${rawToken}&type=activation`;
     const loginLink = `${frontendUrl}/login?role=admin`;
 
     try {
-      const res = await sendWardenInvitationToAdminEmail({
-        adminEmail: recipientEmail,
-        adminName: recipientName,
-        wardenName: wardenUser.name,
+      const res = await sendWardenWelcomeEmail({
+        to: wardenUser.email,
         wardenEmail: wardenUser.email,
+        wardenName: wardenUser.name,
         wardenUsername: wardenUser.username,
-        wardenPhone: wardenUser.phone,
         branchName: hostel.name,
         orgName: org.name,
         activationLink,
         loginLink,
+        expiryHours,
         correlationId: `provision-warden-${wardenUser._id}-${Date.now()}`,
       });
       if (res) {

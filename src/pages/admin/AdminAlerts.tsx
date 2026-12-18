@@ -61,7 +61,8 @@ function formatValidDate(student: { valid_date?: string | null; start_date?: str
 }
 
 export default function AdminAlerts() {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isWarden } = useAuth();
+  const hasStaffAccess = isAdmin || isWarden;
   const { selectedHostel } = useHostel();
   const navigate = useNavigate();
   const [alertStudents, setAlertStudents] = useState<AlertStudent[]>([]);
@@ -209,10 +210,10 @@ export default function AdminAlerts() {
   }, [selectedHostel]);
 
   useEffect(() => {
-    if (user && isAdmin) {
+    if (user && hasStaffAccess) {
       fetchAlertStudents();
     }
-  }, [user, isAdmin, selectedHostel, fetchAlertStudents]);
+  }, [user, hasStaffAccess, selectedHostel, fetchAlertStudents]);
 
   const [filterType, setFilterType] = useState<'all' | 'unpaid' | 'critical' | 'warning'>('all');
 

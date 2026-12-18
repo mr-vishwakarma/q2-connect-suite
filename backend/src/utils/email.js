@@ -373,6 +373,22 @@ const sendEmail = async ({
 
   // Simulation mode bypass for automated tests
   if (process.env.NODE_ENV === 'test' || process.env.MOCK_EMAIL === 'true') {
+    if (process.env.NODE_ENV === 'test' && typeof global.__HOSTELIQ_TEST_EMAIL_HOOK__ === 'function') {
+      const hookResult = await global.__HOSTELIQ_TEST_EMAIL_HOOK__({
+        to: cleanTo,
+        subject,
+        html,
+        text,
+        purpose,
+        correlationId: effectiveCid,
+      });
+      if (hookResult && hookResult.throwError) {
+        throw new Error(hookResult.throwError);
+      }
+      if (hookResult === false) {
+        return null;
+      }
+    }
     console.log(`${logPrefix} 📧 [Simulated Email] Delivered to: ${maskedTo} (Subject: ${subject})`);
     return {
       success: true,
@@ -1497,14 +1513,18 @@ const sendHostelOnboardingWelcomeEmail = async ({
   username,
   orgName,
   branchName,
-  role = 'Organization Administrator',
+  role = 'Hostel Admin',
   activationLink,
   setupUrl,
   loginLink,
+  expiryHours = 168,
   correlationId,
 }) => {
-  const subject = `Welcome to Hosteliq — Account Activation for ${orgName}`;
-  const preheader = `Your hostel ${branchName} has been onboarded. Set your password to activate your account.`;
+  const subject = 'Welcome to Hosteliq – Your Hostel Admin Account Is Ready';
+  const expiryText = expiryHours >= 24 && expiryHours % 24 === 0
+    ? `${expiryHours / 24} days`
+    : `${expiryHours} hours`;
+  const preheader = `Your Hostel Admin account for ${branchName} is ready. Set your password to get started.`;
   const frontendUrl = getTrustedFrontendUrl();
   const effectiveActivationUrl = activationLink || setupUrl || `${frontendUrl}/reset-password`;
   const effectiveLoginUrl = loginLink || `${frontendUrl}/login?role=admin`;
@@ -1514,23 +1534,25 @@ const sendHostelOnboardingWelcomeEmail = async ({
 
 Hello ${name},
 
-Your hostel property "${branchName}" under "${orgName}" has been successfully onboarded and provisioned.
+Your hostel property "${branchName}" under "${orgName}" has been successfully onboarded. Your Hostel Admin account is ready.
 
-Hostel Administrator Account:
+Account Details:
 - Hostel Name: ${branchName}
 - Organization: ${orgName}
 - Assigned Role: ${role}
+- Admin Name: ${name}
 - Login Email: ${to}
-${username ? `- Username: ${username}\n` : ''}
-To establish your password and activate your account, open the following single-use activation link (valid for 7 days):
+${username ? `- Assigned Username: ${username}\n` : ''}
+To set your password and activate your account, open the following single-use secure link (valid for ${expiryText}):
 ${effectiveActivationUrl}
 
-Once activated, you can sign in to Hosteliq at:
+Login Instructions:
+After setting your password, sign in to the Hosteliq Hostel Admin portal using your username (${username || to}) and your new password at:
 ${effectiveLoginUrl}
 
-For security purposes, we never send permanent passwords via email. You will set your own secure password upon clicking the link.
+For security, Hosteliq never generates or emails plaintext passwords. This link is single-use and expires in ${expiryText}.
 
-If you have any questions or require assistance, please contact our support desk at ${supportEmail}.
+Need help? Contact support at ${supportEmail}.
 
 Best regards,
 Hosteliq Platform Operations Team`;
@@ -1538,41 +1560,42 @@ Hosteliq Platform Operations Team`;
   const contentHtml = `
     <p style="font-size: 14px; line-height: 1.6; color: #334155;">Hello <strong>${escapeHtml(name)}</strong>,</p>
     <p style="font-size: 14px; line-height: 1.6; color: #475569;">
-      Welcome to Hosteliq! Your hostel property <strong>${escapeHtml(branchName)}</strong> under <strong>${escapeHtml(orgName)}</strong> has been successfully provisioned.
+      Welcome to Hosteliq! Your hostel property <strong>${escapeHtml(branchName)}</strong> under <strong>${escapeHtml(orgName)}</strong> has been provisioned and your <strong>Hostel Admin</strong> account is ready.
     </p>
 
     <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px; margin: 20px 0;">
-      <p style="margin: 4px 0; font-size: 13px;"><strong>Hostel Property:</strong> ${escapeHtml(branchName)}</p>
+      <p style="margin: 4px 0; font-size: 13px;"><strong>Hostel Name:</strong> ${escapeHtml(branchName)}</p>
       <p style="margin: 4px 0; font-size: 13px;"><strong>Organization:</strong> ${escapeHtml(orgName)}</p>
       <p style="margin: 4px 0; font-size: 13px;"><strong>Assigned Role:</strong> ${escapeHtml(role)}</p>
-      <p style="margin: 4px 0; font-size: 13px;"><strong>Admin Login Email:</strong> <span style="font-family: monospace; color: #0f172a;">${escapeHtml(to)}</span></p>
-      ${username ? `<p style="margin: 4px 0; font-size: 13px;"><strong>Admin Username:</strong> <span style="font-family: monospace; color: #0f172a;">${escapeHtml(username)}</span></p>` : ''}
+      <p style="margin: 4px 0; font-size: 13px;"><strong>Admin Name:</strong> ${escapeHtml(name)}</p>
+      ${username ? `<p style="margin: 4px 0; font-size: 13px;"><strong>Assigned Username:</strong> <span style="font-family: monospace; color: #0f172a;">${escapeHtml(username)}</span></p>` : ''}
+      <p style="margin: 4px 0; font-size: 13px;"><strong>Registered Email:</strong> <span style="font-family: monospace; color: #0f172a;">${escapeHtml(to)}</span></p>
     </div>
 
     <div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 14px 18px; margin: 18px 0;">
       <p style="margin: 0; font-size: 13px; color: #166534; line-height: 1.5;">
-        🔒 <strong>Security Notice:</strong> For maximum account security, no permanent passwords are sent over email. Please use the secure button below to set your password and activate your account.
+        🔒 <strong>Account Security:</strong> For your protection, no temporary password was emailed. Use the secure button below to choose your own password and activate your Hostel Admin account.
       </p>
     </div>
 
     <div style="margin: 26px 0; text-align: center;">
       <a href="${effectiveActivationUrl}" style="display: inline-block; padding: 13px 30px; background-color: #f59e0b; color: #000000; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; letter-spacing: 0.2px;">
-        Set Password &amp; Activate Account
+        Set Your Password
       </a>
       <p style="font-size: 12px; color: #64748b; margin-top: 10px;">
-        This single-use activation link is valid for 7 days.
+        This single-use invitation link expires in ${escapeHtml(expiryText)}.
       </p>
     </div>
 
     <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-size: 12px; color: #64748b; line-height: 1.6;">
-      <p style="margin: 0 0 6px 0;"><strong>Signing in later:</strong> Once activated, access the Hosteliq admin portal at <a href="${effectiveLoginUrl}" style="color: #2563eb; text-decoration: underline;">${escapeHtml(effectiveLoginUrl)}</a>.</p>
-      <p style="margin: 0;"><strong>Need support?</strong> Reach our team anytime at <a href="mailto:${supportEmail}" style="color: #2563eb;">${escapeHtml(supportEmail)}</a>.</p>
+      <p style="margin: 0 0 6px 0;"><strong>Login Instructions:</strong> Once you set your password, sign in with your username${username ? ` (<code>${escapeHtml(username)}</code>)` : ''} or email at <a href="${effectiveLoginUrl}" style="color: #2563eb; text-decoration: underline;">${escapeHtml(effectiveLoginUrl)}</a>.</p>
+      <p style="margin: 0;"><strong>Support:</strong> Questions? Email us at <a href="mailto:${supportEmail}" style="color: #2563eb;">${escapeHtml(supportEmail)}</a>.</p>
     </div>
   `;
 
   const html = renderBrandedLayout({
     title: 'Welcome to Hosteliq',
-    subtitle: 'Hostel Admin Onboarding',
+    subtitle: 'Hostel Admin Account Ready',
     preheader,
     contentHtml,
   });
@@ -1589,115 +1612,116 @@ Hosteliq Platform Operations Team`;
 };
 
 /**
- * Send Warden account invitation email addressed to the Hostel Admin.
- * The Hostel Admin can forward this email or the activation link to the Warden.
+ * Send Warden welcome & direct password-setup email directly to the Warden's registered email
  */
-const sendWardenInvitationToAdminEmail = async ({
-  adminEmail,
-  adminName,
-  wardenName,
+const sendWardenWelcomeEmail = async ({
+  to,
   wardenEmail,
+  wardenName,
   wardenUsername,
-  wardenPhone,
   branchName,
   orgName,
   activationLink,
   loginLink,
+  expiryHours = 168,
   correlationId,
 }) => {
-  const subject = `Warden Account Invitation — Action Required for ${branchName}`;
-  const preheader = `A Warden account for ${wardenName} has been provisioned. Please forward the activation link.`;
+  const recipient = to || wardenEmail;
+  const subject = 'Welcome to Hosteliq – Your Warden Account Is Ready';
+  const expiryText = expiryHours >= 24 && expiryHours % 24 === 0
+    ? `${expiryHours / 24} days`
+    : `${expiryHours} hours`;
+  const preheader = `You have been assigned as Warden for ${branchName}. Set your password to access your portal.`;
   const frontendUrl = getTrustedFrontendUrl();
   const effectiveActivationUrl = activationLink || `${frontendUrl}/reset-password`;
   const effectiveLoginUrl = loginLink || `${frontendUrl}/login?role=admin`;
   const supportEmail = getEffectiveSupportEmail();
 
-  const text = `Hosteliq Warden Account Provisioned
+  const text = `Welcome to Hosteliq!
 
-Hello ${adminName},
+Hello ${wardenName},
 
-A dedicated Warden account has been provisioned for your hostel "${branchName}" under "${orgName}".
+You have been appointed as the Warden for "${branchName}" under "${orgName}" on Hosteliq.
 
 Warden Account Details:
-- Assigned Hostel: ${branchName}
+- Hostel Name: ${branchName}
+- Organization: ${orgName}
 - Warden Name: ${wardenName}
-- Login Email: ${wardenEmail}
-- Login Username: ${wardenUsername}
-${wardenPhone ? `- Registered Phone: ${wardenPhone}\n` : ''}
-Action Required from Hostel Administrator:
-Please forward this email or provide the secure single-use activation link below to your Warden (${wardenName}).
+- Assigned Username: ${wardenUsername}
+- Assigned Role: Warden
+- Registered Email: ${recipient}
 
-Warden Secure Activation Link (Valid for 7 days):
+Welcome to the operations team! With your Warden portal access, you can manage daily student attendance, leave approvals, laundry schedules, complaints, and suggestions for ${branchName}.
+
+To set your password and activate your account, open the following single-use secure link (valid for ${expiryText}):
 ${effectiveActivationUrl}
 
-The Warden will use this link to establish their initial password and sign in to their branch dashboard at:
+Login Instructions:
+After setting your password, sign in to Hosteliq using your username (${wardenUsername}) and your password at:
 ${effectiveLoginUrl}
 
-Security Notice:
-The Warden account is strictly restricted to operations for "${branchName}" and does not possess Organization Owner or Super Admin privileges.
-
-If you have any questions or need to reassign this account, please contact support at ${supportEmail}.
+If this link expires, please contact your Hostel Administrator or Hosteliq Support (${supportEmail}) to resend a fresh invitation.
 
 Best regards,
 Hosteliq Platform Operations Team`;
 
   const contentHtml = `
-    <p style="font-size: 14px; line-height: 1.6; color: #334155;">Hello <strong>${escapeHtml(adminName)}</strong>,</p>
+    <p style="font-size: 14px; line-height: 1.6; color: #334155;">Hello <strong>${escapeHtml(wardenName)}</strong>,</p>
     <p style="font-size: 14px; line-height: 1.6; color: #475569;">
-      A dedicated Warden account has been successfully provisioned for your hostel property <strong>${escapeHtml(branchName)}</strong> under <strong>${escapeHtml(orgName)}</strong>.
+      Welcome to Hosteliq! Your <strong>Warden</strong> account for <strong>${escapeHtml(branchName)}</strong> under <strong>${escapeHtml(orgName)}</strong> has been created and is ready for activation.
     </p>
 
     <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px; margin: 20px 0;">
-      <p style="margin: 4px 0; font-size: 13px;"><strong>Assigned Hostel:</strong> ${escapeHtml(branchName)}</p>
+      <p style="margin: 4px 0; font-size: 13px;"><strong>Hostel Name:</strong> ${escapeHtml(branchName)}</p>
+      <p style="margin: 4px 0; font-size: 13px;"><strong>Organization:</strong> ${escapeHtml(orgName)}</p>
       <p style="margin: 4px 0; font-size: 13px;"><strong>Warden Name:</strong> ${escapeHtml(wardenName)}</p>
-      <p style="margin: 4px 0; font-size: 13px;"><strong>Warden Login Email:</strong> <span style="font-family: monospace; color: #0f172a;">${escapeHtml(wardenEmail)}</span></p>
-      <p style="margin: 4px 0; font-size: 13px;"><strong>Warden Username:</strong> <span style="font-family: monospace; color: #0f172a;">${escapeHtml(wardenUsername)}</span></p>
-      ${wardenPhone ? `<p style="margin: 4px 0; font-size: 13px;"><strong>Warden Phone:</strong> ${escapeHtml(wardenPhone)}</p>` : ''}
-      <p style="margin: 4px 0; font-size: 13px;"><strong>Role:</strong> <span style="display: inline-block; padding: 2px 8px; background: #e0f2fe; color: #0369a1; border-radius: 4px; font-weight: 600;">Warden</span></p>
+      <p style="margin: 4px 0; font-size: 13px;"><strong>Assigned Username:</strong> <span style="font-family: monospace; color: #0f172a;">${escapeHtml(wardenUsername)}</span></p>
+      <p style="margin: 4px 0; font-size: 13px;"><strong>Assigned Role:</strong> <span style="display: inline-block; padding: 2px 8px; background: #ede9fe; color: #6d28d9; border-radius: 4px; font-weight: 600;">Warden</span></p>
     </div>
 
-    <div style="background-color: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 16px; margin: 20px 0;">
-      <p style="margin: 0 0 6px 0; font-size: 13px; font-weight: 600; color: #1e40af;">
-        📋 Action Required from Hostel Administrator
-      </p>
-      <p style="margin: 0; font-size: 13px; color: #1e3a8a; line-height: 1.5;">
-        Please forward this email or copy the single-use activation link below to your Warden (<strong>${escapeHtml(wardenName)}</strong>). They will need this link to set their password before they can sign in.
+    <div style="background-color: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 8px; padding: 14px 18px; margin: 18px 0;">
+      <p style="margin: 0; font-size: 13px; color: #5b21b6; line-height: 1.5;">
+        🛡️ <strong>Portal Access &amp; Security:</strong> Your account gives you operational access to student records, attendance, leave requests, laundry, complaints, and suggestions for <strong>${escapeHtml(branchName)}</strong>. Use the button below to choose your own password.
       </p>
     </div>
 
     <div style="margin: 26px 0; text-align: center;">
-      <a href="${effectiveActivationUrl}" style="display: inline-block; padding: 13px 30px; background-color: #0f172a; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; letter-spacing: 0.2px;">
-        Warden Activation Link
+      <a href="${effectiveActivationUrl}" style="display: inline-block; padding: 13px 30px; background-color: #6d28d9; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; letter-spacing: 0.2px;">
+        Set Your Password
       </a>
       <p style="font-size: 12px; color: #64748b; margin-top: 10px;">
-        Link expires in 7 days and is invalidated after first use.
-      </p>
-      <p style="font-size: 11px; color: #94a3b8; word-break: break-all; margin-top: 4px;">
-        ${escapeHtml(effectiveActivationUrl)}
+        This single-use invitation link expires in ${escapeHtml(expiryText)}.
       </p>
     </div>
 
     <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-size: 12px; color: #64748b; line-height: 1.6;">
-      <p style="margin: 0 0 6px 0;"><strong>Signing in:</strong> Wardens sign in via the standard Hosteliq staff portal at <a href="${effectiveLoginUrl}" style="color: #2563eb; text-decoration: underline;">${escapeHtml(effectiveLoginUrl)}</a>.</p>
-      <p style="margin: 0;"><strong>Data Isolation &amp; Security:</strong> The Warden is authorized strictly for branch <em>${escapeHtml(branchName)}</em> and cannot access foreign hostels or administrative settings.</p>
+      <p style="margin: 0 0 6px 0;"><strong>Login Instructions:</strong> After setting your password, sign in under the Staff / Admin tab using username <code>${escapeHtml(wardenUsername)}</code> at <a href="${effectiveLoginUrl}" style="color: #2563eb; text-decoration: underline;">${escapeHtml(effectiveLoginUrl)}</a>.</p>
+      <p style="margin: 0;"><strong>Support:</strong> Need a fresh link or help? Reach us at <a href="mailto:${supportEmail}" style="color: #2563eb;">${escapeHtml(supportEmail)}</a>.</p>
     </div>
   `;
 
   const html = renderBrandedLayout({
-    title: 'Warden Account Invitation',
-    subtitle: 'Hostel Staff Provisioning',
+    title: 'Welcome to Hosteliq',
+    subtitle: 'Warden Account Ready',
     preheader,
     contentHtml,
   });
 
   return sendEmail({
-    to: adminEmail,
+    to: recipient,
     subject,
     html,
     text,
     correlationId,
-    purpose: 'WARDEN_ACCOUNT_INVITATION',
-    metadata: { adminEmail, wardenName, wardenEmail, branchName, orgName },
+    purpose: 'WARDEN_WELCOME_ACTIVATION',
+    metadata: { wardenName, wardenUsername, branchName, orgName },
+  });
+};
+
+const sendWardenInvitationToAdminEmail = async (params) => {
+  return sendWardenWelcomeEmail({
+    ...params,
+    to: params?.wardenEmail || params?.adminEmail,
   });
 };
 
@@ -1740,6 +1764,7 @@ module.exports = {
   sendPasswordResetEmail,
   sendAdminNewStudentRegisteredNotification,
   sendHostelOnboardingWelcomeEmail,
+  sendWardenWelcomeEmail,
   sendWardenInvitationToAdminEmail,
   sendAdminActionOtpEmail,
   sendSecondaryAdminWelcomeEmail,

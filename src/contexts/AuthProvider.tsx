@@ -99,6 +99,7 @@ interface ApiErrorShape {
 interface AuthState {
   user: User | null;
   isAdmin: boolean;
+  isWarden: boolean;
   isSuperAdmin: boolean;
   isPrimaryAdmin: boolean;
   profile: Profile | null;
@@ -109,6 +110,7 @@ interface AuthState {
 const LOGGED_OUT_STATE: AuthState = {
   user: null,
   isAdmin: false,
+  isWarden: false,
   isSuperAdmin: false,
   isPrimaryAdmin: false,
   profile: null,
@@ -126,7 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authState, setAuthState] = useState<AuthState>(LOGGED_OUT_STATE);
   const [loading, setLoading] = useState(true);
 
-  const { user, isAdmin, isSuperAdmin, isPrimaryAdmin, profile, policyStatus, features } = authState;
+  const { user, isAdmin, isWarden, isSuperAdmin, isPrimaryAdmin, profile, policyStatus, features } = authState;
 
   const hasFeature = useCallback((featureKey: string): boolean => {
     if (authState.isSuperAdmin || authState.user?.isSuperAdmin || authState.user?.role === 'super_admin') return true;
@@ -179,6 +181,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           role: userData.role,
           isSuperAdmin: userData.isSuperAdmin || userData.role === 'super_admin',
           isAdmin: userData.role === 'admin' || userData.role === 'super_admin' || !!userData.isSuperAdmin,
+          isWarden: userData.role === 'warden',
           organizationId: resolvedOrgId ? String(resolvedOrgId) : null,
           organizationName: organization?.name || null,
           activeHostelId: resolvedHostelId ? String(resolvedHostelId) : null,
@@ -219,6 +222,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           user: mappedUser,
           isSuperAdmin: userData.role === 'super_admin' || !!userData.isSuperAdmin,
           isAdmin: userData.role === 'admin' || userData.role === 'super_admin' || !!userData.isSuperAdmin,
+          isWarden: userData.role === 'warden',
           isPrimaryAdmin: Boolean(userData.isPrimaryAdmin ?? userData.is_primary ?? (userData.role === 'super_admin' || userData.isSuperAdmin)),
           profile: newProfile,
           policyStatus: resolvedPolicyStatus ?? null,
@@ -338,6 +342,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       role: userData.role,
       isSuperAdmin: userData.role === 'super_admin' || !!userData.isSuperAdmin,
       isAdmin: userData.role === 'admin' || userData.role === 'super_admin' || !!userData.isSuperAdmin,
+      isWarden: userData.role === 'warden',
       organizationId: resolvedOrgId ? String(resolvedOrgId) : null,
       organizationName: organization?.name || null,
       activeHostelId: resolvedHostelId ? String(resolvedHostelId) : null,
@@ -378,6 +383,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: mappedUser,
       isSuperAdmin: userData.role === 'super_admin' || !!userData.isSuperAdmin,
       isAdmin: userData.role === 'admin' || userData.role === 'super_admin' || !!userData.isSuperAdmin,
+      isWarden: userData.role === 'warden',
       isPrimaryAdmin: Boolean(userData.isPrimaryAdmin ?? userData.is_primary ?? (userData.role === 'super_admin' || userData.isSuperAdmin)),
       profile: newProfile,
       policyStatus: resolvedPolicyStatus ?? null,
@@ -599,6 +605,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user,
     loading,
     isAdmin,
+    isWarden,
     isSuperAdmin,
     isPrimaryAdmin,
     profile,
@@ -617,6 +624,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user,
     loading,
     isAdmin,
+    isWarden,
     isSuperAdmin,
     isPrimaryAdmin,
     profile,

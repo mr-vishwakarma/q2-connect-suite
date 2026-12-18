@@ -3,6 +3,7 @@ const router = express.Router();
 const rateLimit = require('express-rate-limit');
 const { protect } = require('../middleware/auth.middleware');
 const { resolveTenantContext } = require('../middleware/tenant.middleware');
+const { adminOnly } = require('../middleware/admin.middleware');
 const {
   getPlans,
   getSubscriptionStatus,
@@ -29,9 +30,8 @@ const billingLimiter = rateLimit({
 // Public / Authenticated plan catalog
 router.get('/plans', getPlans);
 
-// Organization SaaS Billing & Subscription Endpoints (strictly protected & tenant-scoped)
-router.use(protect);
-router.use(resolveTenantContext);
+// Organization SaaS Billing & Subscription Endpoints (strictly Admin & Super Admin)
+router.use(protect, resolveTenantContext, adminOnly);
 
 router.get('/subscription', getSubscriptionStatus);
 router.get('/status', getSubscriptionStatus);

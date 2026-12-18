@@ -134,6 +134,9 @@ const updateSuggestion = async (req, res) => {
     const suggestionQuery = { _id: req.params.id };
     if (!isSuperAdmin) {
       suggestionQuery.organizationId = orgId || new mongoose.Types.ObjectId();
+      if (req.tenant?.hostelAccess && !req.tenant.hostelAccess.includes('all')) {
+        suggestionQuery.hostel = { $in: req.tenant.hostelAccess };
+      }
     } else if (orgId) {
       suggestionQuery.organizationId = orgId;
     }

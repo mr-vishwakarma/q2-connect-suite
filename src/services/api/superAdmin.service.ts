@@ -128,6 +128,8 @@ export interface ProvisionedAccountSummary {
   name?: string;
   email?: string;
   username?: string;
+  phone?: string;
+  role?: string;
   status?: string;
   temporaryPassword?: string;
   invitationEmailStatus?: string;
@@ -135,12 +137,21 @@ export interface ProvisionedAccountSummary {
 }
 
 export interface TenantOnboardingResult {
+  idempotentReplay?: boolean;
   organization: Organization;
   hostel: HostelBranch;
   subscription?: SaasSubscriptionRecord;
+  plan?: { id?: string; name?: string; code?: string };
   adminUser?: ProvisionedAccountSummary;
   adminAccount?: ProvisionedAccountSummary;
   wardenAccount?: ProvisionedAccountSummary;
+}
+
+export interface AccountAvailabilityCheckResult {
+  email: { provided: boolean; valid: boolean; available: boolean; message: string | null };
+  username: { provided: boolean; valid: boolean; available: boolean; message: string | null };
+  secondEmail: { provided: boolean; valid: boolean; available: boolean; message: string | null };
+  secondUsername: { provided: boolean; valid: boolean; available: boolean; message: string | null };
 }
 
 export interface HostelDirectoryItem extends Omit<HostelBranch, 'organizationId'> {
@@ -538,6 +549,16 @@ export const superAdminService = {
   },
 
   // 14. Account Invitations & Staff Provisioning
+  async checkAccountAvailability(params: {
+    username?: string;
+    email?: string;
+    secondUsername?: string;
+    secondEmail?: string;
+  }): Promise<ApiResponse<AccountAvailabilityCheckResult>> {
+    const res = await api.get('/super-admin/users/check-availability', { params });
+    return res.data;
+  },
+
   async resendInvitation(
     userId: string
   ): Promise<ApiResponse<{ success: boolean; user?: ProvisionedAccountSummary; alreadyActive?: boolean; message?: string }>> {

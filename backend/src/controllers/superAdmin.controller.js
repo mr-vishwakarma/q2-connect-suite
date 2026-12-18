@@ -70,16 +70,19 @@ const superAdminController = {
   async createOrganization(req, res) {
     try {
       const result = await organizationService.createOrganization(req.body, req.user._id);
-      await logAuditAction({
-        req,
-        action: 'CREATE_ORGANIZATION',
-        entityType: 'Organization',
-        entityId: result.organization._id,
-        newValue: result.organization,
-      });
-      return res.status(201).json({ success: true, data: result });
+      if (!result.idempotentReplay) {
+        await logAuditAction({
+          req,
+          action: 'CREATE_ORGANIZATION',
+          entityType: 'Organization',
+          entityId: result.organization._id,
+          newValue: result.organization,
+        });
+      }
+      return res.status(result.idempotentReplay ? 200 : 201).json({ success: true, data: result });
     } catch (error) {
-      return res.status(400).json({ success: false, message: error.message });
+      const status = error.statusCode || 400;
+      return res.status(status).json({ success: false, code: error.code, message: error.message });
     }
   },
 
@@ -660,6 +663,20 @@ const superAdminController = {
   },
 
   // --- Onboarding Invitations & Staff Provisioning ---
+  async checkAccountAvailability(req, res) {
+    try {
+      const availability = await organizationService.checkAvailability({
+        username: req.query.username,
+        email: req.query.email,
+        secondUsername: req.query.secondUsername,
+        secondEmail: req.query.secondEmail,
+      });
+      return res.status(200).json({ success: true, data: availability });
+    } catch (error) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+  },
+
   async resendInvitation(req, res) {
     try {
       const result = await organizationService.resendInvitation(req.params.id);

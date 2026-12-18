@@ -39,7 +39,8 @@ interface ComplaintApiRecord {
 }
 
 export default function AdminComplaints() {
-  const { user, isAdmin, loading } = useAuth();
+  const { user, isAdmin, isWarden, loading } = useAuth();
+  const hasStaffAccess = isAdmin || isWarden;
   const { selectedHostel } = useHostel();
   const navigate = useNavigate();
   const [complaints, setComplaints] = useState<Complaint[]>([]);
@@ -49,10 +50,10 @@ export default function AdminComplaints() {
   const [totalComplaints, setTotalComplaints] = useState(0);
 
   useEffect(() => {
-    if (!loading && (!user || !isAdmin)) {
+    if (!loading && (!user || !hasStaffAccess)) {
       navigate('/login?role=admin');
     }
-  }, [user, isAdmin, loading, navigate]);
+  }, [user, hasStaffAccess, loading, navigate]);
 
   const fetchComplaints = useCallback(async () => {
     try {
@@ -86,10 +87,10 @@ export default function AdminComplaints() {
   }, [selectedHostel, currentPage]);
 
   useEffect(() => {
-    if (user && isAdmin) {
+    if (user && hasStaffAccess) {
       fetchComplaints();
     }
-  }, [user, isAdmin, fetchComplaints]);
+  }, [user, hasStaffAccess, fetchComplaints]);
 
   const updateStatus = async (id: string, status: string) => {
     try {

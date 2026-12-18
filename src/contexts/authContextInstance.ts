@@ -9,6 +9,7 @@ export interface User {
   role: 'super_admin' | 'admin' | 'student' | 'warden' | string;
   isSuperAdmin?: boolean;
   isAdmin?: boolean;
+  isWarden?: boolean;
   organizationId?: string | null;
   organizationName?: string | null;
   activeHostelId?: string | null;
@@ -73,6 +74,7 @@ export interface AuthContextType {
   user: User | null;
   loading: boolean;
   isAdmin: boolean;
+  isWarden: boolean;
   isSuperAdmin: boolean;
   isPrimaryAdmin: boolean;
   profile: Profile | null;

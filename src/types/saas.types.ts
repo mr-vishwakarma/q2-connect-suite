@@ -89,8 +89,11 @@ export interface OnboardTenantPayload {
   totalRooms?: number;
   amenities?: string[];
   wardenName?: string;
+  wardenEmail?: string;
+  wardenUsername?: string;
   wardenPhone?: string;
   emergencyContact?: string;
+  idempotencyKey?: string;
 
   // Stage 3: Primary Administrator Account
   adminName?: string;

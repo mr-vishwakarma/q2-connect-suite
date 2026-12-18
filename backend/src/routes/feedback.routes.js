@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { protect } = require('../middleware/auth.middleware');
 const { resolveTenantContext } = require('../middleware/tenant.middleware');
-const { adminOnly } = require('../middleware/admin.middleware');
+const { adminOrWarden } = require('../middleware/admin.middleware');
 const { getComplaints, createComplaint, updateComplaint } = require('../controllers/complaints.controller');
 const { getSuggestions, createSuggestion, updateSuggestion } = require('../controllers/suggestions.controller');
 
@@ -12,11 +12,11 @@ router.use('/suggestions', protect, resolveTenantContext);
 // Complaints
 router.get('/complaints', getComplaints);
 router.post('/complaints', createComplaint);
-router.put('/complaints/:id', adminOnly, updateComplaint);
+router.put('/complaints/:id', adminOrWarden, updateComplaint);
 
 // Suggestions
 router.get('/suggestions', getSuggestions);
 router.post('/suggestions', createSuggestion);
-router.put('/suggestions/:id', adminOnly, updateSuggestion);
+router.put('/suggestions/:id', adminOrWarden, updateSuggestion);
 
 module.exports = router;

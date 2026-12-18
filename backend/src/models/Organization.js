@@ -42,6 +42,9 @@ const organizationSchema = new mongoose.Schema(
     },
     kycVerifiedAt: { type: Date },
     subscriptionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subscription' },
+    onboardingIdempotencyKey: { type: String, trim: true, unique: true, sparse: true },
+    primaryAdminUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    primaryWardenUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     settings: {
       currency: { type: String, default: 'INR' },
       timezone: { type: String, default: 'Asia/Kolkata' },

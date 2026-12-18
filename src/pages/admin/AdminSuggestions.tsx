@@ -37,7 +37,8 @@ interface SuggestionApiRecord {
 }
 
 export default function AdminSuggestions() {
-  const { user, isAdmin, loading } = useAuth();
+  const { user, isAdmin, isWarden, loading } = useAuth();
+  const hasStaffAccess = isAdmin || isWarden;
   const { selectedHostel } = useHostel();
   const navigate = useNavigate();
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
@@ -47,10 +48,10 @@ export default function AdminSuggestions() {
   const [totalSuggestions, setTotalSuggestions] = useState(0);
 
   useEffect(() => {
-    if (!loading && (!user || !isAdmin)) {
+    if (!loading && (!user || !hasStaffAccess)) {
       navigate('/login?role=admin');
     }
-  }, [user, isAdmin, loading, navigate]);
+  }, [user, hasStaffAccess, loading, navigate]);
 
   const fetchSuggestions = useCallback(async () => {
     try {
@@ -84,10 +85,10 @@ export default function AdminSuggestions() {
   }, [selectedHostel, currentPage]);
 
   useEffect(() => {
-    if (user && isAdmin) {
+    if (user && hasStaffAccess) {
       fetchSuggestions();
     }
-  }, [user, isAdmin, fetchSuggestions]);
+  }, [user, hasStaffAccess, fetchSuggestions]);
 
   const updateStatus = async (id: string, status: string) => {
     try {

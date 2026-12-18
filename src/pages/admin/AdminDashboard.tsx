@@ -63,7 +63,8 @@ interface RecentSuggestion {
 }
 
 export default function AdminDashboard() {
-  const { user, profile, isAdmin } = useAuth();
+  const { user, profile, isAdmin, isWarden } = useAuth();
+  const hasStaffAccess = isAdmin || isWarden;
   const { selectedHostel, currentBranch, isLoading: hostelLoading } = useHostel();
   const navigate = useNavigate();
 
@@ -74,7 +75,7 @@ export default function AdminDashboard() {
       return response.data;
     },
     staleTime: 60 * 1000,
-    enabled: !!(user && isAdmin),
+    enabled: !!(user && hasStaffAccess),
   });
 
   const dashboardDerived = useMemo(() => {

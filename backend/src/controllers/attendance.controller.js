@@ -87,6 +87,16 @@ const markAttendance = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Student not found in your organization' });
     }
 
+    const assignedHostelForScope = student?.hostel || hostel || '';
+    if (
+      req.tenant?.hostelAccess &&
+      !req.tenant.hostelAccess.includes('all') &&
+      !isSuperAdmin &&
+      !req.tenant.hostelAccess.includes(assignedHostelForScope)
+    ) {
+      return res.status(403).json({ success: false, message: 'Access denied for this branch student' });
+    }
+
     const targetOrgId = student?.organizationId || orgId || null;
     const targetHostelId = student?.hostelId || null;
     const targetHostel = student?.hostel || hostel || 'Q2';

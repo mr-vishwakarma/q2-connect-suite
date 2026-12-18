@@ -134,6 +134,9 @@ const updateComplaint = async (req, res) => {
     const complaintQuery = { _id: req.params.id };
     if (!isSuperAdmin) {
       complaintQuery.organizationId = orgId || new mongoose.Types.ObjectId();
+      if (req.tenant?.hostelAccess && !req.tenant.hostelAccess.includes('all')) {
+        complaintQuery.hostel = { $in: req.tenant.hostelAccess };
+      }
     } else if (orgId) {
       complaintQuery.organizationId = orgId;
     }

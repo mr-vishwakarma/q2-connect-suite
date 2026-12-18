@@ -65,7 +65,8 @@ interface NotificationApiRecord {
 
 export default function Notifications() {
   const { selectedHostel } = useHostel();
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isWarden } = useAuth();
+  const hasStaffAccess = isAdmin || isWarden;
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
@@ -127,15 +128,15 @@ export default function Notifications() {
   }, [selectedHostel]);
 
   useEffect(() => {
-    if (user && isAdmin) {
+    if (user && hasStaffAccess) {
       fetchNotifications();
       fetchStudents();
     }
-  }, [user, isAdmin, selectedHostel, fetchNotifications, fetchStudents]);
+  }, [user, hasStaffAccess, selectedHostel, fetchNotifications, fetchStudents]);
 
   // Real-time updates
   useEffect(() => {
-    if (!user || !isAdmin) return;
+    if (!user || !hasStaffAccess) return;
     const socket = getSocket();
     if (!socket.connected) {
       socket.connect();
@@ -146,7 +147,7 @@ export default function Notifications() {
     return () => {
       socket.off('notifications-updated', fetchNotifications);
     };
-  }, [user, isAdmin, selectedHostel, fetchNotifications]);
+  }, [user, hasStaffAccess, selectedHostel, fetchNotifications]);
 
   const handleSendNotification = async () => {
     if (!newNotification.title || !newNotification.message) {

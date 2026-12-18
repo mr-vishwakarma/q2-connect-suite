@@ -11,7 +11,7 @@ export interface SidebarNavigationProps {
 }
 
 function SidebarNavigationInner({ isCollapsed = false, onNavigate }: SidebarNavigationProps) {
-  const { user, isAdmin, hasFeature } = useAuth();
+  const { user, isAdmin, isWarden, hasFeature } = useAuth();
   const { selectedHostel } = useHostel();
   const [alertCount, setAlertCount] = useState(0);
 
@@ -28,18 +28,20 @@ function SidebarNavigationInner({ isCollapsed = false, onNavigate }: SidebarNavi
   }, [selectedHostel]);
 
   useEffect(() => {
-    if (user && isAdmin) {
+    if (user && (isAdmin || isWarden || user.role === 'warden')) {
       fetchAlertCount();
     }
-  }, [user, isAdmin, selectedHostel, fetchAlertCount]);
+  }, [user, isAdmin, isWarden, selectedHostel, fetchAlertCount]);
 
-  // Only recompute when hasFeature reference changes (i.e. when auth state changes)
+  // Only recompute when hasFeature or role changes
+  const isWardenUser = (isWarden || user?.role === 'warden') && !isAdmin;
   const visibleLinks = useMemo(() =>
     ADMIN_NAV_LINKS.filter((link) => {
+      if (isWardenUser && !link.allowWarden) return false;
       if (!('featureKey' in link) || !link.featureKey) return true;
       return hasFeature(link.featureKey);
     }),
-  [hasFeature]);
+  [hasFeature, isWardenUser]);
 
   return (
     <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto custom-scrollbar">

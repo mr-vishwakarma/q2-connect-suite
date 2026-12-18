@@ -1292,6 +1292,113 @@ const requestPasswordReset = async (req, res) => {
 
 // @desc    Reset password using token (or activate account using single-use activation token)
 // @route   POST /api/auth/password/reset (or /api/auth/reset-password)
+// @desc    Verify reset or account activation token before displaying password form
+// @route   GET /api/auth/password/verify
+// @access  Public
+const verifyPasswordToken = async (req, res) => {
+  try {
+    const rawToken = req.query?.token;
+    if (!rawToken || typeof rawToken !== 'string') {
+      return res.status(400).json({
+        success: false,
+        valid: false,
+        message: 'Missing verification token.',
+      });
+    }
+
+    let cleanToken = String(rawToken).trim();
+    try {
+      cleanToken = decodeURIComponent(cleanToken).trim();
+    } catch (e) {
+      // Ignore decode error
+    }
+    cleanToken = cleanToken.replace(/[.,;/>\s]+$/, '');
+    const hashedToken = crypto.createHash('sha256').update(cleanToken).digest('hex');
+
+    const user = await User.findOne({
+      $or: [
+        { resetPasswordToken: hashedToken },
+        { resetPasswordToken: cleanToken },
+        { activationToken: hashedToken },
+        { activationToken: cleanToken },
+        { 'activeResetTokens.token': hashedToken },
+        { 'activeResetTokens.token': cleanToken },
+      ],
+    }).select('name username email role status resetPasswordToken resetPasswordExpires activationToken activationExpires activeResetTokens');
+
+    if (!user) {
+      return res.status(400).json({
+        success: false,
+        valid: false,
+        message: 'Invalid or already used link. If you have already set your password, please sign in.',
+      });
+    }
+
+    if (user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
+      return res.status(403).json({
+        success: false,
+        valid: false,
+        message: 'This account is currently suspended or deactivated.',
+      });
+    }
+
+    const GRACE_BUFFER_MS = 15 * 60 * 1000;
+    const nowWithGrace = new Date(Date.now() - GRACE_BUFFER_MS);
+
+    let tokenExpiry = null;
+    let isActivation = false;
+
+    if (user.resetPasswordToken === hashedToken || user.resetPasswordToken === cleanToken) {
+      tokenExpiry = user.resetPasswordExpires;
+    } else if (user.activationToken === hashedToken || user.activationToken === cleanToken) {
+      tokenExpiry = user.activationExpires;
+      isActivation = true;
+    } else if (Array.isArray(user.activeResetTokens)) {
+      const match = user.activeResetTokens.find(
+        (t) => t.token === hashedToken || t.token === cleanToken
+      );
+      if (match) tokenExpiry = match.expires;
+    }
+
+    if (!tokenExpiry) {
+      tokenExpiry = user.resetPasswordExpires || user.activationExpires;
+    }
+
+    const isExpired = tokenExpiry && new Date(tokenExpiry) < nowWithGrace;
+    if (isExpired) {
+      return res.status(400).json({
+        success: false,
+        valid: false,
+        expired: true,
+        isActivation,
+        message: isActivation
+          ? 'This activation invitation link has expired. Please contact your Super Admin or Hostel Administrator to resend a fresh invitation.'
+          : 'This password reset link has expired. Please request a fresh reset link.',
+      });
+    }
+
+    const emailStr = String(user.email || '');
+    const [localPart, domainPart] = emailStr.split('@');
+    const emailMasked = domainPart
+      ? `${(localPart || '').slice(0, 2)}***@${domainPart}`
+      : '';
+
+    return res.status(200).json({
+      success: true,
+      valid: true,
+      expired: false,
+      isActivation,
+      role: user.role,
+      username: user.username || null,
+      name: user.name || null,
+      emailMasked,
+    });
+  } catch (error) {
+    console.error('verifyPasswordToken error:', error);
+    return res.status(500).json({ success: false, valid: false, message: 'Failed to verify link.' });
+  }
+};
+
 // @access  Public
 const resetPassword = async (req, res) => {
   try {
@@ -1368,8 +1475,24 @@ const resetPassword = async (req, res) => {
 
     const isExpired = tokenExpiry && new Date(tokenExpiry) < nowWithGrace;
 
+    if (user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
+      return res.status(403).json({
+        success: false,
+        message: 'This account is currently suspended or deactivated.',
+      });
+    }
+
     if (isExpired) {
-      // Auto-dispatch a brand-new reset email so the user is never stuck
+      if (isActivation) {
+        return res.status(400).json({
+          success: false,
+          expired: true,
+          isActivation: true,
+          message: 'This activation invitation link has expired. Please contact your Super Admin or Hostel Administrator to resend a fresh invitation.',
+        });
+      }
+
+      // Auto-dispatch a brand-new reset email for self-service password resets
       try {
         const freshResetToken = crypto.randomBytes(32).toString('hex');
         const freshHashedToken = crypto.createHash('sha256').update(freshResetToken).digest('hex');
@@ -1454,9 +1577,19 @@ const resetPassword = async (req, res) => {
       // Non-fatal
     }
 
+    const portalRole = ['admin', 'warden', 'staff', 'accountant'].includes(user.role)
+      ? 'admin'
+      : user.role === 'super_admin'
+      ? 'super_admin'
+      : 'student';
+
     return res.status(200).json({ 
       success: true, 
-      message: 'Password updated successfully',
+      message: isActivation ? 'Account activated and password set successfully' : 'Password updated successfully',
+      data: {
+        role: user.role,
+        portalRole,
+      },
     });
   } catch (error) {
     console.error('resetPassword error:', error);
@@ -1467,7 +1600,7 @@ const resetPassword = async (req, res) => {
 module.exports = { 
   login, adminLogin, superAdminLogin, registerAdmin, refreshToken, logout, getMe,
   getActiveSessions, revokeActiveSession,
-  checkAdminExists, getAdmins, deleteAdmin, requestPasswordReset, resetPassword,
+  checkAdminExists, getAdmins, deleteAdmin, requestPasswordReset, verifyPasswordToken, resetPassword,
   googleLogin, initiateGoogleOAuth, handleGoogleOAuthCallback, registerStudent, completeGoogleSetup, requestGoogleRegistration,
   sanitizeReturnTo, getGoogleCallbackUrl, signOAuthState, verifyOAuthState
 };

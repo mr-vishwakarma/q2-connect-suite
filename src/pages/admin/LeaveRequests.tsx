@@ -56,7 +56,8 @@ interface MessRequestApiRecord {
 }
 
 export default function LeaveRequests() {
-  const { user, isAdmin, loading } = useAuth();
+  const { user, isAdmin, isWarden, loading } = useAuth();
+  const hasStaffAccess = isAdmin || isWarden;
   const { selectedHostel } = useHostel();
   const navigate = useNavigate();
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
@@ -66,8 +67,8 @@ export default function LeaveRequests() {
   const [recordsOpen, setRecordsOpen] = useState(false);
 
   useEffect(() => {
-    if (!loading && (!user || !isAdmin)) navigate('/login?role=admin');
-  }, [user, isAdmin, loading, navigate]);
+    if (!loading && (!user || !hasStaffAccess)) navigate('/login?role=admin');
+  }, [user, hasStaffAccess, loading, navigate]);
 
   const fetchRequests = useCallback(async () => {
     try {
@@ -100,8 +101,8 @@ export default function LeaveRequests() {
   }, [selectedHostel]);
 
   useEffect(() => {
-    if (user && isAdmin) fetchRequests();
-  }, [user, isAdmin, selectedHostel, fetchRequests]);
+    if (user && hasStaffAccess) fetchRequests();
+  }, [user, hasStaffAccess, selectedHostel, fetchRequests]);
 
   const handleUpdateStatus = async (id: string, newStatus: string) => {
     setUpdatingId(id);
