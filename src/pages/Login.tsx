@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AuthLayout } from '@/components/auth/AuthLayout';
+import { SeoHead } from '@/components/seo/SeoHead';
 import { WorkspaceSelector, Workspace } from '@/components/auth/WorkspaceSelector';
 import { GoogleStep2Modal } from '@/components/auth/GoogleStep2Modal';
 import { GoogleInitialDetailsModal } from '@/components/auth/GoogleInitialDetailsModal';
@@ -458,6 +459,11 @@ export default function Login() {
 
   return (
     <GoogleOAuthProvider clientId={activeGoogleClientId || 'test-client-id'}>
+      <SeoHead
+        title="Sign In | Hosteliq Portal"
+        description="Sign in to Hosteliq Student, Hostel Admin, or Super Admin Portal."
+        noIndex
+      />
       <AuthLayout
         heading="Welcome back"
         subheading="Sign in to your account"

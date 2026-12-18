@@ -47,6 +47,8 @@ const registrationFormRoutes = require('./routes/registrationForm.routes');
 const courseCatalogRoutes = require('./routes/courseCatalog.routes');
 const customizationRequestRoutes = require('./routes/customizationRequest.routes');
 const enquiryRoutes = require('./routes/enquiry.routes');
+const publicDirectoryRoutes = require('./routes/publicDirectory.routes');
+const { getDynamicSitemapXml } = require('./controllers/publicDirectory.controller');
 const { verifyPolicyGate } = require('./middleware/policyGate.middleware');
 const { superAdminVoucherRoutes, checkoutVoucherRoutes } = require('./routes/voucher.routes');
 const { requestLogger } = require('./middleware/requestLogger.middleware');
@@ -66,8 +68,16 @@ app.use(requestIdMiddleware);
 // Compress all responses
 app.use(compression());
 
-// Set security HTTP headers
-app.use(helmet());
+// Set security HTTP headers (enforce long-lived HSTS for hosteliq.in / API)
+app.use(
+  helmet({
+    hsts: {
+      maxAge: 63072000,
+      includeSubDomains: true,
+      preload: true,
+    },
+  })
+);
 
 // Global rate limiting (1000 requests per 15 minutes to prevent DoS)
 const limiter = rateLimit({
@@ -102,8 +112,11 @@ app.use(mongoSanitize());
 // Data sanitization against XSS
 app.use(xss());
 
-// Anti-caching header middleware for dynamic API routes
+// Anti-caching header middleware for private dynamic API routes (public directory sets edge/browser caching)
 app.use('/api', (req, res, next) => {
+  if (req.path.startsWith('/public')) {
+    return next();
+  }
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
@@ -123,6 +136,10 @@ app.use((req, res, next) => {
 // Health check & diagnostic routes (Phase G: Liveness & Readiness Probes)
 app.use('/api/health', healthRoutes);
 app.use('/health', healthRoutes);
+
+// Public SEO Directory & Dynamic XML Sitemap (before verifyPolicyGate)
+app.get('/sitemap.xml', getDynamicSitemapXml);
+app.use('/api/public', publicDirectoryRoutes);
 
 // Mount auth routes (supports both direct domain /auth/google/callback and /api/auth/google/callback)
 app.use('/auth', authRoutes);

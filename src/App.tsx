@@ -42,7 +42,7 @@ function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
 
   return <>{children}</>;
 }
-const Index = lazy(() => import("./pages/Index"));
+import Index from "./pages/Index";
 const About = lazy(() => import("./pages/About"));
 const Contact = lazy(() => import("./pages/Contact"));
 const ConnectWithUs = lazy(() => import("./pages/ConnectWithUs"));
@@ -51,6 +51,9 @@ const Signup = lazy(() => import("./pages/Signup"));
 const RegisterAdmin = lazy(() => import("./pages/RegisterAdmin"));
 const Unauthorized = lazy(() => import("./pages/Unauthorized"));
 const OurTeam = lazy(() => import("./pages/OurTeam"));
+const HostelsDirectory = lazy(() => import("./pages/HostelsDirectory"));
+const HostelPublicDetail = lazy(() => import("./pages/HostelPublicDetail"));
+const HostelManagementSystem = lazy(() => import("./pages/HostelManagementSystem"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword.tsx"));
 const OAuthCallback = lazy(() => import("./pages/OAuthCallback"));
@@ -143,11 +146,17 @@ const superAdminTitles: Record<string, string> = {
 import { ProtectedStudentRoute } from "@/components/auth/ProtectedStudentRoute";
 import { ProtectedSuperAdminRoute } from "@/components/auth/ProtectedSuperAdminRoute";
 import { SuperAdminLayout } from "@/components/super-admin/SuperAdminLayout";
+import { SeoHead } from "@/components/seo/SeoHead";
 
 function StudentShell() {
   const location = useLocation();
   return (
     <ProtectedStudentRoute>
+      <SeoHead
+        title="Student Portal | Hosteliq"
+        description="Hosteliq Student Resident Portal"
+        noIndex
+      />
       <PageErrorBoundary key={location.pathname} pageName="Student Portal">
         <Outlet />
       </PageErrorBoundary>
@@ -170,6 +179,11 @@ function AdminShell() {
 
   return (
     <ProtectedAdminRoute>
+      <SeoHead
+        title={`${title} | Hosteliq Admin`}
+        description="Hosteliq Hostel Admin Portal"
+        noIndex
+      />
       <AdminLayout title={title} subtitle={subtitle} isTitleLoading={isTitleLoading}>
         <PageErrorBoundary key={location.pathname} pageName="Admin Portal">
           <Outlet />
@@ -185,6 +199,11 @@ function SuperAdminShell() {
 
   return (
     <ProtectedSuperAdminRoute>
+      <SeoHead
+        title={`${title} | Hosteliq Super Admin`}
+        description="Hosteliq Super Admin Control Center"
+        noIndex
+      />
       <SuperAdminLayout title={title}>
         <PageErrorBoundary key={location.pathname} pageName="Super Admin Portal">
           <Outlet />
@@ -194,14 +213,10 @@ function SuperAdminShell() {
   );
 }
 
-import { PUBLIC_GOOGLE_CLIENT_ID } from "@/config/env";
-import { GoogleOAuthProvider } from '@react-oauth/google';
-
 const App = () => (
   <GlobalErrorBoundary>
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-      <GoogleOAuthProvider clientId={PUBLIC_GOOGLE_CLIENT_ID || "not-configured"}>
       <AuthProvider>
         <HostelProvider>
           <OfflineBanner />
@@ -216,6 +231,10 @@ const App = () => (
             }>
             <Routes>
               <Route path="/" element={<PublicOnlyRoute><Index /></PublicOnlyRoute>} />
+              <Route path="/hostels" element={<HostelsDirectory />} />
+              <Route path="/hostels/city/:citySlug" element={<HostelsDirectory />} />
+              <Route path="/hostels/:slug" element={<HostelPublicDetail />} />
+              <Route path="/hostel-management-system" element={<HostelManagementSystem />} />
               <Route path="/about" element={<PublicOnlyRoute><About /></PublicOnlyRoute>} />
               <Route path="/contact" element={<PublicOnlyRoute><Contact /></PublicOnlyRoute>} />
               <Route path="/our-team" element={<PublicOnlyRoute><OurTeam /></PublicOnlyRoute>} />
@@ -305,7 +324,6 @@ const App = () => (
           </BrowserRouter>
         </HostelProvider>
       </AuthProvider>
-      </GoogleOAuthProvider>
     </TooltipProvider>
   </QueryClientProvider>
   </GlobalErrorBoundary>

@@ -28,7 +28,7 @@ export default defineConfig({
         clientsClaim: true,
         skipWaiting: true,
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\/.*/],
+        navigateFallbackDenylist: [/^\/api\/.*/, /^\/auth\/.*/, /^\/sitemap\.xml$/, /^\/robots\.txt$/],
         // Exclude heavy isolated bundles from initial PWA precache so they load strictly on demand
         globIgnores: ['**/vendor-three-*.js', '**/vendor-pdf-*.js', '**/vendor-sheets-*.js'],
         runtimeCaching: [

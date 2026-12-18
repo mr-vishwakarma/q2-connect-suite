@@ -70,6 +70,16 @@ export function LandingFooter() {
                   Features
                 </a>
               </li>
+              <li>
+                <Link to="/hostel-management-system" className="hover:text-slate-950 transition-colors">
+                  Hostel Management System
+                </Link>
+              </li>
+              <li>
+                <Link to="/hostels" className="hover:text-slate-950 transition-colors">
+                  Hostels Near Me (India)
+                </Link>
+              </li>
             </ul>
           </div>
 
@@ -87,6 +97,21 @@ export function LandingFooter() {
                 >
                   About
                 </a>
+              </li>
+              <li>
+                <Link to="/about" className="hover:text-slate-950 transition-colors">
+                  About Hosteliq
+                </Link>
+              </li>
+              <li>
+                <Link to="/our-team" className="hover:text-slate-950 transition-colors">
+                  Our Team
+                </Link>
+              </li>
+              <li>
+                <Link to="/contact" className="hover:text-slate-950 transition-colors">
+                  Contact
+                </Link>
               </li>
               <li>
                 <Link to="/connect" className="hover:text-slate-950 transition-colors">

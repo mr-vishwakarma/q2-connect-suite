@@ -12,3 +12,14 @@ Allow: /
 
 User-agent: *
 Allow: /
+Disallow: /admin/
+Disallow: /student/
+Disallow: /super-admin/
+Disallow: /superadmin/
+Disallow: /api/
+Disallow: /auth/
+Disallow: /reset-password
+Disallow: /verify-receipt
+Disallow: /receipts/
+
+Sitemap: https://www.hosteliq.in/sitemap.xml

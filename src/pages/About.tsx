@@ -2,6 +2,7 @@ import { motion } from 'framer-motion';
 import { SaaSHeader } from '@/components/landing/SaaSHeader';
 import { SaaSFooter } from '@/components/landing/SaaSFooter';
 import { BuildingBackground } from '@/components/shared/BuildingBackground';
+import { SeoHead } from '@/components/seo/SeoHead';
 import { AnimatedSection, TiltCard, StaggerContainer, StaggerItem, FloatingElement } from '@/components/ui/animated-section';
 import { 
   Target, 
@@ -48,6 +49,12 @@ const values = [
 export default function About() {
   return (
     <div className="min-h-screen bg-background overflow-x-hidden">
+      <SeoHead
+        title="About Hosteliq — Hostel Management Platform & Verified Student Living Across India"
+        description="Learn how Hosteliq builds India's connected hostel management platform and helps students find safe, transparent, verified hostels across the country."
+        keywords="about Hosteliq, hostel management platform India, safe student hostels India"
+        canonicalPath="/about"
+      />
       <SaaSHeader />
       
       {/* Building Background */}

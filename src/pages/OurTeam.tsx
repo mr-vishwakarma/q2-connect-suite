@@ -2,6 +2,7 @@ import { motion } from 'framer-motion';
 import { SaaSHeader } from '@/components/landing/SaaSHeader';
 import { SaaSFooter } from '@/components/landing/SaaSFooter';
 import { BuildingBackground } from '@/components/shared/BuildingBackground';
+import { SeoHead } from '@/components/seo/SeoHead';
 import { User } from 'lucide-react';
 
 const teamMembers = [
@@ -30,6 +31,11 @@ const teamMembers = [
 export default function OurTeam() {
   return (
     <div className="min-h-screen bg-background overflow-x-hidden">
+      <SeoHead
+        title="Our Team — Hosteliq India"
+        description="Meet the builders and hostel operations specialists behind Hosteliq's All-India hostel management platform."
+        canonicalPath="/our-team"
+      />
       <SaaSHeader />
       
       <BuildingBackground showOnHome={true} />

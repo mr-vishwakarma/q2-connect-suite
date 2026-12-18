@@ -3,31 +3,111 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hosteliq — Modern Hostel & Accommodation Management Platform</title>
-    <meta name="description" content="Manage residents, rooms, fees, digital twins, staff, maintenance, and multi-property operations with Hosteliq accommodation operating system.">
+    <title>Hosteliq — Hostel Management Platform &amp; Top Hostels Near Me Across India</title>
+    <meta name="description" content="Hosteliq (hosteliq.in) is India's modern hostel management platform &amp; hostel management system. Discover verified student, boys &amp; girls hostels near you across India and streamline admissions, room allocation, fee receipts, mess &amp; operations." />
+    <meta name="keywords" content="hostel near me, hostel management platform, hostel management system, hostel management software India, best hostels in India, student accommodation India, boys hostel near me, girls hostel near me, PG management system, Hosteliq" />
     <meta name="author" content="Hosteliq" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="geo.region" content="IN" />
+    <meta name="geo.placename" content="India" />
     <link rel="canonical" href="https://www.hosteliq.in/" />
 
     <!-- Favicon & Touch Icons -->
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    
-    <!-- Preconnect Google Fonts (Eliminates CSS @import blocking) -->
+
+    <!-- Preconnect API, Preload Logo & Google Fonts -->
+    <link rel="preconnect" href="https://q2-connect-api.onrender.com" crossorigin />
+    <link rel="dns-prefetch" href="https://q2-connect-api.onrender.com" />
+    <link rel="preload" as="image" href="/hosteliq-logo.png" fetchpriority="high" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    
+
+    <!-- Open Graph -->
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Hosteliq — Modern Hostel & Accommodation Management Platform">
-    <meta name="twitter:title" content="Hosteliq — Modern Hostel & Accommodation Management Platform">
-    <meta property="og:description" content="Manage residents, rooms, fees, digital twins, staff, maintenance, and multi-property operations with Hosteliq.">
-    <meta name="twitter:description" content="Manage residents, rooms, fees, digital twins, staff, maintenance, and multi-property operations with Hosteliq.">
-    <meta property="og:image" content="https://www.hosteliq.in/hosteliq-logo.png">
-    <meta name="theme-color" content="#9333ea">
-</head>
+    <meta property="og:site_name" content="Hosteliq" />
+    <meta property="og:locale" content="en_IN" />
+    <meta property="og:url" content="https://www.hosteliq.in/" />
+    <meta property="og:title" content="Hosteliq — Hostel Management Platform &amp; Verified Hostels Across India" />
+    <meta property="og:description" content="Discover verified hostels near you across India or run your hostel operations on Hosteliq's all-in-one hostel management system." />
+    <meta property="og:image" content="https://www.hosteliq.in/hosteliq-logo.png" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:url" content="https://www.hosteliq.in/" />
+    <meta name="twitter:title" content="Hosteliq — Hostel Management Platform &amp; Verified Hostels Across India" />
+    <meta name="twitter:description" content="Discover verified hostels near you across India or run your hostel operations on Hosteliq's all-in-one hostel management system." />
+    <meta name="twitter:image" content="https://www.hosteliq.in/hosteliq-logo.png" />
+    <meta name="theme-color" content="#9333ea" />
+
+    <!-- Default Structured Data (Organization, SearchAction WebSite & SoftwareApplication) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://www.hosteliq.in/#organization",
+            "name": "Hosteliq",
+            "alternateName": "Hostel IQ",
+            "url": "https://www.hosteliq.in/",
+            "logo": "https://www.hosteliq.in/hosteliq-logo.png",
+            "email": "hosteliq6@gmail.com",
+            "areaServed": {
+              "@type": "Country",
+              "name": "India"
+            }
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://www.hosteliq.in/#website",
+            "url": "https://www.hosteliq.in/",
+            "name": "Hosteliq — Hostel Management Platform & India Hostel Directory",
+            "publisher": { "@id": "https://www.hosteliq.in/#organization" },
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": {
+                "@type": "EntryPoint",
+                "urlTemplate": "https://www.hosteliq.in/hostels?search={search_term_string}"
+              },
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://www.hosteliq.in/#software",
+            "name": "Hosteliq Hostel Management Platform",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web, Android, iOS",
+            "url": "https://www.hosteliq.in/hostel-management-system",
+            "description": "Cloud hostel management system across India for student admissions, room & bed allocation, digital fee receipts, laundry, mess management, and multi-branch operations.",
+            "areaServed": "IN",
+            "offers": {
+              "@type": "Offer",
+              "priceCurrency": "INR",
+              "availability": "https://schema.org/InStock"
+            }
+          }
+        ]
+      }
+    </script>
+  </head>
 
   <body>
     <div id="root"></div>
+    <noscript>
+      <main style="font-family: sans-serif; max-width: 880px; margin: 40px auto; padding: 0 16px;">
+        <h1>Hosteliq — Hostel Management Platform &amp; Top Hostels Across India</h1>
+        <p>Find verified boys, girls, and co-ed hostels near you across India, or manage your hostel admissions, rooms, fee receipts, and resident operations on Hosteliq.</p>
+        <nav>
+          <a href="/hostels">Browse All-India Verified Hostels Near Me</a> |
+          <a href="/hostel-management-system">Hostel Management System Features</a> |
+          <a href="/about">About Hosteliq</a> |
+          <a href="/connect">Connect With Us</a>
+        </nav>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -70,5 +70,7 @@ hostelSchema.index({ organizationId: 1, code: 1 }, { unique: true });
 hostelSchema.index({ organizationId: 1, slug: 1 });
 hostelSchema.index({ organizationId: 1, status: 1 });
 hostelSchema.index({ isDeleted: 1, createdAt: -1 });
+hostelSchema.index({ status: 1, isDeleted: 1, city: 1, genderType: 1 });
+hostelSchema.index({ slug: 1, status: 1 });
 
 module.exports = mongoose.model('Hostel', hostelSchema);

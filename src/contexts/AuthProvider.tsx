@@ -126,7 +126,7 @@ const LOGGED_OUT_STATE: AuthState = {
 export function AuthProvider({ children }: { children: ReactNode }) {
   // Single state object — batches all fields into one update → 1 re-render on login/logout
   const [authState, setAuthState] = useState<AuthState>(LOGGED_OUT_STATE);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => hasRecoverableSession());
 
   const { user, isAdmin, isWarden, isSuperAdmin, isPrimaryAdmin, profile, policyStatus, features } = authState;
 

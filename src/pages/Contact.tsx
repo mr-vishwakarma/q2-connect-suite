@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { SaaSHeader } from '@/components/landing/SaaSHeader';
 import { SaaSFooter } from '@/components/landing/SaaSFooter';
 import { BuildingBackground } from '@/components/shared/BuildingBackground';
+import { SeoHead } from '@/components/seo/SeoHead';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -77,6 +78,12 @@ export default function Contact() {
 
   return (
     <div className="min-h-screen bg-background overflow-x-hidden">
+      <SeoHead
+        title="Contact Hosteliq — Support & Onboarding Across India"
+        description="Contact the Hosteliq team for hostel management software demos, partner hostel listings, and All-India onboarding support."
+        keywords="contact Hosteliq, hostel software support India, hostel onboarding support"
+        canonicalPath="/contact"
+      />
       <SaaSHeader />
       
       {/* Building Background */}

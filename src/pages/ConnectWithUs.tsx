@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { SeoHead } from '@/components/seo/SeoHead';
 import {
   Building2,
   Mail,
@@ -51,7 +52,12 @@ const INITIAL_FORM: FormData = {
 
 export default function ConnectWithUs() {
   const navigate = useNavigate();
-  const [formData, setFormData] = useState<FormData>(INITIAL_FORM);
+  const [searchParams] = useSearchParams();
+  const [formData, setFormData] = useState<FormData>(() => ({
+    ...INITIAL_FORM,
+    hostelName: searchParams.get('hostel') || '',
+    city: searchParams.get('city') || '',
+  }));
   const [errors, setErrors] = useState<Partial<Record<keyof FormData, string>>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedEnquiryId, setSubmittedEnquiryId] = useState<string | null>(null);
@@ -59,7 +65,6 @@ export default function ConnectWithUs() {
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
 
   useEffect(() => {
-    document.title = "Connect With Us — Hostel IQ";
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -173,6 +178,12 @@ export default function ConnectWithUs() {
 
   return (
     <div className="min-h-[100dvh] w-full bg-[#08090d] text-white flex flex-col justify-between selection:bg-rose-500/30 relative overflow-x-hidden">
+      <SeoHead
+        title="Connect With Us — Onboard Your Hostel or Schedule a Visit | Hosteliq"
+        description="Onboard your hostel property onto Hosteliq's hostel management platform or send an enquiry to verified partner hostels across India."
+        keywords="onboard hostel Hosteliq, list hostel India, hostel management software demo"
+        canonicalPath="/connect"
+      />
       {/* Background Ambient Lighting */}
       <div
         className="pointer-events-none absolute -top-40 -left-40 w-[400px] sm:w-[650px] h-[400px] sm:h-[650px] bg-gradient-to-br from-rose-600/[0.14] via-red-600/[0.04] to-transparent blur-[100px] sm:blur-[130px] rounded-full"
