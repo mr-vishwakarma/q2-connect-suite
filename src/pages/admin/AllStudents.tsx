@@ -75,11 +75,16 @@ interface Student {
   email?: string;
   created_at: string;
   registrationFormVersion?: number | null;
+  profileCompletionStatus?: 'NOT_REQUIRED' | 'PENDING' | 'IN_PROGRESS' | 'SUBMITTED' | 'NEEDS_UPDATE';
+  profileCompletionPercentage?: number;
+  profileCompletionSubmittedAt?: string | null;
+  profileCompletionUpdatedAt?: string | null;
   customFieldSnapshots?: Array<{
     fieldId: string;
     label: string;
     type: string;
     sectionTitle?: string;
+    collectionStage?: 'REGISTRATION' | 'PROFILE_COMPLETION';
     value: unknown;
     confidential?: boolean;
   }>;
@@ -90,7 +95,23 @@ interface Student {
     name: string;
     mimeType?: string;
     size?: number;
+    collectionStage?: 'REGISTRATION' | 'PROFILE_COMPLETION';
   }>;
+}
+
+function getProfileBadgeInfo(status?: Student['profileCompletionStatus'], pct?: number) {
+  switch (status) {
+    case 'SUBMITTED':
+      return { label: 'Completed', className: 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' };
+    case 'IN_PROGRESS':
+      return { label: `In Progress (${pct ?? 0}%)`, className: 'bg-amber-500/15 text-amber-400 border border-amber-500/30' };
+    case 'PENDING':
+      return { label: 'Pending', className: 'bg-primary/15 text-primary border border-primary/30' };
+    case 'NEEDS_UPDATE':
+      return { label: 'Needs Update', className: 'bg-rose-500/15 text-rose-400 border border-rose-500/30' };
+    default:
+      return { label: 'Not Required', className: 'bg-secondary text-muted-foreground border border-border' };
+  }
 }
 
 interface PendingApplicant {
@@ -129,6 +150,7 @@ export default function AllStudents() {
   const [students, setStudents] = useState<Student[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [profileFilter, setProfileFilter] = useState<'ALL' | 'COMPLETED' | 'PENDING' | 'IN_PROGRESS' | 'NEEDS_UPDATE'>('ALL');
   const [isLoading, setIsLoading] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -180,6 +202,7 @@ export default function AllStudents() {
         params: {
           hostel: selectedHostel,
           search: debouncedSearch,
+          profileStatus: profileFilter === 'ALL' ? undefined : profileFilter,
           page: currentPage,
           limit: 20,
         },
@@ -202,6 +225,10 @@ export default function AllStudents() {
             email: s.email || (typeof s.userId === 'object' && s.userId !== null ? s.userId.email : '') || '',
             created_at: s.createdAt || '',
             registrationFormVersion: s.registrationFormVersion ?? null,
+            profileCompletionStatus: s.profileCompletionStatus || 'NOT_REQUIRED',
+            profileCompletionPercentage: s.profileCompletionPercentage ?? 100,
+            profileCompletionSubmittedAt: s.profileCompletionSubmittedAt || null,
+            profileCompletionUpdatedAt: s.profileCompletionUpdatedAt || null,
             customFieldSnapshots: s.customFieldSnapshots || [],
             customFieldFiles: s.customFieldFiles || [],
           }));
@@ -222,7 +249,7 @@ export default function AllStudents() {
     } finally {
       setIsLoading(false);
     }
-  }, [selectedHostel, debouncedSearch, currentPage]);
+  }, [selectedHostel, debouncedSearch, profileFilter, currentPage]);
 
   const fetchPendingRegistrations = useCallback(async (filterOverride?: string) => {
     try {
@@ -590,6 +617,34 @@ export default function AllStudents() {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
         >
+          <div className="flex flex-wrap items-center gap-1.5 mb-4">
+            {(
+              [
+                { value: 'ALL', label: 'All Students' },
+                { value: 'COMPLETED', label: 'Profile Completed' },
+                { value: 'PENDING', label: 'Profile Pending' },
+                { value: 'IN_PROGRESS', label: 'Profile In Progress' },
+                { value: 'NEEDS_UPDATE', label: 'Needs Update' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setProfileFilter(opt.value);
+                  setCurrentPage(1);
+                }}
+                className={cn(
+                  'px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors',
+                  profileFilter === opt.value
+                    ? 'bg-primary text-primary-foreground border-primary'
+                    : 'bg-secondary/40 text-muted-foreground border-border hover:text-foreground'
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           {fetchError ? (
             <Card className="bg-destructive/10 border-destructive/20 mb-4">
               <CardContent className="py-8 text-center space-y-3">
@@ -653,7 +708,7 @@ export default function AllStudents() {
                               <p className="text-muted-foreground text-xs">End Date</p>
                               <p className="text-foreground text-xs font-mono">{formatDateDMY(student.valid_date)}</p>
                             </div>
-                            <div className="col-span-2">
+                            <div>
                               <p className="text-muted-foreground text-xs mb-1">Status</p>
                               <span className={cn(
                                 "px-2.5 py-0.5 rounded-full text-xs font-semibold inline-block",
@@ -661,6 +716,17 @@ export default function AllStudents() {
                                 status.type === 'warning' && "bg-orange-500/15 text-orange-500 border border-orange-500/30",
                                 status.type === 'active' && "bg-primary/15 text-primary border border-primary/30"
                               )}>{status.label}</span>
+                            </div>
+                            <div>
+                              <p className="text-muted-foreground text-xs mb-1">Profile</p>
+                              {(() => {
+                                const pInfo = getProfileBadgeInfo(student.profileCompletionStatus, student.profileCompletionPercentage);
+                                return (
+                                  <span className={cn("px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-block", pInfo.className)}>
+                                    {pInfo.label}
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </div>
 
@@ -719,6 +785,7 @@ export default function AllStudents() {
                         <TableHead className="text-foreground font-bold hidden lg:table-cell">Start Date</TableHead>
                         <TableHead className="text-foreground font-bold">End Date</TableHead>
                         <TableHead className="text-foreground font-bold">Status</TableHead>
+                        <TableHead className="text-foreground font-bold">Profile</TableHead>
                         <TableHead className="text-foreground font-bold">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -753,6 +820,16 @@ export default function AllStudents() {
                               )}>
                                 {status.label}
                               </span>
+                            </TableCell>
+                            <TableCell>
+                              {(() => {
+                                const pInfo = getProfileBadgeInfo(student.profileCompletionStatus, student.profileCompletionPercentage);
+                                return (
+                                  <span className={cn("px-2.5 py-1 rounded-full text-[11px] font-semibold inline-block whitespace-nowrap", pInfo.className)}>
+                                    {pInfo.label}
+                                  </span>
+                                );
+                              })()}
                             </TableCell>
                             <TableCell>
                               <div className="flex gap-1.5 flex-wrap">
@@ -843,6 +920,10 @@ export default function AllStudents() {
         submitting={isSubmitting}
         studentId={editingStudent?.id}
         registrationFormVersion={editingStudent?.registrationFormVersion}
+        profileCompletionStatus={editingStudent?.profileCompletionStatus}
+        profileCompletionPercentage={editingStudent?.profileCompletionPercentage}
+        profileCompletionSubmittedAt={editingStudent?.profileCompletionSubmittedAt}
+        profileCompletionUpdatedAt={editingStudent?.profileCompletionUpdatedAt}
         customFieldSnapshots={editingStudent?.customFieldSnapshots}
         customFieldFiles={editingStudent?.customFieldFiles}
       />

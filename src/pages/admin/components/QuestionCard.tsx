@@ -10,6 +10,7 @@ import {
   ChevronDown,
   CircleDot,
   Copy,
+  GraduationCap,
   GripVertical,
   Lock,
   MoreVertical,
@@ -73,6 +74,7 @@ const UI_QUESTION_TYPES: Array<{
   { value: 'checkboxes', label: 'Checkboxes', icon: CheckSquare },
   { value: 'dropdown', label: 'Dropdown', icon: ChevronDown },
   { value: 'date', label: 'Date', icon: CalendarIcon },
+  { value: 'course', label: 'Course (Catalogue)', icon: GraduationCap },
   { value: 'file_upload', label: 'File Upload', icon: Upload },
 ];
 
@@ -180,6 +182,14 @@ function QuestionCardInner({
       }
       if (nextUi === 'date') {
         return { ...prev, type: 'date', uiVariant: 'default' };
+      }
+      if (nextUi === 'course') {
+        return {
+          ...prev,
+          type: 'course',
+          uiVariant: 'default',
+          placeholder: prev.placeholder || 'Search & select course...',
+        };
       }
       return {
         ...prev,
@@ -430,6 +440,15 @@ function QuestionCardInner({
             </div>
           )}
 
+          {uiType === 'course' && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-dashed border-primary/40 bg-primary/[0.04] text-xs text-muted-foreground">
+              <GraduationCap className="w-4 h-4 text-primary shrink-0" />
+              <span>
+                Searchable Indian Course Catalogue (Engineering, Computer Applications, Management, Science, Commerce, Medical, Other)
+              </span>
+            </div>
+          )}
+
           {field.type === 'yes_no' && (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <Badge variant="outline">Yes</Badge>
@@ -639,6 +658,48 @@ function QuestionCardInner({
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center gap-1.5 flex-wrap">
+            {!isLocked && (
+              <div className="inline-flex items-center rounded-lg border border-border bg-background/50 p-0.5 mr-1">
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  onClick={() =>
+                    onUpdate(field.fieldId, (prev) => ({
+                      ...prev,
+                      collectionStage: 'REGISTRATION',
+                    }))
+                  }
+                  title="Collected by Hostel Admin during Student Registration"
+                  className={cn(
+                    'px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors',
+                    (field.collectionStage || 'REGISTRATION') === 'REGISTRATION'
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  Admin Registration
+                </button>
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  onClick={() =>
+                    onUpdate(field.fieldId, (prev) => ({
+                      ...prev,
+                      collectionStage: 'PROFILE_COMPLETION',
+                    }))
+                  }
+                  title="Collected from Student after login via Profile Completion"
+                  className={cn(
+                    'px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors',
+                    field.collectionStage === 'PROFILE_COMPLETION'
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  Student Profile Completion
+                </button>
+              </div>
+            )}
             {field.hasResponses && (
               <Badge variant="outline" className="text-[10px] text-muted-foreground">
                 Has Student Data
@@ -779,6 +840,53 @@ function QuestionCardInner({
                 className="h-9 text-xs"
               />
             </div>
+
+            {!isLocked && (
+              <div className="space-y-1.5 pt-2 border-t border-border">
+                <Label className="text-xs font-semibold">Where should this information be collected?</Label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() =>
+                      onUpdate(field.fieldId, (prev) => ({ ...prev, collectionStage: 'REGISTRATION' }))
+                    }
+                    className={cn(
+                      'p-2.5 rounded-lg border text-left transition-colors',
+                      (field.collectionStage || 'REGISTRATION') === 'REGISTRATION'
+                        ? 'border-primary bg-primary/10 text-foreground'
+                        : 'border-border bg-secondary/20 text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    <p className="text-xs font-semibold">During Student Registration</p>
+                    <p className="text-[10px] opacity-80 mt-0.5">
+                      Hostel Admin collects this while registering a student.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() =>
+                      onUpdate(field.fieldId, (prev) => ({
+                        ...prev,
+                        collectionStage: 'PROFILE_COMPLETION',
+                      }))
+                    }
+                    className={cn(
+                      'p-2.5 rounded-lg border text-left transition-colors',
+                      field.collectionStage === 'PROFILE_COMPLETION'
+                        ? 'border-emerald-500/60 bg-emerald-500/10 text-foreground'
+                        : 'border-border bg-secondary/20 text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    <p className="text-xs font-semibold">Student Profile Completion</p>
+                    <p className="text-[10px] opacity-80 mt-0.5">
+                      Student provides this after logging into their account.
+                    </p>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {(field.type === 'short_text' || field.type === 'long_text') && (
               <div className="space-y-3 pt-2 border-t border-border">

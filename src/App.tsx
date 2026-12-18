@@ -57,6 +57,7 @@ const OAuthCallback = lazy(() => import("./pages/OAuthCallback"));
 const PolicyAcceptanceGate = lazy(() => import("./pages/student/PolicyAcceptanceGate"));
 const StudentDashboard = lazy(() => import("./pages/student/StudentDashboard"));
 const Profile = lazy(() => import("./pages/student/Profile"));
+const ProfileCompletion = lazy(() => import("./pages/student/ProfileCompletion"));
 const MessOff = lazy(() => import("./pages/student/MessOff"));
 const Complaints = lazy(() => import("./pages/student/Complaints"));
 const Suggestions = lazy(() => import("./pages/student/Suggestions"));
@@ -241,6 +242,7 @@ const App = () => (
                 <Route path="accept-policies" element={<Navigate to="/student/document-acceptance" replace />} />
                 <Route path="dashboard" element={<StudentDashboard />} />
                 <Route path="profile" element={<Profile />} />
+                <Route path="profile-completion" element={<ProfileCompletion />} />
                 <Route path="mess-off" element={<MessOff />} />
                 <Route path="complaints" element={<Complaints />} />
                 <Route path="suggestions" element={<Suggestions />} />

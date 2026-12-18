@@ -4,13 +4,20 @@ const User = require('../models/User');
 const Student = require('../models/Student');
 const Room = require('../models/Room');
 const Notification = require('../models/Notification');
+const RegistrationForm = require('../models/RegistrationForm');
 const { sendStudentCredentials, sendAdminNewStudentRegisteredNotification, getTrustedFrontendUrl } = require('../utils/email');
 const { addEmailJob } = require('../queues/queueManager');
 const studentService = require('../services/student.service');
+const courseCatalogService = require('../services/courseCatalog.service');
 const { parsePagination, getPaginationMeta } = require('../utils/pagination');
 const { startSafeTransaction } = require('../utils/transaction');
+const { logAuditAction } = require('../middleware/audit.middleware');
+const { ensureInitialPublishedForm } = require('../services/registrationTemplate.service');
 const {
   resolveAndValidateStudentCustomSubmission,
+  validateStudentCustomSubmission,
+  getActiveFieldsForStage,
+  computeProfileCompletionMetrics,
   markSubmittedCustomFieldsUsed,
   redactConfidentialStudentFields,
 } = require('../services/registrationValidation.service');
@@ -20,7 +27,7 @@ const {
 // @access  Admin
 const getAllStudents = async (req, res) => {
   try {
-    const { hostel, search } = req.query;
+    const { hostel, search, profileStatus } = req.query;
     const { page, limit: limitAmount, skip: skipAmount } = parsePagination(req.query, 50);
 
     const studentMatch = { isActive: { $ne: false } };
@@ -36,12 +43,22 @@ const getAllStudents = async (req, res) => {
       studentMatch.hostel = { $in: req.tenant.hostelAccess };
     }
 
+    if (profileStatus && profileStatus !== 'ALL') {
+      const normalizedProfileStatus = String(profileStatus).toUpperCase().trim();
+      if (normalizedProfileStatus === 'COMPLETED' || normalizedProfileStatus === 'SUBMITTED') {
+        studentMatch.profileCompletionStatus = 'SUBMITTED';
+      } else if (['PENDING', 'IN_PROGRESS', 'NEEDS_UPDATE', 'NOT_REQUIRED'].includes(normalizedProfileStatus)) {
+        studentMatch.profileCompletionStatus = normalizedProfileStatus;
+      }
+    }
+
     if (search) {
       studentMatch.$or = [
         { name: { $regex: search, $options: 'i' } },
         { username: { $regex: search, $options: 'i' } },
         { phone: { $regex: search, $options: 'i' } },
         { roomNo: { $regex: search, $options: 'i' } },
+        { studentCode: { $regex: search, $options: 'i' } },
       ];
     }
 
@@ -333,12 +350,18 @@ const createStudent = async (req, res) => {
       validDate: resolvedValidDate,
       studentCode: finalStudentCode,
       welcomeEmailStatus: 'pending',
+      course: dynamicCustom.courseDetails?.displayValue || '',
+      courseDetails: dynamicCustom.courseDetails || null,
       registrationFormId: dynamicCustom.registrationFormId,
       registrationFormVersion: dynamicCustom.registrationFormVersion,
       registrationBranchId: dynamicCustom.registrationBranchId,
       customFields: dynamicCustom.customFields,
       customFieldSnapshots: dynamicCustom.customFieldSnapshots,
       customFieldFiles: dynamicCustom.customFieldFiles,
+      profileCompletionStatus: dynamicCustom.profileCompletionStatus,
+      profileCompletionPercentage: dynamicCustom.profileCompletionPercentage,
+      profileCompletionRequired: dynamicCustom.profileCompletionRequired,
+      profileCompletionFormVersionId: dynamicCustom.profileCompletionFormVersionId,
     }], sessionOpts);
     const student = students[0];
 
@@ -1175,12 +1198,20 @@ const approveAndRegisterStudent = async (req, res) => {
       student.validDate = validDate || null;
       if (!student.studentCode) student.studentCode = finalStudentCode;
       student.welcomeEmailStatus = 'pending';
+      if (dynamicCustom.courseDetails) {
+        student.course = dynamicCustom.courseDetails.displayValue || '';
+        student.courseDetails = dynamicCustom.courseDetails;
+      }
       student.registrationFormId = dynamicCustom.registrationFormId;
       student.registrationFormVersion = dynamicCustom.registrationFormVersion;
       student.registrationBranchId = dynamicCustom.registrationBranchId;
       student.customFields = dynamicCustom.customFields;
       student.customFieldSnapshots = dynamicCustom.customFieldSnapshots;
       student.customFieldFiles = dynamicCustom.customFieldFiles;
+      student.profileCompletionStatus = dynamicCustom.profileCompletionStatus;
+      student.profileCompletionPercentage = dynamicCustom.profileCompletionPercentage;
+      student.profileCompletionRequired = dynamicCustom.profileCompletionRequired;
+      student.profileCompletionFormVersionId = dynamicCustom.profileCompletionFormVersionId;
       await student.save(session ? { session } : undefined);
     } else {
       const createdStudents = await Student.create([{
@@ -1200,12 +1231,18 @@ const approveAndRegisterStudent = async (req, res) => {
         validDate: validDate || null,
         studentCode: finalStudentCode,
         welcomeEmailStatus: 'pending',
+        course: dynamicCustom.courseDetails?.displayValue || '',
+        courseDetails: dynamicCustom.courseDetails || null,
         registrationFormId: dynamicCustom.registrationFormId,
         registrationFormVersion: dynamicCustom.registrationFormVersion,
         registrationBranchId: dynamicCustom.registrationBranchId,
         customFields: dynamicCustom.customFields,
         customFieldSnapshots: dynamicCustom.customFieldSnapshots,
         customFieldFiles: dynamicCustom.customFieldFiles,
+        profileCompletionStatus: dynamicCustom.profileCompletionStatus,
+        profileCompletionPercentage: dynamicCustom.profileCompletionPercentage,
+        profileCompletionRequired: dynamicCustom.profileCompletionRequired,
+        profileCompletionFormVersionId: dynamicCustom.profileCompletionFormVersionId,
       }], sessionOpts);
       student = createdStudents[0];
     }
@@ -1627,6 +1664,321 @@ const forceResendUnconfirmedStudents = async (req, res) => {
   }
 };
 
+async function resolveStudentProfileContext(userId) {
+  const student = await Student.findOne({ userId, isActive: { $ne: false } });
+  if (!student) {
+    const err = new Error('Student profile not found.');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  let formDoc = null;
+  if (student.hostelId) {
+    formDoc = await RegistrationForm.findOne({
+      organizationId: student.organizationId,
+      hostelId: student.hostelId,
+      status: 'PUBLISHED',
+    }).lean();
+  }
+  if (!formDoc) {
+    const orgForm = await ensureInitialPublishedForm(student.organizationId, null, userId);
+    formDoc = typeof orgForm?.toObject === 'function' ? orgForm.toObject() : orgForm;
+  }
+
+  const profileFields = getActiveFieldsForStage(formDoc, 'PROFILE_COMPLETION');
+  const stageFieldSet = new Set(profileFields.map((f) => f.fieldId));
+  const stageSections = [];
+  const sectionsById = new Map((formDoc?.sections || []).map((s) => [s.sectionId, s]));
+  const seenSections = new Set();
+  for (const field of profileFields) {
+    if (!seenSections.has(field.sectionId)) {
+      const sec = sectionsById.get(field.sectionId);
+      if (sec) stageSections.push(sec);
+      seenSections.add(field.sectionId);
+    }
+  }
+  stageSections.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+  const profileFiles = (student.customFieldFiles || []).filter(
+    (f) => f.collectionStage === 'PROFILE_COMPLETION'
+  );
+  const metrics = computeProfileCompletionMetrics(formDoc, student.profileCustomFields || {}, profileFiles);
+
+  return {
+    student,
+    formDoc,
+    profileSections: stageSections,
+    profileFields,
+    stageFieldSet,
+    profileFiles,
+    metrics,
+  };
+}
+
+function buildFilteredStagePayload(rawFieldsInput, rawFilesInput, existingProfileFields, existingProfileFiles, stageFieldSet) {
+  const mergedFields = {};
+  if (existingProfileFields && typeof existingProfileFields === 'object') {
+    for (const [k, v] of Object.entries(existingProfileFields)) {
+      if (stageFieldSet.has(k)) mergedFields[k] = v;
+    }
+  }
+  if (rawFieldsInput && typeof rawFieldsInput === 'object') {
+    for (const [k, v] of Object.entries(rawFieldsInput)) {
+      if (stageFieldSet.has(k)) mergedFields[k] = v;
+    }
+  }
+
+  const incomingFiles = Array.isArray(rawFilesInput) ? rawFilesInput : [];
+  const incomingFileFieldIds = new Set(incomingFiles.map((f) => f?.fieldId).filter(Boolean));
+  const preservedFiles = (existingProfileFiles || []).filter(
+    (f) => stageFieldSet.has(f.fieldId) && !incomingFileFieldIds.has(f.fieldId)
+  );
+  const filteredIncomingFiles = incomingFiles.filter((f) => f && stageFieldSet.has(f.fieldId));
+
+  return {
+    mergedFields,
+    mergedFiles: [...preservedFiles, ...filteredIncomingFiles],
+  };
+}
+
+// @desc    Get logged-in student's profile completion form & progress
+// @route   GET /api/students/profile-completion
+// @access  Student
+const getOwnProfileCompletion = async (req, res) => {
+  try {
+    if (req.user?.role !== 'student') {
+      return res.status(403).json({ success: false, message: 'Only student accounts can access profile completion.' });
+    }
+    const {
+      student,
+      formDoc,
+      profileSections,
+      profileFields,
+      profileFiles,
+      metrics,
+    } = await resolveStudentProfileContext(req.user._id);
+
+    const catalogResult = await courseCatalogService.listCourses({ organizationId: student.organizationId });
+    const courses = Array.isArray(catalogResult) ? catalogResult : (catalogResult?.courses || []);
+    const enableProfileCompletion = formDoc?.settings?.enableProfileCompletion !== false;
+    const isApplicable = enableProfileCompletion && profileFields.length > 0;
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        enabled: enableProfileCompletion,
+        applicable: isApplicable,
+        student: {
+          _id: student._id,
+          name: student.name,
+          email: student.email,
+          studentCode: student.studentCode,
+          hostel: student.hostel,
+          roomNo: student.roomNo,
+          course: student.course || '',
+          courseDetails: student.courseDetails || null,
+          profileCompletionStatus: isApplicable ? (student.profileCompletionStatus === 'NOT_REQUIRED' ? 'PENDING' : student.profileCompletionStatus) : 'NOT_REQUIRED',
+          profileCompletionPercentage: isApplicable ? metrics.percentage : 100,
+          profileCompletionRequired: isApplicable ? Boolean(formDoc?.settings?.requireProfileCompletion) : false,
+          profileCompletionStartedAt: student.profileCompletionStartedAt || null,
+          profileCompletionSubmittedAt: student.profileCompletionSubmittedAt || null,
+          profileCompletionUpdatedAt: student.profileCompletionUpdatedAt || null,
+          profileCustomFields: student.profileCustomFields || {},
+          customFieldFiles: profileFiles,
+        },
+        form: {
+          _id: formDoc._id,
+          version: formDoc.version,
+          formName: formDoc.formName,
+          settings: formDoc.settings || {},
+        },
+        sections: isApplicable ? profileSections : [],
+        fields: isApplicable ? profileFields : [],
+        metrics: isApplicable
+          ? metrics
+          : {
+              hasProfileFields: false,
+              totalFields: 0,
+              requiredFields: 0,
+              totalRequiredCount: 0,
+              completedRequiredCount: 0,
+              remainingRequiredCount: 0,
+              missingRequiredFieldIds: [],
+              percentage: 100,
+            },
+        courses,
+      },
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Save draft progress for logged-in student's profile completion
+// @route   PUT /api/students/profile-completion/draft
+// @access  Student
+const saveOwnProfileCompletionDraft = async (req, res) => {
+  try {
+    if (req.user?.role !== 'student') {
+      return res.status(403).json({ success: false, message: 'Only student accounts can save profile progress.' });
+    }
+    const { student, formDoc, profileFields, stageFieldSet, profileFiles } = await resolveStudentProfileContext(req.user._id);
+
+    if (formDoc?.settings?.enableProfileCompletion === false || profileFields.length === 0) {
+      return res.status(400).json({ success: false, code: 'PROFILE_COMPLETION_DISABLED', message: 'Profile completion is not active for this hostel.' });
+    }
+    if (formDoc?.settings?.allowSaveAndContinueLater === false) {
+      return res.status(400).json({ success: false, code: 'SAVE_LATER_DISABLED', message: 'Draft saving is disabled by your hostel administrator. Please complete and submit your profile.' });
+    }
+
+    const { mergedFields, mergedFiles } = buildFilteredStagePayload(
+      req.body.profileCustomFields ?? req.body.customFields,
+      req.body.customFieldFiles,
+      student.profileCustomFields,
+      profileFiles,
+      stageFieldSet
+    );
+
+    const validated = await validateStudentCustomSubmission({
+      organizationId: student.organizationId,
+      formDoc,
+      rawCustomFields: mergedFields,
+      rawCustomFieldFiles: mergedFiles,
+      stage: 'PROFILE_COMPLETION',
+      allowPartial: true,
+      ownerUserId: req.user._id,
+    });
+
+    const metrics = computeProfileCompletionMetrics(formDoc, validated.customFields, validated.customFieldFiles);
+    const stage1Snapshots = (student.customFieldSnapshots || []).filter((s) => (s.collectionStage || 'REGISTRATION') !== 'PROFILE_COMPLETION');
+    const stage1Files = (student.customFieldFiles || []).filter((f) => (f.collectionStage || 'REGISTRATION') !== 'PROFILE_COMPLETION');
+
+    student.profileCustomFields = validated.customFields;
+    student.customFieldSnapshots = [...stage1Snapshots, ...validated.customFieldSnapshots];
+    student.customFieldFiles = [...stage1Files, ...validated.customFieldFiles];
+    student.profileCompletionFormVersionId = formDoc._id;
+    student.profileCompletionPercentage = metrics.percentage;
+    student.profileCompletionRequired = Boolean(formDoc.settings?.requireProfileCompletion);
+    student.profileCompletionStartedAt = student.profileCompletionStartedAt || new Date();
+    student.profileCompletionUpdatedAt = new Date();
+    if (student.profileCompletionStatus !== 'SUBMITTED' || metrics.missingRequiredFieldIds.length > 0) {
+      student.profileCompletionStatus = 'IN_PROGRESS';
+    }
+    if (validated.courseDetails) {
+      student.courseDetails = validated.courseDetails;
+      student.course = validated.courseDetails.displayValue || student.course;
+    }
+
+    await student.save();
+    await markSubmittedCustomFieldsUsed(formDoc._id, Object.keys(validated.customFields || {}));
+
+    return res.status(200).json({
+      success: true,
+      message: 'Profile progress saved successfully.',
+      data: {
+        profileCompletionStatus: student.profileCompletionStatus,
+        profileCompletionPercentage: student.profileCompletionPercentage,
+        profileCompletionUpdatedAt: student.profileCompletionUpdatedAt,
+        profileCustomFields: student.profileCustomFields,
+        customFieldFiles: validated.customFieldFiles,
+        courseDetails: student.courseDetails || null,
+        metrics,
+      },
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || 'PROFILE_DRAFT_FAILED',
+      message: error.message,
+      details: error.details,
+    });
+  }
+};
+
+// @desc    Final submit of logged-in student's profile completion
+// @route   POST /api/students/profile-completion/submit
+// @access  Student
+const submitOwnProfileCompletion = async (req, res) => {
+  try {
+    if (req.user?.role !== 'student') {
+      return res.status(403).json({ success: false, message: 'Only student accounts can submit profile completion.' });
+    }
+    const { student, formDoc, profileFields, stageFieldSet, profileFiles } = await resolveStudentProfileContext(req.user._id);
+
+    if (formDoc?.settings?.enableProfileCompletion === false || profileFields.length === 0) {
+      return res.status(400).json({ success: false, code: 'PROFILE_COMPLETION_DISABLED', message: 'Profile completion is not active for this hostel.' });
+    }
+
+    const { mergedFields, mergedFiles } = buildFilteredStagePayload(
+      req.body.profileCustomFields ?? req.body.customFields,
+      req.body.customFieldFiles,
+      student.profileCustomFields,
+      profileFiles,
+      stageFieldSet
+    );
+
+    const validated = await validateStudentCustomSubmission({
+      organizationId: student.organizationId,
+      formDoc,
+      rawCustomFields: mergedFields,
+      rawCustomFieldFiles: mergedFiles,
+      stage: 'PROFILE_COMPLETION',
+      allowPartial: false,
+      ownerUserId: req.user._id,
+    });
+
+    const stage1Snapshots = (student.customFieldSnapshots || []).filter((s) => (s.collectionStage || 'REGISTRATION') !== 'PROFILE_COMPLETION');
+    const stage1Files = (student.customFieldFiles || []).filter((f) => (f.collectionStage || 'REGISTRATION') !== 'PROFILE_COMPLETION');
+
+    student.profileCustomFields = validated.customFields;
+    student.customFieldSnapshots = [...stage1Snapshots, ...validated.customFieldSnapshots];
+    student.customFieldFiles = [...stage1Files, ...validated.customFieldFiles];
+    student.profileCompletionFormVersionId = formDoc._id;
+    student.profileCompletionStatus = 'SUBMITTED';
+    student.profileCompletionPercentage = 100;
+    student.profileCompletionRequired = Boolean(formDoc.settings?.requireProfileCompletion);
+    student.profileCompletionStartedAt = student.profileCompletionStartedAt || new Date();
+    student.profileCompletionSubmittedAt = new Date();
+    student.profileCompletionUpdatedAt = new Date();
+    if (validated.courseDetails) {
+      student.courseDetails = validated.courseDetails;
+      student.course = validated.courseDetails.displayValue || student.course;
+    }
+
+    await student.save();
+    await markSubmittedCustomFieldsUsed(formDoc._id, Object.keys(validated.customFields || {}));
+
+    await logAuditAction({
+      req,
+      action: 'STUDENT_PROFILE_COMPLETED',
+      entityType: 'Student',
+      entityId: String(student._id),
+      description: `Student '${student.name}' completed their additional hostel profile (Form v${formDoc.version})`,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Your hostel profile has been submitted successfully.',
+      data: {
+        profileCompletionStatus: student.profileCompletionStatus,
+        profileCompletionPercentage: 100,
+        profileCompletionSubmittedAt: student.profileCompletionSubmittedAt,
+        profileCompletionUpdatedAt: student.profileCompletionUpdatedAt,
+        profileCustomFields: student.profileCustomFields,
+        customFieldFiles: validated.customFieldFiles,
+        courseDetails: student.courseDetails || null,
+      },
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || 'PROFILE_SUBMIT_FAILED',
+      message: error.message,
+      details: error.details,
+    });
+  }
+};
+
 module.exports = {
   getAllStudents,
   getStudent,
@@ -1634,6 +1986,9 @@ module.exports = {
   updateStudent,
   deleteStudent,
   updateOwnProfile,
+  getOwnProfileCompletion,
+  saveOwnProfileCompletionDraft,
+  submitOwnProfileCompletion,
   getAlertsCount,
   getAlertStudents,
   getPendingRegistrations,

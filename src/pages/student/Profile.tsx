@@ -319,21 +319,56 @@ export default function Profile() {
           </CardContent>
         </Card>
 
-        {/* Student's Recorded Custom Registration Responses */}
+        {/* Student's Recorded Custom Registration & Profile Responses */}
         {student?._id &&
           ((student.customFieldSnapshots && student.customFieldSnapshots.length > 0) ||
-            (student.customFieldFiles && student.customFieldFiles.length > 0)) && (
-            <Card className="bg-card border-border shadow-sm">
-              <CardContent className="pt-6">
-                <StudentCustomResponsesViewer
-                  studentId={student._id}
-                  registrationFormVersion={student.registrationFormVersion}
-                  snapshots={student.customFieldSnapshots}
-                  files={student.customFieldFiles}
-                />
-              </CardContent>
-            </Card>
-          )}
+            (student.customFieldFiles && student.customFieldFiles.length > 0)) && (() => {
+            const regSnaps = (student.customFieldSnapshots || []).filter(
+              (s) => (s.collectionStage || 'REGISTRATION') === 'REGISTRATION'
+            );
+            const profileSnaps = (student.customFieldSnapshots || []).filter(
+              (s) => s.collectionStage === 'PROFILE_COMPLETION'
+            );
+            const regFiles = (student.customFieldFiles || []).filter(
+              (f) => (f.collectionStage || 'REGISTRATION') === 'REGISTRATION'
+            );
+            const profileFiles = (student.customFieldFiles || []).filter(
+              (f) => f.collectionStage === 'PROFILE_COMPLETION'
+            );
+
+            return (
+              <div className="space-y-4">
+                {(regSnaps.length > 0 || regFiles.length > 0) && (
+                  <Card className="bg-card border-border shadow-sm">
+                    <CardContent className="pt-6">
+                      <StudentCustomResponsesViewer
+                        studentId={student._id}
+                        registrationFormVersion={student.registrationFormVersion}
+                        title="Registration Information"
+                        subtitle="Collected during your hostel admission."
+                        snapshots={regSnaps}
+                        files={regFiles}
+                      />
+                    </CardContent>
+                  </Card>
+                )}
+                {(profileSnaps.length > 0 || profileFiles.length > 0) && (
+                  <Card className="bg-card border-border shadow-sm">
+                    <CardContent className="pt-6">
+                      <StudentCustomResponsesViewer
+                        studentId={student._id}
+                        registrationFormVersion={student.registrationFormVersion}
+                        title="Additional Student Profile Information"
+                        subtitle="Submitted via Student Profile Completion."
+                        snapshots={profileSnaps}
+                        files={profileFiles}
+                      />
+                    </CardContent>
+                  </Card>
+                )}
+              </div>
+            );
+          })()}
 
         {/* Policies & Document Library */}
         <StudentPolicyLibrary hostelName={formData.hostel || authProfile?.hostel || undefined} />

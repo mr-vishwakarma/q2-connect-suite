@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
+import type { CollectionStage, ProfileCompletionStatus } from '@/services/api/registrationForm.service';
 
 export interface StudentSelfRecord {
   _id: string;
@@ -21,11 +22,16 @@ export interface StudentSelfRecord {
   profilePhoto?: string;
   profilePhotoFileId?: string;
   registrationFormVersion?: number | null;
+  profileCompletionStatus?: ProfileCompletionStatus;
+  profileCompletionPercentage?: number;
+  profileCompletionSubmittedAt?: string | null;
+  profileCompletionUpdatedAt?: string | null;
   customFieldSnapshots?: Array<{
     fieldId: string;
     label: string;
     type: string;
     sectionTitle?: string;
+    collectionStage?: CollectionStage;
     value: unknown;
     confidential?: boolean;
   }>;
@@ -36,6 +42,7 @@ export interface StudentSelfRecord {
     name: string;
     mimeType?: string;
     size?: number;
+    collectionStage?: CollectionStage;
   }>;
 }
 

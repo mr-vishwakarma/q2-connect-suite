@@ -67,12 +67,61 @@ const studentSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.Mixed,
       default: {},
     },
+    profileCustomFields: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
+    profileCompletionStatus: {
+      type: String,
+      enum: ['NOT_REQUIRED', 'PENDING', 'IN_PROGRESS', 'SUBMITTED', 'NEEDS_UPDATE'],
+      default: 'NOT_REQUIRED',
+      index: true,
+    },
+    profileCompletionPercentage: {
+      type: Number,
+      default: 100,
+      min: 0,
+      max: 100,
+    },
+    profileCompletionRequired: {
+      type: Boolean,
+      default: false,
+    },
+    profileCompletionFormVersionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'RegistrationForm',
+      default: null,
+    },
+    profileCompletionStartedAt: {
+      type: Date,
+      default: null,
+    },
+    profileCompletionSubmittedAt: {
+      type: Date,
+      default: null,
+    },
+    profileCompletionUpdatedAt: {
+      type: Date,
+      default: null,
+    },
+    courseDetails: {
+      courseId: { type: String, trim: true, default: '' },
+      courseName: { type: String, trim: true, default: '' },
+      category: { type: String, trim: true, default: '' },
+      isOther: { type: Boolean, default: false },
+      customCourseName: { type: String, trim: true, default: '' },
+    },
     customFieldSnapshots: [
       {
         fieldId: { type: String, trim: true },
         label: { type: String, trim: true },
         type: { type: String, trim: true },
         sectionTitle: { type: String, trim: true },
+        collectionStage: {
+          type: String,
+          enum: ['REGISTRATION', 'PROFILE_COMPLETION'],
+          default: 'REGISTRATION',
+        },
         sensitivityLevel: { type: String, enum: ['standard', 'confidential'], default: 'standard' },
       },
     ],
@@ -85,6 +134,11 @@ const studentSchema = new mongoose.Schema(
         fileName: { type: String, trim: true },
         mimeType: { type: String, trim: true },
         size: { type: Number, default: 0 },
+        collectionStage: {
+          type: String,
+          enum: ['REGISTRATION', 'PROFILE_COMPLETION'],
+          default: 'REGISTRATION',
+        },
       },
     ],
   },
@@ -93,6 +147,7 @@ const studentSchema = new mongoose.Schema(
 
 studentSchema.index({ organizationId: 1, studentCode: 1 });
 studentSchema.index({ organizationId: 1, registrationFormVersion: 1 });
+studentSchema.index({ organizationId: 1, profileCompletionStatus: 1 });
 studentSchema.index({ organizationId: 1, createdAt: -1 });
 studentSchema.index({ organizationId: 1, hostelId: 1 });
 studentSchema.index({ organizationId: 1, isActive: 1, createdAt: -1 });

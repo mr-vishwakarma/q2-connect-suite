@@ -1,4 +1,5 @@
 import {
+  CollectionStage,
   CustomFileAttachment,
   RegistrationField,
   RegistrationSection,
@@ -16,6 +17,15 @@ export function isValueEmpty(val: unknown): boolean {
   if (typeof val === 'object') {
     const obj = val as Record<string, unknown>;
     if ('number' in obj) return !String(obj.number || '').trim();
+    if ('courseId' in obj || 'courseName' in obj || 'displayValue' in obj) {
+      const courseId = String(obj.courseId || '').trim();
+      const courseName = String(obj.courseName || obj.displayValue || '').trim();
+      if (!courseId && !courseName) return true;
+      if (obj.isOther || courseId === 'other_not_listed') {
+        return !String(obj.customCourseName || '').trim();
+      }
+      return false;
+    }
     return Object.keys(obj).length === 0;
   }
   return false;
@@ -47,12 +57,19 @@ export function buildInitialCustomValues(
   return next;
 }
 
+export function getEffectiveFieldStage(field: RegistrationField): CollectionStage {
+  if (field.isSystem || field.locked) return 'REGISTRATION';
+  return field.collectionStage === 'PROFILE_COMPLETION' ? 'PROFILE_COMPLETION' : 'REGISTRATION';
+}
+
 export function validateCustomFieldsSubmission(
   sections: RegistrationSection[],
   fields: RegistrationField[],
-  values: DynamicCustomFormValues
+  values: DynamicCustomFormValues,
+  options?: { stageFilter?: CollectionStage | 'ALL' }
 ): { valid: boolean; errors: Record<string, string>; firstError?: string } {
   const errors: Record<string, string> = {};
+  const stageFilter = options?.stageFilter || 'ALL';
   const enabledSectionIds = new Set(
     sections.filter((s) => s.enabled !== false && !s.archived).map((s) => s.sectionId)
   );
@@ -60,6 +77,7 @@ export function validateCustomFieldsSubmission(
   for (const field of fields) {
     if (field.isSystem || field.archived || field.enabled === false) continue;
     if (!enabledSectionIds.has(field.sectionId)) continue;
+    if (stageFilter !== 'ALL' && getEffectiveFieldStage(field) !== stageFilter) continue;
 
     const val = values[field.fieldId];
     const v = field.validation || {};
@@ -75,8 +93,26 @@ export function validateCustomFieldsSubmission(
           errors[field.fieldId] = `${field.label} requires a Yes or No selection.`;
           continue;
         }
+      } else if (field.type === 'course') {
+        const obj = typeof val === 'object' && val !== null ? (val as Record<string, unknown>) : null;
+        if (obj && (obj.isOther || obj.courseId === 'other_not_listed') && !String(obj.customCourseName || '').trim()) {
+          errors[field.fieldId] = 'Please specify your custom course name.';
+          continue;
+        }
+        if (isValueEmpty(val)) {
+          errors[field.fieldId] = `${field.label} is required.`;
+          continue;
+        }
       } else if (isValueEmpty(val)) {
         errors[field.fieldId] = `${field.label} is required.`;
+        continue;
+      }
+    }
+
+    if (field.type === 'course' && typeof val === 'object' && val !== null) {
+      const obj = val as Record<string, unknown>;
+      if ((obj.isOther || obj.courseId === 'other_not_listed') && !String(obj.customCourseName || '').trim()) {
+        errors[field.fieldId] = 'Please specify your custom course name.';
         continue;
       }
     }
@@ -183,6 +219,7 @@ export type BuilderUiType =
   | 'checkboxes'
   | 'dropdown'
   | 'date'
+  | 'course'
   | 'file_upload';
 
 export type ShortAnswerSubType = 'short_text' | 'number' | 'email' | 'phone' | 'url';
@@ -204,6 +241,8 @@ export function mapFieldToUiType(field: RegistrationField): BuilderUiType {
       return 'multiple_choice';
     case 'dropdown':
       return field.uiVariant === 'radio' ? 'multiple_choice' : 'dropdown';
+    case 'course':
+      return 'course';
     case 'date':
       return 'date';
     case 'file_single':

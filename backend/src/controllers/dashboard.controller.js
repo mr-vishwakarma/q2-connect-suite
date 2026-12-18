@@ -229,10 +229,16 @@ exports.getStudentDashboard = async (req, res) => {
   try {
     const userId = req.user._id;
     const MessRequest = require('../models/MessRequest');
+    const RegistrationForm = require('../models/RegistrationForm');
+    const {
+      getActiveFieldsForStage,
+      computeProfileCompletionMetrics,
+    } = require('../services/registrationValidation.service');
+    const { ensureInitialPublishedForm } = require('../services/registrationTemplate.service');
 
     const [studentData, leaveRequests, complaints, suggestions, approvedRequests] = await Promise.all([
       Student.findOne({ userId })
-        .select('name username email phone parentPhone roomNo fees startDate validDate hostel studentCode profilePhoto')
+        .select('organizationId hostelId name username email phone parentPhone roomNo fees startDate validDate hostel studentCode profilePhoto profileCompletionStatus profileCompletionPercentage profileCompletionRequired profileCompletionStartedAt profileCompletionSubmittedAt profileCompletionUpdatedAt courseDetails profileCustomFields customFieldFiles')
         .lean(),
       MessRequest.countDocuments({ userId }),
       Complaint.countDocuments({ userId }),
@@ -242,6 +248,65 @@ exports.getStudentDashboard = async (req, res) => {
 
     if (!studentData) {
       return res.status(404).json({ success: false, message: 'Student data not found' });
+    }
+
+    let profileCompletion = {
+      status: studentData.profileCompletionStatus || 'NOT_REQUIRED',
+      percentage: Number.isFinite(studentData.profileCompletionPercentage) ? studentData.profileCompletionPercentage : 100,
+      required: Boolean(studentData.profileCompletionRequired),
+      enableProfileCompletion: true,
+      requireProfileCompletion: Boolean(studentData.profileCompletionRequired),
+      showProfileCompletionReminder: true,
+      allowSaveAndContinueLater: true,
+      remainingRequiredCount: 0,
+      totalRequiredCount: 0,
+    };
+
+    if (studentData.organizationId) {
+      let formDoc = null;
+      if (studentData.hostelId) {
+        formDoc = await RegistrationForm.findOne({
+          organizationId: studentData.organizationId,
+          hostelId: studentData.hostelId,
+          status: 'PUBLISHED',
+        }).lean();
+      }
+      if (!formDoc) {
+        const orgForm = await ensureInitialPublishedForm(studentData.organizationId, null, userId);
+        formDoc = typeof orgForm?.toObject === 'function' ? orgForm.toObject() : orgForm;
+      }
+
+      if (formDoc) {
+        const formSettings = formDoc.settings || {};
+        const enableProfile = formSettings.enableProfileCompletion !== false;
+        const activeProfileFields = getActiveFieldsForStage(formDoc, 'PROFILE_COMPLETION');
+        if (enableProfile && activeProfileFields.length > 0) {
+          const profileFiles = (studentData.customFieldFiles || []).filter(
+            (f) => f.collectionStage === 'PROFILE_COMPLETION'
+          );
+          const metrics = computeProfileCompletionMetrics(
+            formDoc,
+            studentData.profileCustomFields || {},
+            profileFiles
+          );
+          profileCompletion = {
+            status: studentData.profileCompletionStatus === 'NOT_REQUIRED' ? 'PENDING' : (studentData.profileCompletionStatus || 'PENDING'),
+            percentage: metrics.percentage,
+            required: Boolean(formSettings.requireProfileCompletion),
+            enableProfileCompletion: true,
+            requireProfileCompletion: Boolean(formSettings.requireProfileCompletion),
+            showProfileCompletionReminder: formSettings.showProfileCompletionReminder !== false,
+            allowSaveAndContinueLater: formSettings.allowSaveAndContinueLater !== false,
+            remainingRequiredCount: metrics.remainingRequiredCount,
+            totalRequiredCount: metrics.totalRequiredCount,
+          };
+        } else {
+          profileCompletion.status = 'NOT_REQUIRED';
+          profileCompletion.percentage = 100;
+          profileCompletion.required = false;
+          profileCompletion.enableProfileCompletion = enableProfile;
+        }
+      }
     }
 
     return res.status(200).json({
@@ -260,7 +325,9 @@ exports.getStudentDashboard = async (req, res) => {
           hostel: studentData.hostel,
           student_code: studentData.studentCode,
           profile_photo: studentData.profilePhoto,
+          course_details: studentData.courseDetails || null,
         },
+        profileCompletion,
         stats: {
           leaveRequests,
           complaints,

@@ -14,7 +14,10 @@ const FIELD_TYPES = [
   'yes_no',
   'file_single',
   'file_multiple',
+  'course',
 ];
+
+const COLLECTION_STAGES = ['REGISTRATION', 'PROFILE_COMPLETION'];
 
 const fieldOptionSchema = new mongoose.Schema(
   {
@@ -64,6 +67,11 @@ const sectionSchema = new mongoose.Schema(
     archived: { type: Boolean, default: false },
     isSystem: { type: Boolean, default: false },
     isTemplate: { type: Boolean, default: true },
+    collectionStage: {
+      type: String,
+      enum: COLLECTION_STAGES,
+      default: 'REGISTRATION',
+    },
   },
   { _id: false }
 );
@@ -85,6 +93,11 @@ const fieldSchema = new mongoose.Schema(
     enabled: { type: Boolean, default: true },
     archived: { type: Boolean, default: false },
     hasResponses: { type: Boolean, default: false },
+    collectionStage: {
+      type: String,
+      enum: COLLECTION_STAGES,
+      default: 'REGISTRATION',
+    },
     options: [fieldOptionSchema],
     validation: { type: fieldValidationSchema, default: () => ({}) },
     uiVariant: {
@@ -157,6 +170,10 @@ const registrationFormSchema = new mongoose.Schema(
       requireGuardianInfo: { type: Boolean, default: true },
       showFeeSectionAtRegistration: { type: Boolean, default: true },
       legacyStudentMigrationNote: { type: String, trim: true, default: '', maxlength: 500 },
+      enableProfileCompletion: { type: Boolean, default: true },
+      requireProfileCompletion: { type: Boolean, default: false },
+      allowSaveAndContinueLater: { type: Boolean, default: true },
+      showProfileCompletionReminder: { type: Boolean, default: true },
     },
     changeSummary: {
       type: String,
@@ -195,5 +212,6 @@ registrationFormSchema.index(
 
 const RegistrationForm = mongoose.model('RegistrationForm', registrationFormSchema);
 RegistrationForm.FIELD_TYPES = FIELD_TYPES;
+RegistrationForm.COLLECTION_STAGES = COLLECTION_STAGES;
 
 module.exports = RegistrationForm;

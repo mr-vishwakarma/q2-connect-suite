@@ -18,6 +18,7 @@ import {
   ChefHat,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   X,
   Shirt,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ export function Sidebar({ isAdmin = false, onNavigate, isCollapsed = false, onTo
 
   const studentLinks = [
     { to: '/student/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+    { to: '/student/profile-completion', icon: ClipboardCheck, label: 'Complete Profile' },
     { to: '/student/laundry', icon: Shirt, label: 'Laundry' },
     { to: '/student/mess-off', icon: UtensilsCrossed, label: 'Leave Request' },
     { to: '/student/fee-history', icon: CalendarCheck, label: 'Fee History' },

@@ -23,7 +23,137 @@ const {
   SAFE_UPLOAD_MIMES,
   sanitizePlainText,
   validateAndNormalizeFormDefinition,
+  getActiveFieldsForStage,
+  computeProfileCompletionMetrics,
 } = require('../services/registrationValidation.service');
+
+function buildFormSettings(rawSettings = {}) {
+  return {
+    formDescription: sanitizePlainText(rawSettings?.formDescription || '', 500),
+    allowBranchOverrides: rawSettings?.allowBranchOverrides !== false,
+    requireGuardianInfo: rawSettings?.requireGuardianInfo !== false,
+    showFeeSectionAtRegistration: rawSettings?.showFeeSectionAtRegistration !== false,
+    legacyStudentMigrationNote: sanitizePlainText(rawSettings?.legacyStudentMigrationNote || '', 500),
+    enableProfileCompletion: rawSettings?.enableProfileCompletion !== false,
+    requireProfileCompletion: Boolean(rawSettings?.requireProfileCompletion),
+    allowSaveAndContinueLater: rawSettings?.allowSaveAndContinueLater !== false,
+    showProfileCompletionReminder: rawSettings?.showProfileCompletionReminder !== false,
+  };
+}
+
+async function reconcileStudentProfileCompletionOnPublish({
+  organizationId,
+  targetHostelId,
+  publishedDoc,
+  rolloutPolicy = 'NEW_AND_INCOMPLETE',
+}) {
+  const studentFilter = { organizationId, status: 'ACTIVE' };
+  if (targetHostelId) {
+    studentFilter.hostelId = targetHostelId;
+  } else {
+    const overrideHostelIds = await RegistrationForm.distinct('hostelId', {
+      organizationId,
+      status: 'PUBLISHED',
+      hostelId: { $ne: null },
+    });
+    if (overrideHostelIds.length > 0) {
+      studentFilter.hostelId = { $nin: overrideHostelIds };
+    }
+  }
+
+  const profileEnabled = publishedDoc.settings?.enableProfileCompletion !== false;
+  const activeProfileFields = getActiveFieldsForStage(publishedDoc, 'PROFILE_COMPLETION');
+  const hasProfileFields = profileEnabled && activeProfileFields.length > 0;
+
+  if (!hasProfileFields) {
+    await Student.updateMany(
+      {
+        ...studentFilter,
+        profileCompletionStatus: { $in: ['PENDING', 'IN_PROGRESS', 'NEEDS_UPDATE'] },
+      },
+      {
+        $set: {
+          profileCompletionStatus: 'NOT_REQUIRED',
+          profileCompletionRequired: false,
+          profileCompletionPercentage: 100,
+          profileCompletionFormVersionId: publishedDoc._id,
+        },
+      }
+    );
+    return { updatedCount: 0, flaggedNeedsUpdateCount: 0 };
+  }
+
+  const requireMandatory = Boolean(publishedDoc.settings?.requireProfileCompletion);
+  const students = await Student.find(studentFilter)
+    .select('_id profileCustomFields customFieldFiles profileCompletionStatus')
+    .lean();
+
+  const bulkOps = [];
+  let flaggedNeedsUpdateCount = 0;
+
+  for (const st of students) {
+    const currentStatus = st.profileCompletionStatus || 'NOT_REQUIRED';
+    const profileFiles = (st.customFieldFiles || []).filter(
+      (f) => f.collectionStage === 'PROFILE_COMPLETION'
+    );
+    const metrics = computeProfileCompletionMetrics(
+      publishedDoc,
+      st.profileCustomFields || {},
+      profileFiles
+    );
+
+    if (currentStatus === 'PENDING' || currentStatus === 'IN_PROGRESS' || currentStatus === 'NEEDS_UPDATE') {
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: st._id },
+          update: {
+            $set: {
+              profileCompletionPercentage: metrics.percentage,
+              profileCompletionRequired: requireMandatory,
+              profileCompletionFormVersionId: publishedDoc._id,
+            },
+          },
+        },
+      });
+    } else if (rolloutPolicy === 'ALL_APPLICABLE') {
+      if (currentStatus === 'NOT_REQUIRED') {
+        bulkOps.push({
+          updateOne: {
+            filter: { _id: st._id },
+            update: {
+              $set: {
+                profileCompletionStatus: 'PENDING',
+                profileCompletionPercentage: metrics.percentage,
+                profileCompletionRequired: requireMandatory,
+                profileCompletionFormVersionId: publishedDoc._id,
+              },
+            },
+          },
+        });
+      } else if (currentStatus === 'SUBMITTED' && metrics.missingRequiredFieldIds.length > 0) {
+        flaggedNeedsUpdateCount += 1;
+        bulkOps.push({
+          updateOne: {
+            filter: { _id: st._id },
+            update: {
+              $set: {
+                profileCompletionStatus: 'NEEDS_UPDATE',
+                profileCompletionPercentage: metrics.percentage,
+                profileCompletionRequired: requireMandatory,
+                profileCompletionFormVersionId: publishedDoc._id,
+              },
+            },
+          },
+        });
+      }
+    }
+  }
+
+  if (bulkOps.length > 0) {
+    await Student.bulkWrite(bulkOps, { ordered: false });
+  }
+  return { updatedCount: bulkOps.length, flaggedNeedsUpdateCount };
+}
 
 async function resolveVerifiedBranch(organizationId, rawHostelId, user, tenant) {
   if (!rawHostelId || rawHostelId === 'org' || rawHostelId === 'null') return null;
@@ -69,6 +199,8 @@ function diffFormChanges(prevForm, nextNormalized) {
       events.push({ action: 'SECTION_ADDED', description: `Added section '${s.title}'` });
     } else if (oldS.title !== s.title) {
       events.push({ action: 'SECTION_RENAMED', description: `Renamed section '${oldS.title}' to '${s.title}'` });
+    } else if ((oldS.collectionStage || 'REGISTRATION') !== (s.collectionStage || 'REGISTRATION')) {
+      events.push({ action: 'SECTION_STAGE_CHANGED', description: `Changed section '${s.title}' collection stage to ${s.collectionStage}` });
     }
   }
 
@@ -87,6 +219,7 @@ function diffFormChanges(prevForm, nextNormalized) {
         oldF.label !== f.label ||
         oldF.sectionId !== f.sectionId ||
         oldF.enabled !== f.enabled ||
+        (oldF.collectionStage || 'REGISTRATION') !== (f.collectionStage || 'REGISTRATION') ||
         JSON.stringify(oldF.validation || {}) !== JSON.stringify(f.validation || {}) ||
         JSON.stringify(oldF.options || []) !== JSON.stringify(f.options || [])
       ) {
@@ -259,7 +392,8 @@ const getBuilderWorkspace = async (req, res) => {
 const saveDraftForm = async (req, res) => {
   try {
     const orgId = req.tenant?.organizationId || req.organizationId;
-    const { hostelId: rawHostelId, formName, sections, fields, settings, changeSummary } = req.body;
+    const { hostelId: rawHostelId, formName, sections, fields, settings, changeSummary, rolloutPolicy } = req.body;
+    const effectiveRolloutPolicy = rolloutPolicy === 'ALL_APPLICABLE' ? 'ALL_APPLICABLE' : 'NEW_AND_INCOMPLETE';
     const branchDoc = await resolveVerifiedBranch(orgId, rawHostelId, req.user, req.tenant);
     const targetHostelId = branchDoc?._id || null;
     const scope = targetHostelId ? 'BRANCH' : 'ORGANIZATION';
@@ -288,13 +422,7 @@ const saveDraftForm = async (req, res) => {
 
     const cleanName = sanitizePlainText(formName || referenceExisting?.formName || 'Student Registration Form', 140) || 'Student Registration Form';
     const cleanSummary = sanitizePlainText(changeSummary || '', 400);
-    const nextSettings = {
-      formDescription: sanitizePlainText(settings?.formDescription || '', 500),
-      allowBranchOverrides: settings?.allowBranchOverrides !== false,
-      requireGuardianInfo: settings?.requireGuardianInfo !== false,
-      showFeeSectionAtRegistration: settings?.showFeeSectionAtRegistration !== false,
-      legacyStudentMigrationNote: sanitizePlainText(settings?.legacyStudentMigrationNote || '', 500),
-    };
+    const nextSettings = buildFormSettings(settings ?? referenceExisting?.settings);
 
     const changes = diffFormChanges(referenceExisting, normalized);
 
@@ -356,7 +484,8 @@ const saveDraftForm = async (req, res) => {
 const publishForm = async (req, res) => {
   try {
     const orgId = req.tenant?.organizationId || req.organizationId;
-    const { hostelId: rawHostelId, formName, sections, fields, settings, changeSummary } = req.body;
+    const { hostelId: rawHostelId, formName, sections, fields, settings, changeSummary, rolloutPolicy } = req.body;
+    const effectiveRolloutPolicy = rolloutPolicy === 'ALL_APPLICABLE' ? 'ALL_APPLICABLE' : 'NEW_AND_INCOMPLETE';
     const branchDoc = await resolveVerifiedBranch(orgId, rawHostelId, req.user, req.tenant);
     const targetHostelId = branchDoc?._id || null;
     const scope = targetHostelId ? 'BRANCH' : 'ORGANIZATION';
@@ -397,13 +526,7 @@ const publishForm = async (req, res) => {
     const newVersionNumber = (latestVersionDoc?.version || 0) + 1;
     const cleanName = sanitizePlainText(formName || existingDraft?.formName || currentPublished?.formName || 'Student Registration Form', 140);
     const cleanSummary = sanitizePlainText(changeSummary || existingDraft?.changeSummary || `Published version ${newVersionNumber}`, 400);
-    const nextSettings = {
-      formDescription: sanitizePlainText((settings ?? existingDraft?.settings)?.formDescription || '', 500),
-      allowBranchOverrides: (settings ?? existingDraft?.settings)?.allowBranchOverrides !== false,
-      requireGuardianInfo: (settings ?? existingDraft?.settings)?.requireGuardianInfo !== false,
-      showFeeSectionAtRegistration: (settings ?? existingDraft?.settings)?.showFeeSectionAtRegistration !== false,
-      legacyStudentMigrationNote: sanitizePlainText((settings ?? existingDraft?.settings)?.legacyStudentMigrationNote || '', 500),
-    };
+    const nextSettings = buildFormSettings(settings ?? existingDraft?.settings ?? currentPublished?.settings);
 
     // Archive currently published version without modifying historical content
     if (currentPublished) {
@@ -449,6 +572,13 @@ const publishForm = async (req, res) => {
     }
     await cacheService.invalidateKeys(keysToInvalidate);
 
+    const rolloutSummary = await reconcileStudentProfileCompletionOnPublish({
+      organizationId: orgId,
+      targetHostelId,
+      publishedDoc,
+      rolloutPolicy: effectiveRolloutPolicy,
+    });
+
     await logAuditAction({
       req,
       action: 'FORM_PUBLISHED',
@@ -456,13 +586,19 @@ const publishForm = async (req, res) => {
       entityId: String(publishedDoc._id),
       description: `Published ${scope === 'BRANCH' ? `branch '${branchDoc?.name}'` : 'organization'} registration form v${newVersionNumber}: ${cleanSummary}`,
       oldValue: currentPublished ? { version: currentPublished.version } : null,
-      newValue: { version: newVersionNumber, formId: String(publishedDoc._id) },
+      newValue: {
+        version: newVersionNumber,
+        formId: String(publishedDoc._id),
+        rolloutPolicy: effectiveRolloutPolicy,
+        rolloutSummary,
+      },
     });
 
     return res.status(200).json({
       success: true,
       message: `Published registration form Version ${newVersionNumber}.`,
       data: publishedDoc,
+      rolloutSummary,
     });
   } catch (error) {
     return res.status(error.statusCode || 500).json({

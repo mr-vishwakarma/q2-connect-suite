@@ -18,8 +18,12 @@ import {
   ShieldCheck,
   AlertCircle,
   RefreshCw,
+  ClipboardCheck,
+  ArrowRight,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Progress } from '@/components/ui/progress';
+import { Badge } from '@/components/ui/badge';
 import { toast } from 'react-toastify';
 import { MealRatingWidget } from '@/components/student/MealRatingWidget';
 import { dashboardService } from '@/services/api';
@@ -176,6 +180,15 @@ export default function StudentDashboard() {
   }, [studentData?.valid_date]);
 
   const hostelLabel = studentData?.hostel ? `${studentData.hostel} Hostel` : 'Hostel Resident';
+  const profileCompletion = dashboardData?.profileCompletion;
+  const shouldShowProfileBanner = Boolean(
+    profileCompletion &&
+      profileCompletion.enableProfileCompletion &&
+      profileCompletion.showProfileCompletionReminder !== false &&
+      (profileCompletion.status === 'PENDING' ||
+        profileCompletion.status === 'IN_PROGRESS' ||
+        profileCompletion.status === 'NEEDS_UPDATE')
+  );
   const showCardSkeleton = authLoading || (isDashboardLoading && !studentData);
   const showStatsSkeleton = isDashboardLoading && !dashboardData;
 
@@ -225,6 +238,65 @@ export default function StudentDashboard() {
             </span>
           </div>
         </motion.div>
+
+        {/* Stage 2 Profile Completion Action Banner */}
+        {shouldShowProfileBanner && profileCompletion && (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="bg-card border border-primary/30 rounded-xl sm:rounded-2xl p-4 sm:p-5 shadow-card space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary shrink-0">
+                  <ClipboardCheck className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm sm:text-base font-bold text-foreground">
+                      Complete Your Student Profile
+                    </h3>
+                    <Badge
+                      variant="outline"
+                      className={
+                        profileCompletion.requireProfileCompletion
+                          ? 'text-[10px] border-amber-500/40 text-amber-300 bg-amber-500/10'
+                          : 'text-[10px] border-primary/40 text-primary bg-primary/10'
+                      }
+                    >
+                      {profileCompletion.status === 'NEEDS_UPDATE'
+                        ? 'Update Required'
+                        : profileCompletion.requireProfileCompletion
+                          ? 'Required by Hostel'
+                          : profileCompletion.status === 'IN_PROGRESS'
+                            ? 'In Progress'
+                            : 'Pending'}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Provide your remaining academic, guardian, and resident details requested by your hostel.
+                    {profileCompletion.remainingRequiredCount > 0 &&
+                      ` ${profileCompletion.remainingRequiredCount} required ${profileCompletion.remainingRequiredCount === 1 ? 'field' : 'fields'} remaining.`}
+                  </p>
+                </div>
+              </div>
+
+              <Button asChild size="sm" className="h-9 px-4 text-xs font-semibold gap-1.5 shrink-0 shadow-glow">
+                <Link to="/student/profile-completion">
+                  {profileCompletion.status === 'IN_PROGRESS' ? 'Continue Profile' : 'Complete Profile'}
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </Button>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <Progress value={profileCompletion.percentage} className="h-2 flex-1" />
+              <span className="text-xs font-semibold text-primary shrink-0">
+                {profileCompletion.percentage}%
+              </span>
+            </div>
+          </motion.div>
+        )}
 
         {/* Main Grid: Student ID Card + Stats & Meal Rating */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">

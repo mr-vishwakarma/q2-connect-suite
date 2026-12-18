@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import {
   Check,
   ExternalLink,
@@ -31,15 +32,19 @@ import { uploadMedia } from '@/utils/uploadService';
 import { toast } from 'react-toastify';
 import { getErrorMessage } from '@/utils/errorHandling';
 import {
+  CollectionStage,
   CustomFileAttachment,
   RegistrationField,
   RegistrationSection,
   registrationFormService,
 } from '@/services/api/registrationForm.service';
+import { CourseCatalogItem } from '@/services/api/courseCatalog.service';
+import { CourseCatalogueSelect } from './CourseCatalogueSelect';
 
 import {
   COMMON_COUNTRY_CODES,
   DynamicCustomFormValues,
+  getEffectiveFieldStage,
 } from './registrationValidationHelpers';
 
 interface DynamicRegistrationRendererProps {
@@ -49,6 +54,8 @@ interface DynamicRegistrationRendererProps {
   onChange: (fieldId: string, nextVal: unknown) => void;
   errors?: Record<string, string>;
   mode: 'preview' | 'registration';
+  stageFilter?: CollectionStage | 'ALL';
+  courses?: CourseCatalogItem[];
   showSystemSectionsInPreview?: boolean;
   forceSingleColumn?: boolean;
   readOnly?: boolean;
@@ -90,15 +97,38 @@ export function DynamicRegistrationRenderer({
   onChange,
   errors = {},
   mode,
+  stageFilter = 'ALL',
+  courses,
   showSystemSectionsInPreview = false,
   forceSingleColumn = false,
   readOnly = false,
 }: DynamicRegistrationRendererProps) {
   const [uploadingFieldId, setUploadingFieldId] = useState<string | null>(null);
 
+  const doesFieldMatchFilter = (f: RegistrationField) => {
+    if (f.archived || f.enabled === false) return false;
+    if (!showSystemSectionsInPreview && f.isSystem) return false;
+    if (stageFilter === 'ALL') return true;
+    return getEffectiveFieldStage(f) === stageFilter;
+  };
+
   const activeSections = [...sections]
     .filter((s) => s.enabled !== false && !s.archived)
-    .filter((s) => showSystemSectionsInPreview || !s.isSystem || fields.some((f) => f.sectionId === s.sectionId && !f.isSystem && !f.archived && f.enabled !== false))
+    .filter((s) => {
+      if (stageFilter === 'PROFILE_COMPLETION') {
+        return !s.isSystem && fields.some((f) => f.sectionId === s.sectionId && doesFieldMatchFilter(f));
+      }
+      return (
+        showSystemSectionsInPreview ||
+        !s.isSystem ||
+        fields.some((f) => f.sectionId === s.sectionId && doesFieldMatchFilter(f))
+      );
+    })
+    .filter((s) => {
+      if (stageFilter === 'REGISTRATION' && showSystemSectionsInPreview && s.isSystem) return true;
+      if (stageFilter === 'ALL') return true;
+      return fields.some((f) => f.sectionId === s.sectionId && doesFieldMatchFilter(f));
+    })
     .sort((a, b) => a.order - b.order);
 
   const handleFilePick = async (field: RegistrationField, fileList: FileList | null) => {
@@ -188,16 +218,10 @@ export function DynamicRegistrationRenderer({
     <div className="space-y-4 sm:space-y-5">
       {activeSections.map((section) => {
         const sectionFields = [...fields]
-          .filter(
-            (f) =>
-              f.sectionId === section.sectionId &&
-              f.enabled !== false &&
-              !f.archived &&
-              (showSystemSectionsInPreview || !f.isSystem)
-          )
+          .filter((f) => f.sectionId === section.sectionId && doesFieldMatchFilter(f))
           .sort((a, b) => a.order - b.order);
 
-        if (sectionFields.length === 0 && !showSystemSectionsInPreview) return null;
+        if (sectionFields.length === 0 && (!showSystemSectionsInPreview || stageFilter === 'PROFILE_COMPLETION')) return null;
 
         return (
           <div
@@ -490,6 +514,15 @@ export function DynamicRegistrationRenderer({
                             })
                           )}
                         </div>
+                      ) : field.type === 'course' ? (
+                        <CourseCatalogueSelect
+                          value={val}
+                          courses={courses}
+                          disabled={readOnly}
+                          hasError={Boolean(errMsg)}
+                          placeholder={field.placeholder || 'Search & select your course...'}
+                          onChange={(nextCourse) => onChange(field.fieldId, nextCourse)}
+                        />
                       ) : field.type === 'checkbox' ? (
                         <label className="flex items-center gap-2.5 p-2.5 rounded-lg border border-border bg-secondary/20 cursor-pointer">
                           <Checkbox
@@ -621,11 +654,15 @@ export function DynamicRegistrationRenderer({
 interface CustomResponsesViewerProps {
   studentId: string;
   registrationFormVersion?: number | null;
+  title?: string;
+  subtitle?: string;
+  statusBadge?: ReactNode;
   snapshots?: Array<{
     fieldId: string;
     label: string;
     type: string;
     sectionTitle?: string;
+    collectionStage?: CollectionStage;
     value: unknown;
     confidential?: boolean;
   }>;
@@ -635,6 +672,9 @@ interface CustomResponsesViewerProps {
 export function StudentCustomResponsesViewer({
   studentId,
   registrationFormVersion,
+  title = 'Additional Registration Information',
+  subtitle,
+  statusBadge,
   snapshots = [],
   files = [],
 }: CustomResponsesViewerProps) {
@@ -665,6 +705,11 @@ export function StudentCustomResponsesViewer({
       const p = val as { countryCode?: string; number?: string };
       return `${p.countryCode || ''} ${p.number || ''}`.trim() || '—';
     }
+    if (type === 'course' && typeof val === 'object' && val !== null) {
+      const c = val as { displayValue?: string; customCourseName?: string; courseName?: string; category?: string };
+      const label = c.displayValue || c.customCourseName || c.courseName || '';
+      return c.category && c.category !== 'Other' && label ? `${label} (${c.category})` : label || '—';
+    }
     if (Array.isArray(val)) {
       return val
         .map((item) => (typeof item === 'object' && item !== null && 'name' in item ? String((item as { name: string }).name) : String(item)))
@@ -678,15 +723,21 @@ export function StudentCustomResponsesViewer({
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-          Additional Registration Information
-        </span>
-        {registrationFormVersion ? (
-          <Badge variant="outline" className="text-[10px]">
-            Form v{registrationFormVersion}
-          </Badge>
-        ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            {title}
+          </span>
+          {subtitle && <p className="text-[11px] text-muted-foreground mt-0.5">{subtitle}</p>}
+        </div>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {statusBadge}
+          {registrationFormVersion ? (
+            <Badge variant="outline" className="text-[10px]">
+              Form v{registrationFormVersion}
+            </Badge>
+          ) : null}
+        </div>
       </div>
 
       {snapshots.length > 0 && (

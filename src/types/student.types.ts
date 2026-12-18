@@ -1,4 +1,5 @@
 import { HostelType } from './common.types';
+import type { CollectionStage, ProfileCompletionStatus } from '@/services/api/registrationForm.service';
 
 export interface Student {
   id: string;
@@ -24,13 +25,29 @@ export interface Student {
   registrationFormId?: string | null;
   registrationFormVersion?: number | null;
   registrationBranchId?: string | null;
+  courseDetails?: {
+    courseId?: string;
+    courseName?: string;
+    category?: string;
+    isOther?: boolean;
+    customCourseName?: string;
+    displayValue?: string;
+  } | null;
+  profileCompletionStatus?: ProfileCompletionStatus;
+  profileCompletionPercentage?: number;
+  profileCompletionRequired?: boolean;
+  profileCompletionStartedAt?: string | null;
+  profileCompletionSubmittedAt?: string | null;
+  profileCompletionUpdatedAt?: string | null;
   customFields?: Record<string, unknown>;
+  profileCustomFields?: Record<string, unknown>;
   customFieldSnapshots?: Array<{
     fieldId: string;
     label: string;
     type: string;
     sectionId?: string;
     sectionTitle?: string;
+    collectionStage?: CollectionStage;
     value: unknown;
     confidential?: boolean;
   }>;
@@ -41,6 +58,7 @@ export interface Student {
     name: string;
     mimeType?: string;
     size?: number;
+    collectionStage?: CollectionStage;
     uploadedAt?: string;
   }>;
 }
@@ -70,7 +88,15 @@ export interface StudentApiRecord {
   registrationFormId?: string | null;
   registrationFormVersion?: number | null;
   registrationBranchId?: string | null;
+  courseDetails?: Student['courseDetails'];
+  profileCompletionStatus?: ProfileCompletionStatus;
+  profileCompletionPercentage?: number;
+  profileCompletionRequired?: boolean;
+  profileCompletionStartedAt?: string | null;
+  profileCompletionSubmittedAt?: string | null;
+  profileCompletionUpdatedAt?: string | null;
   customFields?: Record<string, unknown>;
+  profileCustomFields?: Record<string, unknown>;
   customFieldSnapshots?: Student['customFieldSnapshots'];
   customFieldFiles?: Student['customFieldFiles'];
   createdAt?: string;

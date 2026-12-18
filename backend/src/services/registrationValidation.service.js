@@ -1,5 +1,6 @@
 const RegistrationForm = require('../models/RegistrationForm');
 const MediaMetadata = require('../models/MediaMetadata');
+const courseCatalogService = require('./courseCatalog.service');
 const { PROTECTED_SYSTEM_FIELDS, SYSTEM_SECTIONS } = require('./registrationTemplate.service');
 
 const SAFE_UPLOAD_MIMES = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
@@ -82,6 +83,13 @@ function validateAndNormalizeFormDefinition({
       throw createValidationError(`Section '${sectionId}' must have a non-empty title.`);
     }
 
+    const rawStage = String(rawSec.collectionStage || '').toUpperCase().trim();
+    const sectionStage = isSystemSection
+      ? 'REGISTRATION'
+      : rawStage === 'PROFILE_COMPLETION'
+      ? 'PROFILE_COMPLETION'
+      : 'REGISTRATION';
+
     normalizedSections.push({
       sectionId,
       title,
@@ -91,8 +99,11 @@ function validateAndNormalizeFormDefinition({
       archived: isSystemSection ? false : Boolean(rawSec.archived),
       isSystem: isSystemSection,
       isTemplate: Boolean(rawSec.isTemplate ?? isSystemSection),
+      collectionStage: sectionStage,
     });
   }
+
+  const sectionStageMap = new Map(normalizedSections.map((s) => [s.sectionId, s.collectionStage]));
 
   // Ensure all required system sections exist
   for (const sysSec of SYSTEM_SECTIONS) {
@@ -211,6 +222,13 @@ function validateAndNormalizeFormDefinition({
 
     const mandatoryCoreSystem = sysTemplate && ['name', 'email', 'username'].includes(sysTemplate.systemKey);
 
+    const rawFieldStage = String(rawField.collectionStage || '').toUpperCase().trim();
+    const resolvedFieldStage = sysTemplate
+      ? 'REGISTRATION'
+      : rawFieldStage === 'PROFILE_COMPLETION' || rawFieldStage === 'REGISTRATION'
+      ? rawFieldStage
+      : (sectionStageMap.get(rawField.sectionId) || 'REGISTRATION');
+
     normalizedFields.push({
       fieldId,
       sectionId: sysTemplate ? sysTemplate.sectionId : rawField.sectionId,
@@ -227,6 +245,7 @@ function validateAndNormalizeFormDefinition({
       enabled: sysTemplate && mandatoryCoreSystem ? true : rawField.enabled !== false,
       archived: sysTemplate ? false : Boolean(rawField.archived),
       hasResponses: Boolean(existingField?.hasResponses || rawField.hasResponses),
+      collectionStage: resolvedFieldStage,
       options: normalizedOptions,
       validation: {
         minLength,
@@ -273,6 +292,99 @@ function validateAndNormalizeFormDefinition({
   return { sections: normalizedSections, fields: normalizedFields };
 }
 
+function getActiveFieldsForStage(formDoc, stage = 'REGISTRATION') {
+  if (!formDoc) return [];
+  const enabledSections = new Set(
+    (formDoc.sections || []).filter((s) => s.enabled !== false && !s.archived).map((s) => s.sectionId)
+  );
+  return (formDoc.fields || []).filter((f) => {
+    if (f.isSystem || f.archived || f.enabled === false) return false;
+    if (!enabledSections.has(f.sectionId)) return false;
+    if (stage === 'ALL') return true;
+    const fieldStage = f.collectionStage === 'PROFILE_COMPLETION' ? 'PROFILE_COMPLETION' : 'REGISTRATION';
+    return fieldStage === stage;
+  });
+}
+
+function isCustomValuePopulated(field, val, fileAttachments = []) {
+  if (field.type === 'file_single' || field.type === 'file_multiple') {
+    return fileAttachments.some((f) => f && f.fieldId === field.fieldId && f.fileId);
+  }
+  if (field.type === 'checkbox') {
+    return val === true || val === 'true';
+  }
+  if (field.type === 'yes_no') {
+    return val === true || val === false || val === 'true' || val === 'false' || ['yes', 'no'].includes(String(val || '').toLowerCase());
+  }
+  if (field.type === 'course') {
+    if (!val || typeof val !== 'object') return false;
+    if (!val.courseId) return false;
+    if (val.courseId === 'other_not_listed' || val.isOther) {
+      return Boolean(String(val.customCourseName || val.otherCourseName || '').trim());
+    }
+    return true;
+  }
+  if (Array.isArray(val)) return val.length > 0;
+  if (val === undefined || val === null) return false;
+  if (typeof val === 'string') return val.trim().length > 0;
+  return true;
+}
+
+function computeProfileCompletionMetrics(formDoc, profileCustomFields = {}, profileFiles = []) {
+  const enableProfile = formDoc?.settings?.enableProfileCompletion !== false;
+  const profileFields = enableProfile ? getActiveFieldsForStage(formDoc, 'PROFILE_COMPLETION') : [];
+  if (!enableProfile || profileFields.length === 0) {
+    return {
+      hasProfileFields: false,
+      totalFields: 0,
+      requiredFields: [],
+      totalRequiredCount: 0,
+      completedRequiredCount: 0,
+      remainingRequiredCount: 0,
+      missingRequiredFieldIds: [],
+      percentage: 100,
+    };
+  }
+
+  const requiredFields = profileFields.filter((f) => Boolean(f.required));
+  const missingRequiredFieldIds = [];
+  let completedRequiredCount = 0;
+
+  for (const rf of requiredFields) {
+    const val = profileCustomFields ? profileCustomFields[rf.fieldId] : undefined;
+    if (isCustomValuePopulated(rf, val, profileFiles)) {
+      completedRequiredCount += 1;
+    } else {
+      missingRequiredFieldIds.push(rf.fieldId);
+    }
+  }
+
+  // If only optional fields exist, track percentage across populated optional fields (or 100 once submitted)
+  let percentage = 100;
+  if (requiredFields.length > 0) {
+    percentage = Math.round((completedRequiredCount / requiredFields.length) * 100);
+  } else {
+    let populatedOptional = 0;
+    for (const pf of profileFields) {
+      if (isCustomValuePopulated(pf, profileCustomFields?.[pf.fieldId], profileFiles)) {
+        populatedOptional += 1;
+      }
+    }
+    percentage = profileFields.length > 0 ? Math.round((populatedOptional / profileFields.length) * 100) : 100;
+  }
+
+  return {
+    hasProfileFields: true,
+    totalFields: profileFields.length,
+    requiredFields,
+    totalRequiredCount: requiredFields.length,
+    completedRequiredCount,
+    remainingRequiredCount: missingRequiredFieldIds.length,
+    missingRequiredFieldIds,
+    percentage,
+  };
+}
+
 /**
  * Validates and sanitizes custom field answers & uploaded files against the active published RegistrationForm.
  */
@@ -281,28 +393,26 @@ async function validateStudentCustomSubmission({
   formDoc,
   rawCustomFields = {},
   rawCustomFieldFiles = [],
+  stage = 'REGISTRATION',
+  allowPartial = false,
+  ownerUserId = null,
 }) {
   if (!formDoc) {
-    return { customFields: {}, customFieldSnapshots: [], customFieldFiles: [] };
+    return { customFields: {}, customFieldSnapshots: [], customFieldFiles: [], courseDetails: null };
   }
 
   if (rawCustomFields && (typeof rawCustomFields !== 'object' || Array.isArray(rawCustomFields))) {
     throw createValidationError('customFields must be a key-value map.');
   }
 
-  const enabledSections = new Set(
-    (formDoc.sections || []).filter((s) => s.enabled !== false && !s.archived).map((s) => s.sectionId)
-  );
   const sectionTitleMap = new Map((formDoc.sections || []).map((s) => [s.sectionId, s.title]));
-
-  const activeCustomFields = (formDoc.fields || []).filter(
-    (f) => !f.isSystem && !f.archived && f.enabled !== false && enabledSections.has(f.sectionId)
-  );
+  const activeCustomFields = getActiveFieldsForStage(formDoc, stage);
 
   const sanitizedValues = {};
   const snapshots = [];
   const validatedFiles = [];
   const errors = [];
+  let extractedCourseDetails = null;
 
   const fileListByField = new Map();
   if (Array.isArray(rawCustomFieldFiles)) {
@@ -317,18 +427,20 @@ async function validateStudentCustomSubmission({
     if (FORBIDDEN_KEYS.has(field.fieldId)) continue;
     const rawVal = rawCustomFields ? rawCustomFields[field.fieldId] : undefined;
     const v = field.validation || {};
+    const fieldStage = field.collectionStage === 'PROFILE_COMPLETION' ? 'PROFILE_COMPLETION' : 'REGISTRATION';
 
     snapshots.push({
       fieldId: field.fieldId,
       label: field.label,
       type: field.type,
       sectionTitle: sectionTitleMap.get(field.sectionId) || 'Additional Information',
+      collectionStage: fieldStage,
       sensitivityLevel: field.sensitivityLevel || 'standard',
     });
 
     if (field.type === 'file_single' || field.type === 'file_multiple') {
       const filesForField = fileListByField.get(field.fieldId) || [];
-      if (field.required && filesForField.length === 0) {
+      if (!allowPartial && field.required && filesForField.length === 0) {
         errors.push(`${field.label} is required.`);
         continue;
       }
@@ -346,11 +458,15 @@ async function validateStudentCustomSubmission({
       const maxBytes = Math.round((v.maxFileSizeMb || 5) * 1024 * 1024);
 
       const fileIds = filesForField.map((f) => String(f.fileId || '')).filter(Boolean);
-      const mediaRecords = await MediaMetadata.find({
+      const mediaQuery = {
         organizationId,
         fileId: { $in: fileIds },
         status: { $ne: 'DELETED' },
-      })
+      };
+      if (ownerUserId) {
+        mediaQuery.uploadedBy = ownerUserId;
+      }
+      const mediaRecords = await MediaMetadata.find(mediaQuery)
         .select('fileId url filePath fileName mimeType size')
         .lean();
       const mediaMap = new Map(mediaRecords.map((m) => [m.fileId, m]));
@@ -378,6 +494,7 @@ async function validateStudentCustomSubmission({
           fileName: mediaDoc.fileName,
           mimeType: mediaDoc.mimeType,
           size: mediaDoc.size || 0,
+          collectionStage: fieldStage,
         });
       }
 
@@ -389,11 +506,12 @@ async function validateStudentCustomSubmission({
       rawVal === undefined ||
       rawVal === null ||
       (typeof rawVal === 'string' && rawVal.trim() === '') ||
-      (Array.isArray(rawVal) && rawVal.length === 0);
+      (Array.isArray(rawVal) && rawVal.length === 0) ||
+      (field.type === 'course' && typeof rawVal === 'object' && !String(rawVal.courseId || '').trim());
 
     if (field.type === 'checkbox') {
       const boolVal = rawVal === true || rawVal === 'true';
-      if (field.required && !boolVal) {
+      if (!allowPartial && field.required && !boolVal) {
         errors.push(`${field.label} must be checked.`);
         continue;
       }
@@ -405,7 +523,7 @@ async function validateStudentCustomSubmission({
 
     if (field.type === 'yes_no') {
       if (isMissing) {
-        if (field.required) errors.push(`${field.label} is required.`);
+        if (!allowPartial && field.required) errors.push(`${field.label} is required.`);
         continue;
       }
       if (rawVal === true || rawVal === 'true' || String(rawVal).toLowerCase() === 'yes') {
@@ -419,9 +537,56 @@ async function validateStudentCustomSubmission({
     }
 
     if (isMissing) {
-      if (field.required) {
+      if (!allowPartial && field.required) {
         errors.push(`${field.label} is required.`);
       }
+      continue;
+    }
+
+    if (field.type === 'course') {
+      let selectedCourseId = '';
+      let customCourseName = '';
+      if (typeof rawVal === 'object' && rawVal !== null) {
+        selectedCourseId = sanitizePlainText(rawVal.courseId || '', 80);
+        customCourseName = sanitizePlainText(rawVal.customCourseName || rawVal.otherCourseName || '', 140);
+      } else {
+        selectedCourseId = sanitizePlainText(rawVal, 80);
+      }
+
+      const catalogDoc = await courseCatalogService.findCourseById(selectedCourseId, organizationId);
+      if (!catalogDoc) {
+        errors.push(`${field.label} contains an invalid or inactive course selection.`);
+        continue;
+      }
+
+      const isOther = catalogDoc.courseId === 'other_not_listed';
+      if (isOther && !customCourseName) {
+        if (!allowPartial) {
+          errors.push(`Please specify your course name for ${field.label}.`);
+        }
+        if (allowPartial && !customCourseName) {
+          sanitizedValues[field.fieldId] = {
+            courseId: catalogDoc.courseId,
+            courseName: catalogDoc.courseName,
+            category: catalogDoc.category,
+            isOther: true,
+            customCourseName: '',
+            displayValue: catalogDoc.courseName,
+          };
+        }
+        continue;
+      }
+
+      const coursePayload = {
+        courseId: catalogDoc.courseId,
+        courseName: catalogDoc.courseName,
+        category: catalogDoc.category,
+        isOther,
+        customCourseName: isOther ? customCourseName : '',
+        displayValue: isOther ? customCourseName : catalogDoc.courseName,
+      };
+      sanitizedValues[field.fieldId] = coursePayload;
+      extractedCourseDetails = coursePayload;
       continue;
     }
 
@@ -559,13 +724,14 @@ async function validateStudentCustomSubmission({
     customFields: sanitizedValues,
     customFieldSnapshots: snapshots,
     customFieldFiles: validatedFiles,
+    courseDetails: extractedCourseDetails,
   };
 }
 
 /**
  * Resolves the active published RegistrationForm for (organizationId, hostelId),
- * validates any submitted customFields/customFieldFiles against that exact version,
- * and returns fields to persist onto the Student record.
+ * validates any submitted customFields/customFieldFiles for the REGISTRATION stage,
+ * and computes initial profileCompletion state for Stage 2.
  */
 async function resolveAndValidateStudentCustomSubmission({
   organizationId,
@@ -584,6 +750,11 @@ async function resolveAndValidateStudentCustomSubmission({
       customFieldSnapshots: [],
       customFieldFiles: [],
       submittedFieldIds: [],
+      courseDetails: null,
+      profileCompletionStatus: 'NOT_REQUIRED',
+      profileCompletionPercentage: 100,
+      profileCompletionRequired: false,
+      profileCompletionFormVersionId: null,
     };
   }
 
@@ -627,9 +798,13 @@ async function resolveAndValidateStudentCustomSubmission({
     formDoc: effectiveForm,
     rawCustomFields,
     rawCustomFieldFiles,
+    stage: 'REGISTRATION',
+    allowPartial: false,
   });
 
   const submittedFieldIds = Object.keys(validated.customFields || {});
+  const profileMetrics = computeProfileCompletionMetrics(effectiveForm, {}, []);
+  const profileRequired = profileMetrics.hasProfileFields;
 
   return {
     registrationFormId: effectiveForm?._id || null,
@@ -639,6 +814,11 @@ async function resolveAndValidateStudentCustomSubmission({
     customFieldSnapshots: validated.customFieldSnapshots,
     customFieldFiles: validated.customFieldFiles,
     submittedFieldIds,
+    courseDetails: validated.courseDetails,
+    profileCompletionStatus: profileRequired ? 'PENDING' : 'NOT_REQUIRED',
+    profileCompletionPercentage: profileRequired ? 0 : 100,
+    profileCompletionRequired: profileRequired,
+    profileCompletionFormVersionId: profileRequired ? (effectiveForm?._id || null) : null,
   };
 }
 
@@ -694,6 +874,9 @@ module.exports = {
   SAFE_UPLOAD_MIMES,
   sanitizePlainText,
   normalizeStableId,
+  getActiveFieldsForStage,
+  isCustomValuePopulated,
+  computeProfileCompletionMetrics,
   validateAndNormalizeFormDefinition,
   validateStudentCustomSubmission,
   resolveAndValidateStudentCustomSubmission,

@@ -68,7 +68,9 @@ import { toast } from 'react-toastify';
 import { getErrorMessage } from '@/utils/errorHandling';
 import {
   BuilderWorkspaceResponse,
+  CollectionStage,
   FormMetadataResponse,
+  PublishRolloutPolicy,
   RegistrationField,
   RegistrationFormSettings,
   RegistrationSection,
@@ -116,6 +118,10 @@ export default function RegistrationFormBuilder() {
     requireGuardianInfo: true,
     showFeeSectionAtRegistration: true,
     legacyStudentMigrationNote: '',
+    enableProfileCompletion: true,
+    requireProfileCompletion: false,
+    allowSaveAndContinueLater: true,
+    showProfileCompletionReminder: true,
   });
 
   // Builder UI interaction state
@@ -132,6 +138,7 @@ export default function RegistrationFormBuilder() {
   // Dialogs
   const [publishOpen, setPublishOpen] = useState(false);
   const [changeSummary, setChangeSummary] = useState('');
+  const [rolloutPolicy, setRolloutPolicy] = useState<PublishRolloutPolicy>('NEW_AND_INCOMPLETE');
   const [sectionDialog, setSectionDialog] = useState<{
     open: boolean;
     mode: 'create' | 'edit';
@@ -152,15 +159,17 @@ export default function RegistrationFormBuilder() {
       setFormName(activeDoc.formName || 'Student Registration Form');
       setSections(activeDoc.sections || []);
       setFields(activeDoc.fields || []);
-      setSettings(
-        activeDoc.settings || {
-          formDescription: '',
-          allowBranchOverrides: true,
-          requireGuardianInfo: true,
-          showFeeSectionAtRegistration: true,
-          legacyStudentMigrationNote: '',
-        }
-      );
+      setSettings({
+        formDescription: activeDoc.settings?.formDescription || '',
+        allowBranchOverrides: activeDoc.settings?.allowBranchOverrides !== false,
+        requireGuardianInfo: activeDoc.settings?.requireGuardianInfo !== false,
+        showFeeSectionAtRegistration: activeDoc.settings?.showFeeSectionAtRegistration !== false,
+        legacyStudentMigrationNote: activeDoc.settings?.legacyStudentMigrationNote || '',
+        enableProfileCompletion: activeDoc.settings?.enableProfileCompletion !== false,
+        requireProfileCompletion: Boolean(activeDoc.settings?.requireProfileCompletion),
+        allowSaveAndContinueLater: activeDoc.settings?.allowSaveAndContinueLater !== false,
+        showProfileCompletionReminder: activeDoc.settings?.showProfileCompletionReminder !== false,
+      });
       setLastSavedAt(activeDoc.updatedAt || null);
       setSelectedFieldId(null);
       setNewlyAddedFieldId(null);
@@ -266,10 +275,13 @@ export default function RegistrationFormBuilder() {
     }
 
     const nextOrder = visibleSections.length;
+    const defaultSectionStage: CollectionStage =
+      !tpl.isSystem && tpl.collectionStage === 'PROFILE_COMPLETION' ? 'PROFILE_COMPLETION' : 'REGISTRATION';
     const newSec: RegistrationSection = {
       sectionId: tpl.sectionId,
       title: tpl.title,
       description: tpl.description,
+      collectionStage: defaultSectionStage,
       order: nextOrder,
       enabled: true,
       archived: false,
@@ -285,6 +297,7 @@ export default function RegistrationFormBuilder() {
         sectionId: tpl.sectionId,
         label: sf.label,
         type: sf.type,
+        collectionStage: sf.collectionStage || defaultSectionStage,
         isSystem: false,
         locked: false,
         placeholder: sf.placeholder || '',
@@ -314,13 +327,19 @@ export default function RegistrationFormBuilder() {
     );
   };
 
-  const handleSaveSectionDialog = (data: { title: string; description: string; enabled: boolean }) => {
+  const handleSaveSectionDialog = (data: {
+    title: string;
+    description: string;
+    enabled: boolean;
+    collectionStage: CollectionStage;
+  }) => {
     if (sectionDialog.mode === 'create') {
       const secId = `sec_${makeSlug(data.title)}_${Date.now().toString(36).slice(-4)}`;
       const newSec: RegistrationSection = {
         sectionId: secId,
         title: data.title,
         description: data.description,
+        collectionStage: data.collectionStage,
         order: visibleSections.length,
         enabled: data.enabled,
         archived: false,
@@ -345,6 +364,7 @@ export default function RegistrationFormBuilder() {
                 title: s.isSystem ? s.title : data.title,
                 description: data.description,
                 enabled: s.isSystem ? true : data.enabled,
+                collectionStage: s.isSystem ? 'REGISTRATION' : data.collectionStage,
               }
             : s
         )
@@ -486,6 +506,11 @@ export default function RegistrationFormBuilder() {
   const handleAddQuestion = (preferredSectionId?: string) => {
     if (branchOverrideLocked) return;
     const secId = resolveTargetSectionForNewQuestion(preferredSectionId);
+    const targetSec = sections.find((s) => s.sectionId === secId);
+    const inheritedStage: CollectionStage =
+      targetSec && !targetSec.isSystem && targetSec.collectionStage === 'PROFILE_COMPLETION'
+        ? 'PROFILE_COMPLETION'
+        : 'REGISTRATION';
     const suffix = Date.now().toString(36).slice(-5);
     const fieldId = `custom_question_${suffix}`;
     const existingCount = fields.filter((f) => f.sectionId === secId && !f.archived).length;
@@ -495,6 +520,7 @@ export default function RegistrationFormBuilder() {
       sectionId: secId,
       label: 'Untitled Question',
       type: 'short_text',
+      collectionStage: inheritedStage,
       uiVariant: 'default',
       isSystem: false,
       locked: false,
@@ -654,6 +680,7 @@ export default function RegistrationFormBuilder() {
         fields,
         settings,
         changeSummary: changeSummary.trim(),
+        rolloutPolicy,
       });
       setIsDirty(false);
       setPublishOpen(false);
@@ -958,9 +985,23 @@ export default function RegistrationFormBuilder() {
                                   <Lock className="w-2.5 h-2.5" /> System Section
                                 </Badge>
                               ) : (
-                                <Badge variant="secondary" className="text-[10px]">
-                                  Custom Section
-                                </Badge>
+                                <>
+                                  <Badge variant="secondary" className="text-[10px]">
+                                    Custom Section
+                                  </Badge>
+                                  <Badge
+                                    variant="outline"
+                                    className={
+                                      sec.collectionStage === 'PROFILE_COMPLETION'
+                                        ? 'text-[10px] border-emerald-500/40 text-emerald-300 bg-emerald-500/10'
+                                        : 'text-[10px] text-muted-foreground'
+                                    }
+                                  >
+                                    {sec.collectionStage === 'PROFILE_COMPLETION'
+                                      ? 'Default: Student Profile Completion'
+                                      : 'Default: Admin Registration'}
+                                  </Badge>
+                                </>
                               )}
                               {sec.enabled === false && (
                                 <Badge variant="outline" className="text-[10px] text-amber-300 border-amber-500/40">
@@ -1343,6 +1384,40 @@ export default function RegistrationFormBuilder() {
                 Target Scope: <strong>{workspace?.scope === 'BRANCH' ? workspace.branch?.name : 'Organization Default'}</strong>
               </span>
             </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">Existing Students Rollout Policy</Label>
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRolloutPolicy('NEW_AND_INCOMPLETE')}
+                  className={`w-full p-2.5 rounded-lg border text-left transition-colors ${
+                    rolloutPolicy === 'NEW_AND_INCOMPLETE'
+                      ? 'border-primary bg-primary/10'
+                      : 'border-border bg-secondary/20'
+                  }`}
+                >
+                  <p className="text-xs font-semibold">New &amp; Incomplete Students Only (Recommended)</p>
+                  <p className="text-[10px] text-muted-foreground mt-0.5">
+                    Applies to newly registered students and those still completing their profile. Existing submitted answers remain unchanged.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRolloutPolicy('ALL_APPLICABLE')}
+                  className={`w-full p-2.5 rounded-lg border text-left transition-colors ${
+                    rolloutPolicy === 'ALL_APPLICABLE'
+                      ? 'border-primary bg-primary/10'
+                      : 'border-border bg-secondary/20'
+                  }`}
+                >
+                  <p className="text-xs font-semibold">Update Existing Active Students Where Fields Are Missing</p>
+                  <p className="text-[10px] text-muted-foreground mt-0.5">
+                    Marks active students missing newly required profile fields as &ldquo;Needs Update&rdquo; without deleting existing answers.
+                  </p>
+                </button>
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <Label className="text-xs">Change Summary (optional)</Label>
               <Textarea

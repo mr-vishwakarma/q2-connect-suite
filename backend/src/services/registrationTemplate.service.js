@@ -288,10 +288,11 @@ const STANDARD_SECTION_TEMPLATES = [
     title: 'Academic Details',
     description: 'College, course, department, and year of study for campus hostels.',
     isSystem: false,
+    collectionStage: 'PROFILE_COMPLETION',
     suggestedFields: [
-      { fieldId: 'college_name', label: 'College / University Name', type: 'short_text', placeholder: 'e.g. RV College of Engineering', required: false },
-      { fieldId: 'course_name', label: 'Course / Program', type: 'short_text', placeholder: 'e.g. B.Tech CSE', required: false },
-      { fieldId: 'academic_year', label: 'Year / Semester', type: 'dropdown', required: false, options: [
+      { fieldId: 'college_name', label: 'College / University Name', type: 'short_text', collectionStage: 'PROFILE_COMPLETION', placeholder: 'e.g. RV College of Engineering', required: false },
+      { fieldId: 'course_name', label: 'Course / Program', type: 'course', collectionStage: 'PROFILE_COMPLETION', placeholder: 'Search and select course...', helpText: 'Uses Hosteliq standard searchable Indian Course Catalogue with Other option.', required: false },
+      { fieldId: 'academic_year', label: 'Year / Semester', type: 'dropdown', collectionStage: 'PROFILE_COMPLETION', required: false, options: [
         { optionId: 'yr_1', label: '1st Year', value: '1st Year', order: 0, archived: false },
         { optionId: 'yr_2', label: '2nd Year', value: '2nd Year', order: 1, archived: false },
         { optionId: 'yr_3', label: '3rd Year', value: '3rd Year', order: 2, archived: false },
@@ -335,6 +336,7 @@ const FIELD_LIBRARY_DEFINITIONS = [
   { type: 'date', label: 'Date', category: 'basic', description: 'Calendar date with optional min/max date constraints.' },
   { type: 'url', label: 'URL', category: 'basic', description: 'Validated http/https web link.' },
   { type: 'dropdown', label: 'Dropdown / Single Select', category: 'selection', description: 'Choose one option from a configured list.' },
+  { type: 'course', label: 'Course (Searchable Catalogue)', category: 'selection', description: 'Searchable Indian academic Course Catalogue grouped by category with Other input.' },
   { type: 'multi_select', label: 'Multi Select', category: 'selection', description: 'Select multiple configured options.' },
   { type: 'checkbox', label: 'Checkbox', category: 'selection', description: 'Single confirmation or opt-in checkbox.' },
   { type: 'yes_no', label: 'Yes / No', category: 'selection', description: 'Binary Yes/No selection control.' },
@@ -357,6 +359,10 @@ function buildDefaultFormPayload(organizationId, hostelId = null, userId = null)
       requireGuardianInfo: true,
       showFeeSectionAtRegistration: true,
       legacyStudentMigrationNote: '',
+      enableProfileCompletion: true,
+      requireProfileCompletion: false,
+      allowSaveAndContinueLater: true,
+      showProfileCompletionReminder: true,
     },
     changeSummary: 'Initial system registration form',
     createdBy: userId,

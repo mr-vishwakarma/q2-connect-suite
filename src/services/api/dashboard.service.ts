@@ -66,7 +66,26 @@ export interface StudentDashboardResponseData {
     hostel: string | null;
     student_code?: string | null;
     profile_photo?: string | null;
+    course_details?: {
+      courseId?: string;
+      courseName?: string;
+      category?: string;
+      isOther?: boolean;
+      customCourseName?: string;
+      displayValue?: string;
+    } | null;
   } | null;
+  profileCompletion?: {
+    status: 'NOT_REQUIRED' | 'PENDING' | 'IN_PROGRESS' | 'SUBMITTED' | 'NEEDS_UPDATE';
+    percentage: number;
+    required: boolean;
+    enableProfileCompletion: boolean;
+    requireProfileCompletion: boolean;
+    showProfileCompletionReminder: boolean;
+    allowSaveAndContinueLater: boolean;
+    remainingRequiredCount: number;
+    totalRequiredCount: number;
+  };
   stats: {
     leaveRequests: number;
     complaints: number;

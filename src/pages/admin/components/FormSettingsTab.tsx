@@ -235,6 +235,84 @@ export function FormSettingsTab({
             </CardContent>
           </Card>
 
+          {/* 1B. Student Profile Completion Settings (Stage 2) */}
+          <Card className="bg-card border-border rounded-2xl shadow-card">
+            <CardHeader className="pb-3 border-b border-border/60">
+              <CardTitle className="text-base font-bold flex items-center gap-2">
+                <Users className="w-4 h-4 text-primary" />
+                Student Profile Completion Settings
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Control how Stage 2 fields are collected from students after they log into their portal.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="pt-4 space-y-3">
+              <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border bg-secondary/20">
+                <div>
+                  <p className="text-xs font-semibold">Enable Student Profile Completion</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Activates the self-service profile completion form for fields tagged &ldquo;Student Profile Completion&rdquo;.
+                  </p>
+                </div>
+                <Switch
+                  disabled={branchOverrideLocked}
+                  checked={settings.enableProfileCompletion !== false}
+                  onCheckedChange={(checked) =>
+                    onChangeSettings({ ...settings, enableProfileCompletion: checked })
+                  }
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border bg-secondary/20">
+                <div>
+                  <p className="text-xs font-semibold">Require Student Profile Completion</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Restricts non-essential portal features (complaints, laundry, mess off) until required profile fields are submitted. Dashboard &amp; logout stay accessible.
+                  </p>
+                </div>
+                <Switch
+                  disabled={branchOverrideLocked || settings.enableProfileCompletion === false}
+                  checked={Boolean(settings.requireProfileCompletion)}
+                  onCheckedChange={(checked) =>
+                    onChangeSettings({ ...settings, requireProfileCompletion: checked })
+                  }
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border bg-secondary/20">
+                <div>
+                  <p className="text-xs font-semibold">Allow Save and Continue Later</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Lets students save partial drafts without completing every required field at once.
+                  </p>
+                </div>
+                <Switch
+                  disabled={branchOverrideLocked || settings.enableProfileCompletion === false}
+                  checked={settings.allowSaveAndContinueLater !== false}
+                  onCheckedChange={(checked) =>
+                    onChangeSettings({ ...settings, allowSaveAndContinueLater: checked })
+                  }
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border bg-secondary/20">
+                <div>
+                  <p className="text-xs font-semibold">Show Profile Completion Reminder</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Displays a clear progress banner and action button on the Student Dashboard until completed.
+                  </p>
+                </div>
+                <Switch
+                  disabled={branchOverrideLocked || settings.enableProfileCompletion === false}
+                  checked={settings.showProfileCompletionReminder !== false}
+                  onCheckedChange={(checked) =>
+                    onChangeSettings({ ...settings, showProfileCompletionReminder: checked })
+                  }
+                />
+              </div>
+            </CardContent>
+          </Card>
+
           {/* 2. Branch Settings */}
           <Card className="bg-card border-border rounded-2xl shadow-card">
             <CardHeader className="pb-3 border-b border-border/60">

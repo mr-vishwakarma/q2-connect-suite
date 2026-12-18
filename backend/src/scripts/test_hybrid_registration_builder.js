@@ -292,7 +292,7 @@ async function runSuite() {
 
     // 1. Metadata & Workspace Initial State
     const metaRes = await makeRequest('GET', '/api/registration-forms/metadata', null, aHeaders);
-    assert(metaRes.status === 200 && metaRes.body?.data?.fieldLibrary?.length === 13, '13 field types returned in metadata');
+    assert(metaRes.status === 200 && metaRes.body?.data?.fieldLibrary?.length === 14, '14 field types returned in metadata (including course)');
     assert(metaRes.body?.data?.standardSectionTemplates?.length === 7, '7 standard section templates returned');
     assert(metaRes.body?.data?.protectedSystemFields?.length >= 6, 'Protected system fields listed');
 

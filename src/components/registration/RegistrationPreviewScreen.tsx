@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BadgeCheck,
   CheckCircle2,
   Columns2,
   Eye,
@@ -8,11 +9,13 @@ import {
   Monitor,
   ShieldCheck,
   Smartphone,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
+  CollectionStage,
   RegistrationField,
   RegistrationFormDoc,
   RegistrationSection,
@@ -53,6 +56,7 @@ export function RegistrationPreviewScreen({
   onExitPreview,
 }: RegistrationPreviewScreenProps) {
   const [deviceMode, setDeviceMode] = useState<'desktop' | 'mobile' | 'compare'>('desktop');
+  const [stageMode, setStageMode] = useState<CollectionStage>('REGISTRATION');
   const [sourceMode, setSourceMode] = useState<'draft' | 'published'>('draft');
 
   const activeSections = useMemo(
@@ -79,10 +83,16 @@ export function RegistrationPreviewScreen({
       : formDescription || '';
 
   const handleTestValidation = () => {
-    const check = validateCustomFieldsSubmission(activeSections, activeFields, values);
+    const check = validateCustomFieldsSubmission(activeSections, activeFields, values, {
+      stageFilter: stageMode,
+    });
     onSetErrors(check.errors);
     if (check.valid) {
-      toast.success('Preview check passed! Required custom fields are satisfied.');
+      toast.success(
+        stageMode === 'PROFILE_COMPLETION'
+          ? 'Profile Completion preview check passed!'
+          : 'Registration preview check passed! Required fields are satisfied.'
+      );
     } else {
       toast.error(check.firstError || 'Fix validation errors highlighted below.');
     }
@@ -93,11 +103,19 @@ export function RegistrationPreviewScreen({
       <div className="border-b border-border/60 pb-3 space-y-1">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h3 className={isMobileSurface ? 'text-base font-bold' : 'text-lg sm:text-xl font-bold'}>
-            {hostelDisplayName} • {activeTitle}
+            {hostelDisplayName} •{' '}
+            {stageMode === 'PROFILE_COMPLETION' ? 'Student Profile Completion' : activeTitle}
           </h3>
+          <Badge variant="outline" className="text-[10px]">
+            {stageMode === 'PROFILE_COMPLETION'
+              ? 'Stage 2 • Completed by Student After Login'
+              : 'Stage 1 • Completed by Admin During Registration'}
+          </Badge>
         </div>
         <p className="text-xs text-muted-foreground">
-          {activeDesc || 'Please review all sections carefully. Fields marked * are required.'}
+          {stageMode === 'PROFILE_COMPLETION'
+            ? 'Shown to logged-in students on their Profile Completion screen. Fields marked * are required.'
+            : activeDesc || 'Please review all sections carefully. Fields marked * are required.'}
         </p>
       </div>
 
@@ -108,7 +126,8 @@ export function RegistrationPreviewScreen({
         onChange={onChangeValue}
         errors={errors}
         mode="preview"
-        showSystemSectionsInPreview
+        stageFilter={stageMode}
+        showSystemSectionsInPreview={stageMode === 'REGISTRATION'}
         forceSingleColumn={isMobileSurface}
       />
 
@@ -160,6 +179,28 @@ export function RegistrationPreviewScreen({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Stage Switcher: Stage 1 Admin Registration vs Stage 2 Student Profile Completion */}
+          <div className="inline-flex rounded-lg border border-border p-0.5 bg-secondary/30">
+            <Button
+              type="button"
+              size="sm"
+              variant={stageMode === 'REGISTRATION' ? 'default' : 'ghost'}
+              onClick={() => setStageMode('REGISTRATION')}
+              className="h-7 px-2.5 text-xs gap-1"
+            >
+              <BadgeCheck className="w-3.5 h-3.5" /> Registration
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={stageMode === 'PROFILE_COMPLETION' ? 'default' : 'ghost'}
+              onClick={() => setStageMode('PROFILE_COMPLETION')}
+              className="h-7 px-2.5 text-xs gap-1"
+            >
+              <UserCheck className="w-3.5 h-3.5" /> Profile Completion
+            </Button>
+          </div>
+
           {/* Source Switcher: Draft vs Published */}
           {publishedForm && (
             <div className="inline-flex rounded-lg border border-border p-0.5 bg-secondary/30">

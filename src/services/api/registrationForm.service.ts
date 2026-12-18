@@ -1,5 +1,9 @@
 import { api } from '@/lib/api';
 
+export type CollectionStage = 'REGISTRATION' | 'PROFILE_COMPLETION';
+export type ProfileCompletionStatus = 'NOT_REQUIRED' | 'PENDING' | 'IN_PROGRESS' | 'SUBMITTED' | 'NEEDS_UPDATE';
+export type PublishRolloutPolicy = 'NEW_AND_INCOMPLETE' | 'ALL_APPLICABLE';
+
 export type RegistrationFieldType =
   | 'short_text'
   | 'long_text'
@@ -12,6 +16,7 @@ export type RegistrationFieldType =
   | 'multi_select'
   | 'checkbox'
   | 'yes_no'
+  | 'course'
   | 'file_single'
   | 'file_multiple';
 
@@ -43,6 +48,7 @@ export interface RegistrationSection {
   sectionId: string;
   title: string;
   description?: string;
+  collectionStage?: CollectionStage;
   order: number;
   enabled: boolean;
   archived?: boolean;
@@ -55,6 +61,7 @@ export interface RegistrationField {
   sectionId: string;
   label: string;
   type: RegistrationFieldType;
+  collectionStage?: CollectionStage;
   isSystem?: boolean;
   locked?: boolean;
   systemKey?: string | null;
@@ -78,6 +85,10 @@ export interface RegistrationFormSettings {
   requireGuardianInfo?: boolean;
   showFeeSectionAtRegistration?: boolean;
   legacyStudentMigrationNote?: string;
+  enableProfileCompletion?: boolean;
+  requireProfileCompletion?: boolean;
+  allowSaveAndContinueLater?: boolean;
+  showProfileCompletionReminder?: boolean;
 }
 
 export interface RegistrationFormDoc {
@@ -124,11 +135,13 @@ export interface StandardSectionTemplate {
   sectionId: string;
   title: string;
   description: string;
+  collectionStage?: CollectionStage;
   isSystem?: boolean;
   suggestedFields?: Array<{
     fieldId: string;
     label: string;
     type: RegistrationFieldType;
+    collectionStage?: CollectionStage;
     placeholder?: string;
     helpText?: string;
     required?: boolean;
@@ -298,6 +311,57 @@ export interface CustomFileAttachment {
   name: string;
   mimeType?: string;
   size?: number;
+  collectionStage?: CollectionStage;
+}
+
+export interface ProfileCompletionMetrics {
+  hasProfileFields: boolean;
+  totalFields: number;
+  requiredFields: number;
+  totalRequiredCount: number;
+  completedRequiredCount: number;
+  remainingRequiredCount: number;
+  missingRequiredFieldIds: string[];
+  percentage: number;
+}
+
+export interface StudentProfileCompletionResponse {
+  enabled: boolean;
+  applicable: boolean;
+  student: {
+    _id: string;
+    name: string;
+    email: string;
+    studentCode?: string;
+    hostel?: string;
+    roomNo?: string;
+    course?: string;
+    courseDetails?: {
+      courseId?: string;
+      courseName?: string;
+      category?: string;
+      isOther?: boolean;
+      customCourseName?: string;
+      displayValue?: string;
+    } | null;
+    profileCompletionStatus: ProfileCompletionStatus;
+    profileCompletionPercentage: number;
+    profileCompletionRequired: boolean;
+    profileCompletionStartedAt?: string | null;
+    profileCompletionSubmittedAt?: string | null;
+    profileCompletionUpdatedAt?: string | null;
+    profileCustomFields: Record<string, unknown>;
+    customFieldFiles: CustomFileAttachment[];
+  };
+  form: {
+    _id: string;
+    version: number;
+    formName: string;
+    settings: RegistrationFormSettings;
+  };
+  sections: RegistrationSection[];
+  fields: RegistrationField[];
+  metrics: ProfileCompletionMetrics;
 }
 
 export const registrationFormService = {
@@ -325,8 +389,47 @@ export const registrationFormService = {
     return res.data.data;
   },
 
-  async publishForm(payload: Partial<SaveDraftPayload> & { hostelId?: string | null; changeSummary?: string }): Promise<RegistrationFormDoc> {
+  async publishForm(
+    payload: Partial<SaveDraftPayload> & {
+      hostelId?: string | null;
+      changeSummary?: string;
+      rolloutPolicy?: PublishRolloutPolicy;
+    }
+  ): Promise<RegistrationFormDoc> {
     const res = await api.post('/registration-forms/publish', payload);
+    return res.data.data;
+  },
+
+  async getStudentProfileCompletion(): Promise<StudentProfileCompletionResponse> {
+    const res = await api.get('/students/profile-completion');
+    return res.data.data;
+  },
+
+  async saveStudentProfileCompletionDraft(payload: {
+    profileCustomFields: Record<string, unknown>;
+    customFieldFiles: CustomFileAttachment[];
+  }): Promise<{
+    profileCompletionStatus: ProfileCompletionStatus;
+    profileCompletionPercentage: number;
+    profileCustomFields: Record<string, unknown>;
+    customFieldFiles: CustomFileAttachment[];
+    metrics: ProfileCompletionMetrics;
+  }> {
+    const res = await api.put('/students/profile-completion/draft', payload);
+    return res.data.data;
+  },
+
+  async submitStudentProfileCompletion(payload: {
+    profileCustomFields: Record<string, unknown>;
+    customFieldFiles: CustomFileAttachment[];
+  }): Promise<{
+    profileCompletionStatus: ProfileCompletionStatus;
+    profileCompletionPercentage: number;
+    profileCompletionSubmittedAt?: string;
+    profileCustomFields: Record<string, unknown>;
+    customFieldFiles: CustomFileAttachment[];
+  }> {
+    const res = await api.post('/students/profile-completion/submit', payload);
     return res.data.data;
   },
 

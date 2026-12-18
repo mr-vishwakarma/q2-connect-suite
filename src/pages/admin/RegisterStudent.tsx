@@ -58,6 +58,7 @@ import {
 import {
   buildInitialCustomValues,
   extractCustomFileAttachments,
+  getEffectiveFieldStage,
   validateCustomFieldsSubmission,
 } from '@/components/registration/registrationValidationHelpers';
 
@@ -335,7 +336,8 @@ function RegisterStudentContent() {
       const check = validateCustomFieldsSubmission(
         effectiveForm.form.sections || [],
         effectiveForm.form.fields || [],
-        customValues
+        customValues,
+        { stageFilter: 'REGISTRATION' }
       );
       setCustomErrors(check.errors);
       if (!check.valid) {
@@ -1099,9 +1101,11 @@ function RegisterStudentContent() {
                 )}
               </div>
 
-              {/* Dynamic Organization / Branch Custom Registration Sections */}
+              {/* Dynamic Organization / Branch Custom Registration Sections (Stage 1 only) */}
               {effectiveForm?.form &&
-                effectiveForm.form.fields?.some((f) => !f.isSystem && !f.archived && f.enabled !== false) && (
+                effectiveForm.form.fields?.some(
+                  (f) => !f.isSystem && !f.archived && f.enabled !== false && getEffectiveFieldStage(f) === 'REGISTRATION'
+                ) && (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between px-1">
                       <span className="text-xs font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-2">
@@ -1128,6 +1132,7 @@ function RegisterStudentContent() {
                       }}
                       errors={customErrors}
                       mode="registration"
+                      stageFilter="REGISTRATION"
                     />
                   </div>
                 )}
@@ -1484,9 +1489,11 @@ function RegisterStudentContent() {
                     </div>
                   </div>
 
-                  {/* Dynamic Custom Registration Details in Preview */}
+                  {/* Dynamic Custom Registration Details in Preview (Stage 1 only) */}
                   {effectiveForm?.form &&
-                    effectiveForm.form.fields?.some((f) => !f.isSystem && !f.archived && f.enabled !== false) && (
+                    effectiveForm.form.fields?.some(
+                      (f) => !f.isSystem && !f.archived && f.enabled !== false && getEffectiveFieldStage(f) === 'REGISTRATION'
+                    ) && (
                       <div className="bg-[#181d2a]/70 border border-white/5 rounded-xl p-4 sm:p-5 space-y-3">
                         <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/5">
                           <h4 className="text-xs font-bold text-white uppercase tracking-wider">
@@ -1499,6 +1506,7 @@ function RegisterStudentContent() {
                           values={customValues}
                           onChange={() => {}}
                           mode="registration"
+                          stageFilter="REGISTRATION"
                           readOnly
                         />
                       </div>

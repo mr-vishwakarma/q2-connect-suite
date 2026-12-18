@@ -5,12 +5,19 @@ import { AlertCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { policyService } from "@/services/api/policy.service";
+import { dashboardService } from "@/services/api";
 
 interface ProtectedStudentRouteProps {
   children: ReactNode;
 }
 
 const ACCEPTANCE_GATE_ROUTES = ["/student/document-acceptance", "/student/accept-policies"];
+const GATED_OPTIONAL_FEATURE_ROUTES = [
+  "/student/complaints",
+  "/student/suggestions",
+  "/student/laundry",
+  "/student/mess-off",
+];
 
 export function ProtectedStudentRoute({ children }: ProtectedStudentRouteProps) {
   const { user, loading, policyStatus: authPolicyStatus } = useAuth();
@@ -101,6 +108,64 @@ export function ProtectedStudentRoute({ children }: ProtectedStudentRouteProps) 
   // If student is already compliant on acceptance gate route, send them to dashboard cleanly
   if (isOnAcceptanceGate && resolvedPolicyStatus?.allAccepted && !resolvedPolicyStatus.requiresAcceptance) {
     return <Navigate to="/student/dashboard" replace />;
+  }
+
+  const isOptionalFeatureRoute = GATED_OPTIONAL_FEATURE_ROUTES.includes(location.pathname);
+
+  return (
+    <OptionalProfileCompletionGuard
+      enabled={!isOnAcceptanceGate && isOptionalFeatureRoute && Boolean(resolvedPolicyStatus?.allAccepted)}
+      userId={user.id}
+      orgId={user.organizationId}
+    >
+      {children}
+    </OptionalProfileCompletionGuard>
+  );
+}
+
+function OptionalProfileCompletionGuard({
+  enabled,
+  userId,
+  orgId,
+  children,
+}: {
+  enabled: boolean;
+  userId?: string;
+  orgId?: string | null;
+  children: ReactNode;
+}) {
+  const { data: dashData, isLoading } = useQuery({
+    queryKey: ["student-dashboard", userId, orgId],
+    queryFn: async () => {
+      const res = await dashboardService.getStudentDashboard();
+      if (!res.success || !res.data) throw new Error("Failed to check profile completion status");
+      return res.data;
+    },
+    enabled,
+    staleTime: 60 * 1000,
+    gcTime: 10 * 60 * 1000,
+    retry: 1,
+  });
+
+  if (!enabled) {
+    return <>{children}</>;
+  }
+
+  if (isLoading && !dashData) {
+    return (
+      <div className="flex h-screen w-full items-center justify-center bg-[#090B12]">
+        <div className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  const pc = dashData?.profileCompletion;
+  if (
+    pc?.enableProfileCompletion &&
+    pc?.requireProfileCompletion &&
+    (pc.status === "PENDING" || pc.status === "IN_PROGRESS" || pc.status === "NEEDS_UPDATE")
+  ) {
+    return <Navigate to="/student/profile-completion?reason=mandatory" replace />;
   }
 
   return <>{children}</>;

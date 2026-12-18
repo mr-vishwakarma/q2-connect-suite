@@ -10,6 +10,9 @@ const {
   updateStudent,
   deleteStudent,
   updateOwnProfile,
+  getOwnProfileCompletion,
+  saveOwnProfileCompletionDraft,
+  submitOwnProfileCompletion,
   getAlertsCount,
   getAlertStudents,
   getPendingRegistrations,
@@ -23,6 +26,9 @@ const {
 router.use(protect, resolveTenantContext);
 
 router.put('/profile', updateOwnProfile); // student updating own profile
+router.get('/profile-completion', getOwnProfileCompletion);
+router.put('/profile-completion/draft', saveOwnProfileCompletionDraft);
+router.post('/profile-completion/submit', submitOwnProfileCompletion);
 router.get('/alerts/count', adminOrWarden, getAlertsCount);
 router.get('/alerts', adminOrWarden, getAlertStudents);
 router.get('/pending-registrations', adminOrWarden, getPendingRegistrations);
