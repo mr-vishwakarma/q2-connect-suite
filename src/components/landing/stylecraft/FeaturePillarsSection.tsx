@@ -1,0 +1,223 @@
+import { Link } from 'react-router-dom';
+import { motion, useReducedMotion } from 'framer-motion';
+import { cn } from '@/lib/utils';
+import featureRoomsBedsImg from '@/assets/landing/feature-rooms-beds.jpg';
+import featureStudentRosterImg from '@/assets/landing/feature-student-roster.jpg';
+import featureFeesPaymentsImg from '@/assets/landing/feature-fees-payments.jpg';
+import featureDailyOpsImg from '@/assets/landing/feature-daily-ops.jpg';
+
+interface FeaturePillar {
+  id: string;
+  title: string;
+  description: string;
+  ctaLabel: string;
+  href: string;
+  microLabel: string;
+  image: string;
+  imageAlt: string;
+  cardSurfaceClass: string;
+  wrapperShadowClass: string;
+  topEdgeHex: string;
+  focusOffsetClass: string;
+}
+
+const FEATURE_PILLARS: FeaturePillar[] = [
+  {
+    id: 'rooms-beds',
+    title: 'Rooms & Beds',
+    description:
+      'Track room capacity, floor occupancy, and available beds in real-time.',
+    ctaLabel: 'Explore rooms',
+    href: '/hostel-management-system#rooms',
+    microLabel: 'Live bed mapping',
+    image: featureRoomsBedsImg,
+    imageAlt:
+      '3D illustration of a wooden hostel bunk bed, room floor plan icons, availability pill, and room 101 key tag',
+    cardSurfaceClass: 'bg-[#D3FC38] text-[#080D17]',
+    wrapperShadowClass:
+      'drop-shadow-[0_10px_24px_rgba(10,13,20,0.06)] hover:drop-shadow-[0_18px_36px_rgba(10,13,20,0.12)]',
+    topEdgeHex: '#D3FC38',
+    focusOffsetClass: 'focus-visible:ring-offset-[#D3FC38]',
+  },
+  {
+    id: 'student-roster',
+    title: 'Student Roster',
+    description:
+      'Keep student profiles, digital KYC, admissions, and records organized.',
+    ctaLabel: 'Explore students',
+    href: '/hostel-management-system#students',
+    microLabel: 'Digital student KYC',
+    image: featureStudentRosterImg,
+    imageAlt:
+      '3D illustration of a student hostel ID card, backpack, admission document scroll, and onboarding checklist',
+    cardSurfaceClass:
+      'bg-[linear-gradient(180deg,#3D7EF6_0%,#3D7EF6_48%,#4A86F7_66%,#4A86F7_100%)] text-[#080D17]',
+    wrapperShadowClass:
+      'drop-shadow-[0_10px_24px_rgba(10,13,20,0.07)] hover:drop-shadow-[0_18px_36px_rgba(10,13,20,0.14)]',
+    topEdgeHex: '#3D7EF6',
+    focusOffsetClass: 'focus-visible:ring-offset-[#4A86F7]',
+  },
+  {
+    id: 'fees-payments',
+    title: 'Fees & Payments',
+    description:
+      'Manage recurring fees, automated billing, security deposits, and instant digital receipts.',
+    ctaLabel: 'Explore payments',
+    href: '/hostel-management-system#payments',
+    microLabel: 'Auto-billing & receipts',
+    image: featureFeesPaymentsImg,
+    imageAlt:
+      '3D illustration of a verified Indian Rupee fee receipt, coin stacks, security deposit pouch, and card payment terminal',
+    cardSurfaceClass: 'bg-[#FF986D] text-[#080D17]',
+    wrapperShadowClass:
+      'drop-shadow-[0_10px_24px_rgba(10,13,20,0.06)] hover:drop-shadow-[0_18px_36px_rgba(10,13,20,0.12)]',
+    topEdgeHex: '#FF986D',
+    focusOffsetClass: 'focus-visible:ring-offset-[#FF986D]',
+  },
+  {
+    id: 'daily-operations',
+    title: 'Daily Operations',
+    description:
+      'Track student complaints, leave requests, hostel rules, and warden workflows.',
+    ctaLabel: 'Explore operations',
+    href: '/hostel-management-system#operations',
+    microLabel: 'Warden & service desk',
+    image: featureDailyOpsImg,
+    imageAlt:
+      '3D illustration of a hostel operations checklist, leave calendar, warden desk bell, complaint bubble, and keys',
+    cardSurfaceClass:
+      'bg-white border border-slate-200/90 sm:border-0 text-[#080D17]',
+    wrapperShadowClass:
+      'drop-shadow-[0_10px_26px_rgba(15,23,42,0.07)] hover:drop-shadow-[0_18px_38px_rgba(15,23,42,0.12)]',
+    topEdgeHex: '#FFFFFF',
+    focusOffsetClass: 'focus-visible:ring-offset-white',
+  },
+];
+
+function createEdgeBlendStyle(hexColor: string) {
+  return {
+    backgroundImage: [
+      `linear-gradient(to bottom, ${hexColor} 0%, transparent 7%)`,
+      `linear-gradient(to top, ${hexColor} 0%, transparent 7%)`,
+      `linear-gradient(to right, ${hexColor} 0%, transparent 7%)`,
+      `linear-gradient(to left, ${hexColor} 0%, transparent 7%)`,
+    ].join(', '),
+  };
+}
+
+/**
+ * Editorial 4-pillar product feature showcase section ("Everything your hostel needs").
+ */
+export function FeaturePillarsSection() {
+  const shouldReduceMotion = useReducedMotion();
+
+  return (
+    <section
+      id="platform"
+      aria-labelledby="feature-pillars-heading"
+      className="w-full bg-[#F6F7F9] py-16 sm:py-24 px-4 sm:px-6 lg:px-10 overflow-x-clip"
+    >
+      <div className="max-w-[1360px] mx-auto">
+        <motion.div
+          initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.25 }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          className="max-w-2xl mb-10 sm:mb-12 space-y-3 sm:space-y-4"
+        >
+          <h2
+            id="feature-pillars-heading"
+            className="landing-display-heading text-4xl sm:text-5xl lg:text-6xl text-slate-950"
+          >
+            Everything your hostel needs
+          </h2>
+          <p className="text-sm sm:text-base text-slate-600 max-w-2xl leading-relaxed">
+            Manage students, rooms, payments, and everyday hostel operations on one connected
+            platform. Purpose-built for modern student housing.
+          </p>
+        </motion.div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+          {FEATURE_PILLARS.map((card, idx) => (
+            <motion.div
+              key={card.id}
+              initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.15 }}
+              transition={{
+                duration: 0.48,
+                delay: shouldReduceMotion ? 0 : idx * 0.06,
+                ease: [0.16, 1, 0.3, 1],
+              }}
+              className={cn(
+                'h-full transition-[filter,transform] duration-300',
+                !shouldReduceMotion && 'hover:-translate-y-1',
+                card.wrapperShadowClass
+              )}
+            >
+              <article
+                className={cn(
+                  'group relative h-full flex flex-col justify-between overflow-hidden rounded-3xl sm:rounded-none landing-card-chamfer',
+                  card.cardSurfaceClass
+                )}
+              >
+                {/* Upper 3D Visual Container */}
+                <div className="px-5 pt-6 sm:px-6 sm:pt-7 pb-2 flex items-center justify-center">
+                  <div className="relative w-full aspect-[4/3] flex items-center justify-center">
+                    <div className="relative h-full aspect-square max-w-full flex items-center justify-center overflow-hidden">
+                      <img
+                        src={card.image}
+                        alt={card.imageAlt}
+                        width={720}
+                        height={720}
+                        loading="lazy"
+                        decoding="async"
+                        className={cn(
+                          'w-full h-full object-contain select-none',
+                          !shouldReduceMotion &&
+                            'transition-transform duration-500 ease-out group-hover:scale-[1.03]'
+                        )}
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0"
+                        style={createEdgeBlendStyle(card.topEdgeHex)}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Card Copy & Action Footer */}
+                <div className="flex-1 flex flex-col justify-between p-5 sm:p-6 xl:p-5 pt-3 sm:pt-4">
+                  <div className="space-y-2.5">
+                    <h3 className="font-display font-extrabold text-3xl leading-[1.02] tracking-tight text-[#080D17]">
+                      {card.title}
+                    </h3>
+                    <p className="text-sm text-[#080D17]/90 leading-relaxed">
+                      {card.description}
+                    </p>
+                  </div>
+
+                  <div className="pt-6 mt-auto flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2">
+                    <Link
+                      to={card.href}
+                      className={cn(
+                        'inline-flex items-center justify-center rounded-full bg-[#0B0E14] hover:bg-[#171D29] text-white px-4 py-2 xl:px-3.5 text-xs font-semibold whitespace-nowrap shrink-0 landing-pill-cta focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#080D17] focus-visible:ring-offset-2',
+                        card.focusOffsetClass
+                      )}
+                    >
+                      {card.ctaLabel}
+                    </Link>
+                    <span className="text-[11px] font-medium text-[#080D17]/85 leading-tight">
+                      {card.microLabel}
+                    </span>
+                  </div>
+                </div>
+              </article>
+            </motion.div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
