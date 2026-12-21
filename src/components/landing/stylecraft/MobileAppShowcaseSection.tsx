@@ -1,0 +1,385 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { motion, useReducedMotion } from 'framer-motion';
+import {
+  ArrowUpRight,
+  Battery,
+  BedDouble,
+  Bell,
+  Building2,
+  CalendarCheck,
+  CreditCard,
+  DoorOpen,
+  IndianRupee,
+  QrCode,
+  Search,
+  Signal,
+  Users,
+  Wifi,
+  Wrench,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import mobileWardenCluster from '@/assets/landing/mobile-warden-cluster.jpg';
+
+type QuickActionTab = 'allotment' | 'payments' | 'daily';
+
+interface FeatureFact {
+  stat: string;
+  caption: string;
+}
+
+interface DemoKpi {
+  value: string;
+  label: string;
+  icon: LucideIcon;
+  iconTone: string;
+}
+
+interface QuickActionItem {
+  id: string;
+  category: QuickActionTab;
+  title: string;
+  subtitle: string;
+  icon: LucideIcon;
+  iconTone: string;
+}
+
+const FEATURE_FACTS: readonly FeatureFact[] = [
+  { stat: 'Real-Time', caption: 'Live bed & room status' },
+  { stat: '100%', caption: 'Digital receipt tracking' },
+  { stat: '24/7', caption: 'Resident & warden portal access' },
+];
+
+const DEMO_KPIS: readonly DemoKpi[] = [
+  {
+    value: '248',
+    label: 'Beds',
+    icon: Users,
+    iconTone: 'text-[#FF986D] bg-[#FF986D]/15',
+  },
+  {
+    value: '91.8%',
+    label: 'Occupied',
+    icon: DoorOpen,
+    iconTone: 'text-rose-400 bg-rose-500/15',
+  },
+  {
+    value: '22',
+    label: 'Open',
+    icon: BedDouble,
+    iconTone: 'text-sky-400 bg-sky-500/15',
+  },
+  {
+    value: '₹18.45L',
+    label: 'Collected',
+    icon: IndianRupee,
+    iconTone: 'text-emerald-400 bg-emerald-500/15',
+  },
+];
+
+const QUICK_ACTION_TABS: readonly { id: QuickActionTab; label: string }[] = [
+  { id: 'allotment', label: 'Allotment' },
+  { id: 'payments', label: 'Payments' },
+  { id: 'daily', label: 'Daily Ops' },
+];
+
+const QUICK_ACTIONS: readonly QuickActionItem[] = [
+  {
+    id: 'allocate-bed',
+    category: 'allotment',
+    title: 'Allocate vacant bed',
+    subtitle: 'Assign student to Wing A, Floor 2',
+    icon: BedDouble,
+    iconTone: 'bg-sky-500/15 text-sky-400',
+  },
+  {
+    id: 'collect-fee',
+    category: 'payments',
+    title: 'Collect fee payment',
+    subtitle: 'Record rent & security deposit',
+    icon: CreditCard,
+    iconTone: 'bg-amber-500/15 text-amber-400',
+  },
+  {
+    id: 'approve-leave',
+    category: 'daily',
+    title: 'Approve leave request',
+    subtitle: 'Verify parent & warden consent',
+    icon: CalendarCheck,
+    iconTone: 'bg-emerald-500/15 text-emerald-400',
+  },
+  {
+    id: 'log-complaint',
+    category: 'daily',
+    title: 'Log maintenance complaint',
+    subtitle: 'Assign room repair ticket',
+    icon: Wrench,
+    iconTone: 'bg-[#FF986D]/15 text-[#FF986D]',
+  },
+];
+
+export function MobileAppShowcaseSection() {
+  const shouldReduceMotion = useReducedMotion();
+  const [activeTab, setActiveTab] = useState<QuickActionTab>('allotment');
+
+  return (
+    <section
+      id="mobile-portal"
+      className="relative w-full bg-[#080C12] text-white py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 overflow-hidden"
+      aria-labelledby="mobile-showcase-heading"
+    >
+      {/* Ambient obsidian radial lighting */}
+      <div
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_22%_38%,rgba(59,124,246,0.12),transparent_52%),radial-gradient(ellipse_at_72%_52%,rgba(45,212,191,0.08),transparent_48%)]"
+        aria-hidden="true"
+      />
+
+      <div className="relative z-10 max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center">
+        {/* Left Column: Editorial Headline, Coral Portal Card & Truthful Facts */}
+        <motion.div
+          initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={{ duration: shouldReduceMotion ? 0 : 0.5, ease: [0.16, 1, 0.3, 1] }}
+          className="lg:col-span-5 space-y-6 sm:space-y-7"
+        >
+          <div className="inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-slate-200">
+            <span className="w-4 h-4 rounded bg-[#FF986D]/15 text-[#FF986D] flex items-center justify-center shrink-0">
+              <Building2 className="w-3 h-3" aria-hidden="true" />
+            </span>
+            <span>Hosteliq Mobile &amp; Web Portal</span>
+          </div>
+
+          <div className="space-y-4">
+            <h2
+              id="mobile-showcase-heading"
+              className="landing-display-heading text-4xl sm:text-5xl lg:text-6xl text-white"
+            >
+              Hostel operations at your fingertips
+            </h2>
+            <p className="text-sm sm:text-base text-slate-300 max-w-md leading-relaxed">
+              Room allotments, fee collections, student records, and daily complaints — managed on the go. Built for wardens, owners, and staff.
+            </p>
+          </div>
+
+          <div>
+            <Link
+              to="/login"
+              className="landing-pill-cta group bg-[#FF986D] hover:bg-[#ff8a58] text-slate-950 rounded-2xl p-3.5 inline-flex items-center gap-3.5 shadow-lg shadow-[#FF986D]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF986D] focus-visible:ring-offset-2 focus-visible:ring-offset-[#080C12] max-w-full"
+            >
+              <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white text-slate-950 flex items-center justify-center shrink-0 shadow-xs">
+                <QrCode className="w-9 h-9 sm:w-10 sm:h-10 stroke-[1.75]" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 pr-1">
+                <span className="block font-bold text-sm sm:text-[15px] leading-tight text-slate-950">
+                  Open Hosteliq Web &amp; PWA
+                </span>
+                <span className="block text-xs text-slate-900/80 leading-snug mt-0.5">
+                  Instant mobile browser &amp; installable web app
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-950 mt-1.5">
+                  <span>Sign in to console</span>
+                  <ArrowUpRight
+                    className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                    aria-hidden="true"
+                  />
+                </span>
+              </span>
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3 sm:gap-6 pt-5 border-t border-slate-800/80 max-w-md">
+            {FEATURE_FACTS.map((fact) => (
+              <div key={fact.stat} className="min-w-0">
+                <p className="font-display font-extrabold text-xl xs:text-2xl sm:text-3xl text-white tracking-tight leading-none">
+                  {fact.stat}
+                </p>
+                <p className="text-[11px] sm:text-xs text-slate-400 leading-snug mt-1.5">
+                  {fact.caption}
+                </p>
+              </div>
+            ))}
+          </div>
+        </motion.div>
+
+        {/* Right Column: Overlapping 3D Cluster + Realistic Dark Phone Bezel */}
+        <motion.div
+          initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={{
+            duration: shouldReduceMotion ? 0 : 0.55,
+            delay: shouldReduceMotion ? 0 : 0.08,
+            ease: [0.16, 1, 0.3, 1],
+          }}
+          className="lg:col-span-7 flex justify-center lg:justify-end"
+        >
+          <div className="relative w-full max-w-[350px] sm:max-w-[500px] lg:max-w-[540px] flex justify-center lg:justify-end sm:pl-32 lg:pl-40 mx-auto lg:mx-0">
+            {/* Overlapping glowing 3D hostel cluster (hidden on extra-narrow <640px phones to preserve readability) */}
+            <div className="hidden sm:block absolute left-0 bottom-10 sm:bottom-12 w-48 lg:w-60 aspect-square z-20 pointer-events-none select-none">
+              <img
+                src={mobileWardenCluster}
+                alt="3D glowing glass hostel building, gold room key, rupee coin, and bunk bed for mobile warden management"
+                width={720}
+                height={720}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-contain rounded-2xl mix-blend-lighten [mask-image:radial-gradient(circle_at_52%_52%,black_64%,rgba(0,0,0,0.72)_84%,transparent_98%)] [-webkit-mask-image:radial-gradient(circle_at_52%_52%,black_64%,rgba(0,0,0,0.72)_84%,transparent_98%)]"
+              />
+            </div>
+
+            {/* Realistic Dark Phone Bezel */}
+            <div className="w-full max-w-[350px] sm:max-w-[372px] rounded-[36px] border-[6px] border-slate-800/90 bg-[#0D1117] ring-1 ring-white/10 shadow-[0_30px_80px_-15px_rgba(0,0,0,0.85)] overflow-hidden relative z-10">
+              {/* Top Phone Status Bar */}
+              <div className="flex items-center justify-between px-5 pt-3 pb-2 text-slate-200">
+                <span className="text-[11px] font-semibold tabular-nums">09:41</span>
+                <span
+                  className="w-20 h-5 rounded-full bg-black border border-white/5"
+                  aria-hidden="true"
+                />
+                <span className="inline-flex items-center gap-1" aria-hidden="true">
+                  <Signal className="w-3 h-3" />
+                  <Wifi className="w-3 h-3" />
+                  <Battery className="w-3.5 h-3.5" />
+                </span>
+              </div>
+
+              {/* Console App Header */}
+              <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.06]">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-7 h-7 rounded-lg bg-[#FF986D]/15 border border-[#FF986D]/30 text-[#FF986D] flex items-center justify-center shrink-0">
+                    <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white truncate leading-tight">
+                      Hosteliq · Warden Console
+                    </p>
+                    <p className="text-[10px] text-slate-400 truncate leading-tight">
+                      Demo Residency
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="rounded-full bg-[#D3FC38]/15 border border-[#D3FC38]/30 px-2 py-0.5 text-[10px] font-semibold text-[#D3FC38]">
+                    Demo Preview
+                  </span>
+                  <Bell className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                </div>
+              </div>
+
+              {/* Demo Dashboard Metrics */}
+              <div className="p-3.5 sm:p-4 space-y-3">
+                <div className="flex items-center gap-2 rounded-xl bg-white/[0.04] border border-white/[0.08] px-3 py-2 text-[11px] text-slate-400">
+                  <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Search students, rooms, receipts...</span>
+                </div>
+
+                <div
+                  className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2"
+                  aria-label="Sample hostel KPI metrics (Demo Preview)"
+                >
+                  {DEMO_KPIS.map((kpi) => {
+                    const Icon = kpi.icon;
+                    return (
+                      <div
+                        key={kpi.label}
+                        className="rounded-xl bg-white/[0.04] border border-white/[0.07] p-2 space-y-1.5"
+                      >
+                        <div
+                          className={`w-5 h-5 rounded-md flex items-center justify-center ${kpi.iconTone}`}
+                        >
+                          <Icon className="w-3 h-3" aria-hidden="true" />
+                        </div>
+                        <div>
+                          <p className="text-xs font-bold text-white tabular-nums leading-tight">
+                            {kpi.value}{' '}
+                          </p>
+                          <p className="text-[10px] text-slate-400 leading-tight truncate">
+                            {kpi.label}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] px-3 py-2 flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-slate-300">Wing A · Floor 2</span>
+                  <span className="text-[10px] font-medium text-emerald-400">
+                    Demo Preview
+                  </span>
+                </div>
+              </div>
+
+              {/* Bottom Quick Action Sheet */}
+              <div className="rounded-t-2xl bg-[#151A22] border-t border-white/10 p-3.5 sm:p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-white">Choose quick action</p>
+                  <X className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                </div>
+
+                <div
+                  className="flex flex-wrap items-center gap-1.5"
+                  role="tablist"
+                  aria-label="Quick action categories"
+                >
+                  {QUICK_ACTION_TABS.map((tab) => {
+                    const isActive = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
+                          isActive
+                            ? 'bg-white/15 text-white border border-white/25'
+                            : 'bg-white/[0.04] text-slate-400 border border-white/[0.08] hover:text-slate-200'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-2">
+                  {QUICK_ACTIONS.map((action) => {
+                    const Icon = action.icon;
+                    const highlighted = action.category === activeTab;
+                    return (
+                      <div
+                        key={action.id}
+                        className={`flex items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-colors ${
+                          highlighted
+                            ? 'border-white/20 bg-white/[0.07]'
+                            : 'border-white/[0.06] bg-white/[0.03]'
+                        }`}
+                      >
+                        <div
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${action.iconTone}`}
+                        >
+                          <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-white truncate leading-tight">
+                            {action.title}
+                          </p>
+                          <p className="text-[10px] text-slate-400 truncate leading-tight mt-0.5">
+                            {action.subtitle}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+      </div>
+    </section>
+  );
+}
