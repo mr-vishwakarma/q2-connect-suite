@@ -60,7 +60,7 @@ export function StylecraftNavbar({ onConnect }: StylecraftNavbarProps) {
           Mobile: Enlarged logo icon centered in pocket
           Desktop: Logo + "Hostel IQ" brand text
         */}
-        <div className="justify-self-start relative bg-white h-[54px] xs:h-[60px] sm:h-[68px] md:h-[76px] w-[58px] xs:w-[66px] sm:w-[230px] md:w-[290px] lg:w-[340px] shrink-0 px-2 xs:px-3 sm:pl-6 md:pl-7 sm:pr-4 rounded-br-[20px] xs:rounded-br-[24px] sm:rounded-br-[30px] md:rounded-br-[34px] flex items-center justify-center sm:justify-start z-20">
+        <div className="justify-self-start relative bg-white h-[54px] xs:h-[60px] sm:h-[68px] md:h-[76px] w-[58px] xs:w-[66px] sm:w-[190px] md:w-[215px] lg:w-[340px] shrink-0 px-2 xs:px-3 sm:pl-5 md:pl-6 sm:pr-3 rounded-br-[20px] xs:rounded-br-[24px] sm:rounded-br-[30px] md:rounded-br-[34px] flex items-center justify-center sm:justify-start z-20">
           <Link
             to="/"
             className="flex items-center gap-2.5 sm:gap-3 group"
@@ -111,7 +111,7 @@ export function StylecraftNavbar({ onConnect }: StylecraftNavbarProps) {
         */}
         <div className="justify-self-center flex items-center px-1 xs:px-2">
           <nav
-            className="grid grid-cols-3 items-center gap-1.5 xs:gap-2 sm:gap-4 md:gap-6 bg-black/50 backdrop-blur-md border border-white/10 rounded-full px-3.5 xs:px-5 sm:px-7 lg:px-9 py-1.5 xs:py-2 sm:py-2.5 shadow-[0_4px_24px_rgba(0,0,0,0.3)]"
+            className="grid grid-cols-3 items-center gap-1.5 xs:gap-2 sm:gap-2 md:gap-3 lg:gap-6 bg-black/50 backdrop-blur-md border border-white/10 rounded-full px-3.5 xs:px-5 sm:px-3.5 md:px-4 lg:px-9 py-1.5 xs:py-2 sm:py-2.5 shadow-[0_4px_24px_rgba(0,0,0,0.3)]"
             style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}
             aria-label="Main Navigation"
           >
@@ -120,7 +120,7 @@ export function StylecraftNavbar({ onConnect }: StylecraftNavbarProps) {
                 key={item.label}
                 href={item.href}
                 onClick={(e) => handleAnchorClick(e, item.href)}
-                className="text-white/85 hover:text-white text-[11px] xs:text-[12px] sm:text-xs lg:text-sm font-semibold tracking-normal sm:tracking-wide transition-colors duration-200 py-0.5 sm:py-1 px-2 xs:px-2.5 sm:px-4 lg:px-5 text-center whitespace-nowrap hover:drop-shadow-[0_2px_8px_rgba(255,255,255,0.35)]"
+                className="text-white/85 hover:text-white text-[11px] xs:text-[12px] sm:text-xs lg:text-sm font-semibold tracking-normal sm:tracking-wide transition-colors duration-200 py-0.5 sm:py-1 px-2 xs:px-2.5 sm:px-2 md:px-2.5 lg:px-5 text-center whitespace-nowrap hover:drop-shadow-[0_2px_8px_rgba(255,255,255,0.35)]"
               >
                 {item.label}
               </a>
@@ -133,7 +133,7 @@ export function StylecraftNavbar({ onConnect }: StylecraftNavbarProps) {
           Mobile: Only the login arrow icon button is visible
           Desktop: Login text + "Connect with us" pill + circular arrow button
         */}
-        <div className="justify-self-end relative bg-white h-[54px] xs:h-[60px] sm:h-[68px] md:h-[76px] w-[58px] xs:w-[66px] sm:w-[230px] md:w-[290px] lg:w-[340px] shrink-0 px-2 xs:px-2.5 sm:pl-4 sm:pr-6 md:pr-7 rounded-bl-[20px] xs:rounded-bl-[24px] sm:rounded-bl-[30px] md:rounded-bl-[34px] flex items-center justify-center sm:justify-end gap-2 sm:gap-3 z-20">
+        <div className="justify-self-end relative bg-white h-[54px] xs:h-[60px] sm:h-[68px] md:h-[76px] w-[58px] xs:w-[66px] sm:w-[190px] md:w-[215px] lg:w-[340px] shrink-0 px-2 xs:px-2.5 sm:pl-3 sm:pr-5 md:pr-6 rounded-bl-[20px] xs:rounded-bl-[24px] sm:rounded-bl-[30px] md:rounded-bl-[34px] flex items-center justify-center sm:justify-end gap-1.5 sm:gap-2 lg:gap-3 z-20">
           {/* Top-Left Pure CSS Inverted Fillet (Seamless curve into top border) */}
           <div
             className="absolute top-0 right-[calc(100%-1px)] w-[20px] xs:w-[24px] sm:w-[26px] md:w-[28px] h-[20px] xs:h-[24px] sm:h-[26px] md:h-[28px] overflow-hidden pointer-events-none"

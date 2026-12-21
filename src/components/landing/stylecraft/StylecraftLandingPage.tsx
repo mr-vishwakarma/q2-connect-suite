@@ -8,11 +8,17 @@ import defaultHeroLounge from '@/assets/hero-modern-lounge.jpg';
 const DashboardShowcaseSection = lazy(() =>
   import('./DashboardShowcaseSection').then((m) => ({ default: m.DashboardShowcaseSection }))
 );
-const PlatformOverviewSection = lazy(() =>
-  import('./PlatformOverviewSection').then((m) => ({ default: m.PlatformOverviewSection }))
+const FeaturePillarsSection = lazy(() =>
+  import('./FeaturePillarsSection').then((m) => ({ default: m.FeaturePillarsSection }))
 );
 const FeaturesCarouselSection = lazy(() =>
   import('./FeaturesCarouselSection').then((m) => ({ default: m.FeaturesCarouselSection }))
+);
+const SecurityObsessedSection = lazy(() =>
+  import('./SecurityObsessedSection').then((m) => ({ default: m.SecurityObsessedSection }))
+);
+const MobileAppShowcaseSection = lazy(() =>
+  import('./MobileAppShowcaseSection').then((m) => ({ default: m.MobileAppShowcaseSection }))
 );
 const HowItWorksSection = lazy(() =>
   import('./HowItWorksSection').then((m) => ({ default: m.HowItWorksSection }))
@@ -67,11 +73,17 @@ export function StylecraftLandingPage({ heroImageSrc }: StylecraftLandingPagePro
           {/* Stage 2: Dashboard Showcase */}
           <DashboardShowcaseSection />
 
-          {/* Stage 4: Platform Overview (#platform) */}
-          <PlatformOverviewSection />
+          {/* Stage 3: Colorful Feature Pillars (#platform) */}
+          <FeaturePillarsSection />
 
-          {/* Stage 5: Interactive Features Carousel (#features) */}
+          {/* Stage 4: Interactive Features Carousel (#features) */}
           <FeaturesCarouselSection />
+
+          {/* Stage 5: Security Obsessed & Architecture Assurances (#security) */}
+          <SecurityObsessedSection />
+
+          {/* Stage 6: Mobile Operations Portal Showcase (#mobile-portal) */}
+          <MobileAppShowcaseSection />
 
           {/* Stage 6: How Hosteliq Works */}
           <HowItWorksSection />

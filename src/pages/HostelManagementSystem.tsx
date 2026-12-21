@@ -1,4 +1,5 @@
-import { Link } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
   ArrowUpRight,
   BedDouble,
@@ -20,31 +21,37 @@ import { LandingFooter } from '@/components/landing/stylecraft/LandingFooter';
 
 const MODULES = [
   {
+    id: 'students',
     icon: ClipboardCheck,
     title: 'Dynamic Two-Stage Student Registration',
     desc: 'Customize registration forms per branch, collect guardian and academic details cleanly, and onboard residents digitally.',
   },
   {
+    id: 'rooms',
     icon: BedDouble,
     title: 'Room, Bed & Multi-Branch Occupancy Control',
     desc: 'Prevent double-booking beds across floors, track vacant capacity in real time, and manage multiple hostel branches under one organization.',
   },
   {
+    id: 'payments',
     icon: CreditCard,
     title: 'Automated Fee Billing, Deposits & PDF Receipts',
     desc: 'Generate monthly hostel rent invoices, track security deposits, verify Razorpay or cash payments, and issue QR-verifiable PDF receipts.',
   },
   {
+    id: 'policies',
     icon: ShieldCheck,
     title: 'Digital Document & Hostel Rules Acceptance',
     desc: 'Ensure every student accepts Terms & Conditions, Policies, and Rules & Regulations before accessing portal facilities.',
   },
   {
+    id: 'governance',
     icon: Users,
     title: 'Warden, Admin & Super Admin Governance',
     desc: 'Strict role-based access control separating organization owners, branch wardens, and students across tenants.',
   },
   {
+    id: 'operations',
     icon: Smartphone,
     title: 'Dedicated Student Self-Service Portal',
     desc: 'Students view payment history, book laundry slots, submit complaints or mess leave requests, and carry a digital Hostel ID card.',
@@ -67,6 +74,17 @@ const FAQS = [
 ];
 
 export default function HostelManagementSystem() {
+  const { hash } = useLocation();
+
+  useEffect(() => {
+    const targetId = hash.replace(/^#/, '');
+    if (!targetId) return;
+    const el = document.getElementById(targetId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [hash]);
+
   const structuredData = {
     '@context': 'https://schema.org',
     '@graph': [
@@ -164,8 +182,15 @@ export default function HostelManagementSystem() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {MODULES.map((m) => {
               const Icon = m.icon;
+              const isHighlighted = hash.replace(/^#/, '') === m.id;
               return (
-                <Card key={m.title} className="bg-white border-slate-200 rounded-2xl shadow-sm">
+                <Card
+                  key={m.id}
+                  id={m.id}
+                  className={`bg-white border-slate-200 rounded-2xl shadow-sm scroll-mt-24 transition-shadow ${
+                    isHighlighted ? 'ring-2 ring-[#7C3AED] ring-offset-2' : ''
+                  }`}
+                >
                   <CardContent className="p-6 space-y-3">
                     <div className="w-10 h-10 rounded-xl bg-slate-950 text-white flex items-center justify-center">
                       <Icon className="w-5 h-5" />

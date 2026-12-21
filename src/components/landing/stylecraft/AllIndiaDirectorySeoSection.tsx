@@ -66,7 +66,7 @@ export function AllIndiaDirectorySeoSection() {
             <Button
               asChild
               variant="outline"
-              className="rounded-full border-slate-300 text-slate-800 hover:bg-slate-50 px-5 h-10 text-xs font-semibold"
+              className="rounded-full bg-white border-slate-300 text-slate-900 hover:bg-slate-50 hover:text-slate-950 px-5 h-10 text-xs font-semibold"
             >
               <Link to="/hostel-management-system">Hostel ERP Overview</Link>
             </Button>
@@ -113,7 +113,7 @@ export function AllIndiaDirectorySeoSection() {
                     <BedDouble className="w-3.5 h-3.5 text-slate-500" />
                     {h.genderType === 'GIRLS' ? 'Girls' : h.genderType === 'BOYS' ? 'Boys' : 'Co-Ed'} Hostel
                   </span>
-                  <span className="font-semibold text-[#E8503A]">View Property →</span>
+                  <span className="font-semibold text-[#C93B26]">View Property →</span>
                 </div>
               </Link>
             ))}

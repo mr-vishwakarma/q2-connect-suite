@@ -97,10 +97,10 @@ const FEATURE_PILLARS: FeaturePillar[] = [
 function createEdgeBlendStyle(hexColor: string) {
   return {
     backgroundImage: [
-      `linear-gradient(to bottom, ${hexColor} 0%, transparent 7%)`,
-      `linear-gradient(to top, ${hexColor} 0%, transparent 7%)`,
-      `linear-gradient(to right, ${hexColor} 0%, transparent 7%)`,
-      `linear-gradient(to left, ${hexColor} 0%, transparent 7%)`,
+      `linear-gradient(to bottom, ${hexColor} 0%, transparent 16%)`,
+      `linear-gradient(to top, ${hexColor} 0%, transparent 16%)`,
+      `linear-gradient(to right, ${hexColor} 0%, transparent 16%)`,
+      `linear-gradient(to left, ${hexColor} 0%, transparent 16%)`,
     ].join(', '),
   };
 }

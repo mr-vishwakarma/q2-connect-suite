@@ -53,22 +53,22 @@ export function LandingFooter() {
             </h3>
             <ul className="space-y-2 text-xs">
               <li>
-                <a
-                  href="#platform"
+                <Link
+                  to="/#platform"
                   onClick={(e) => handleSectionScroll(e, 'platform')}
                   className="hover:text-slate-950 transition-colors"
                 >
                   Platform
-                </a>
+                </Link>
               </li>
               <li>
-                <a
-                  href="#features"
+                <Link
+                  to="/#features"
                   onClick={(e) => handleSectionScroll(e, 'features')}
                   className="hover:text-slate-950 transition-colors"
                 >
                   Features
-                </a>
+                </Link>
               </li>
               <li>
                 <Link to="/hostel-management-system" className="hover:text-slate-950 transition-colors">
@@ -90,13 +90,13 @@ export function LandingFooter() {
             </h3>
             <ul className="space-y-2 text-xs">
               <li>
-                <a
-                  href="#about"
+                <Link
+                  to="/#about"
                   onClick={(e) => handleSectionScroll(e, 'about')}
                   className="hover:text-slate-950 transition-colors"
                 >
                   About
-                </a>
+                </Link>
               </li>
               <li>
                 <Link to="/about" className="hover:text-slate-950 transition-colors">

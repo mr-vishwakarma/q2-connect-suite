@@ -211,14 +211,14 @@ export function DashboardShowcaseSection() {
           />
 
           {/* Dual Floating Dark Dashboard Panels */}
-          <div className="relative z-10 max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 lg:gap-7 items-start">
+          <div className="relative z-10 max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-5 lg:gap-7 items-start">
             {/* LEFT FLOATING PANEL (Lower-left offset on desktop) */}
             <motion.div
               initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 20 }}
               whileInView={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
               viewport={{ once: true, amount: 0.2 }}
               transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-              className="ds-dark-panel bg-[#0B0D12] border border-white/10 rounded-2xl shadow-2xl p-4 sm:p-5 text-white md:mt-8 lg:mt-12"
+              className="ds-dark-panel bg-[#0B0D12] border border-white/10 rounded-2xl shadow-2xl p-4 sm:p-5 text-white lg:mt-12 min-w-0"
             >
               {/* Top Interactive Mini-Tabs */}
               <div className="flex items-center justify-between gap-2 mb-3.5">
@@ -365,7 +365,7 @@ export function DashboardShowcaseSection() {
               whileInView={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
               viewport={{ once: true, amount: 0.2 }}
               transition={{ duration: 0.5, delay: shouldReduceMotion ? 0 : 0.08, ease: [0.16, 1, 0.3, 1] }}
-              className="ds-dark-panel bg-[#0B0D12] border border-white/10 rounded-2xl shadow-2xl p-4 sm:p-5 text-white space-y-3.5 md:mb-8 lg:mb-12"
+              className="ds-dark-panel bg-[#0B0D12] border border-white/10 rounded-2xl shadow-2xl p-4 sm:p-5 text-white space-y-3.5 lg:mb-12 min-w-0"
             >
               {/* Top Header */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
@@ -427,11 +427,11 @@ export function DashboardShowcaseSection() {
                   </div>
                 </div>
 
-                <ul className="w-full space-y-2 text-xs">
+                <ul className="w-full min-w-0 flex-1 space-y-2 text-xs">
                   {DISTRIBUTION_LEGEND.map((item) => (
-                    <li key={item.label} className="flex items-center gap-2 text-slate-300">
+                    <li key={item.label} className="flex items-center gap-2 text-slate-300 min-w-0">
                       <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${item.dotClass}`} aria-hidden="true" />
-                      <span className="truncate">
+                      <span className="break-words">
                         {item.label} •{' '}
                         <strong className="font-semibold text-white tabular-nums">{item.value}</strong>
                       </span>

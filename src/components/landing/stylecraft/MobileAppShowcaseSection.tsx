@@ -168,7 +168,7 @@ export function MobileAppShowcaseSection() {
               to="/login"
               className="landing-pill-cta group bg-[#FF986D] hover:bg-[#ff8a58] text-slate-950 rounded-2xl p-3.5 inline-flex items-center gap-3.5 shadow-lg shadow-[#FF986D]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF986D] focus-visible:ring-offset-2 focus-visible:ring-offset-[#080C12] max-w-full"
             >
-              <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white text-slate-950 flex items-center justify-center shrink-0 shadow-xs">
+              <span className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white text-slate-950 flex items-center justify-center shrink-0 shadow-sm">
                 <QrCode className="w-9 h-9 sm:w-10 sm:h-10 stroke-[1.75]" aria-hidden="true" />
               </span>
               <span className="min-w-0 pr-1">
@@ -215,9 +215,9 @@ export function MobileAppShowcaseSection() {
           }}
           className="lg:col-span-7 flex justify-center lg:justify-end"
         >
-          <div className="relative w-full max-w-[350px] sm:max-w-[500px] lg:max-w-[540px] flex justify-center lg:justify-end sm:pl-32 lg:pl-40 mx-auto lg:mx-0">
-            {/* Overlapping glowing 3D hostel cluster (hidden on extra-narrow <640px phones to preserve readability) */}
-            <div className="hidden sm:block absolute left-0 bottom-10 sm:bottom-12 w-48 lg:w-60 aspect-square z-20 pointer-events-none select-none">
+          <div className="relative w-full flex flex-col sm:flex-row items-center justify-center lg:justify-end gap-4 sm:gap-0 mx-auto lg:mx-0">
+            {/* Glowing 3D hostel cluster positioned beside the phone bezel without obstructing UI (hidden on extra-narrow <640px phones) */}
+            <div className="hidden sm:flex items-end justify-center w-44 md:w-52 lg:w-56 xl:w-60 aspect-square shrink-0 sm:-mr-6 lg:-mr-5 z-0 pointer-events-none select-none self-center sm:mt-16">
               <img
                 src={mobileWardenCluster}
                 alt="3D glowing glass hostel building, gold room key, rupee coin, and bunk bed for mobile warden management"
@@ -225,12 +225,12 @@ export function MobileAppShowcaseSection() {
                 height={720}
                 loading="lazy"
                 decoding="async"
-                className="w-full h-full object-contain rounded-2xl mix-blend-lighten [mask-image:radial-gradient(circle_at_52%_52%,black_64%,rgba(0,0,0,0.72)_84%,transparent_98%)] [-webkit-mask-image:radial-gradient(circle_at_52%_52%,black_64%,rgba(0,0,0,0.72)_84%,transparent_98%)]"
+                className="w-full h-full object-contain mix-blend-lighten [mask-image:radial-gradient(closest-side,black_54%,rgba(0,0,0,0.42)_76%,transparent_95%)] [-webkit-mask-image:radial-gradient(closest-side,black_54%,rgba(0,0,0,0.42)_76%,transparent_95%)]"
               />
             </div>
 
             {/* Realistic Dark Phone Bezel */}
-            <div className="w-full max-w-[350px] sm:max-w-[372px] rounded-[36px] border-[6px] border-slate-800/90 bg-[#0D1117] ring-1 ring-white/10 shadow-[0_30px_80px_-15px_rgba(0,0,0,0.85)] overflow-hidden relative z-10">
+            <div className="w-full max-w-[350px] sm:max-w-[368px] shrink-0 rounded-[36px] border-[6px] border-slate-800/90 bg-[#0D1117] ring-1 ring-white/10 shadow-[0_30px_80px_-15px_rgba(0,0,0,0.85)] overflow-hidden relative z-10">
               {/* Top Phone Status Bar */}
               <div className="flex items-center justify-between px-5 pt-3 pb-2 text-slate-200">
                 <span className="text-[11px] font-semibold tabular-nums">09:41</span>

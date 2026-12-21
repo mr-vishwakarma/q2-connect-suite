@@ -1,7 +1,7 @@
+@import './styles/landingTokens.css';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-@import './styles/landingTokens.css';
 
 @layer base {
   :root {

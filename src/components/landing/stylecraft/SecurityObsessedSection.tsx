@@ -96,7 +96,7 @@ export function SecurityObsessedSection() {
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, amount: 0.2 }}
             transition={{ duration: shouldReduceMotion ? 0 : 0.5, ease: [0.16, 1, 0.3, 1] }}
-            className="flex justify-center lg:justify-end shrink-0 lg:-mb-14 lg:mr-2 relative z-20 pointer-events-none select-none"
+            className="flex justify-center lg:justify-end shrink-0 lg:-mb-6 lg:mr-2 relative z-20 pointer-events-none select-none"
           >
             <img
               src={securityKeysCluster}
@@ -105,7 +105,7 @@ export function SecurityObsessedSection() {
               height={720}
               loading="lazy"
               decoding="async"
-              className="w-56 h-56 sm:w-64 sm:h-64 lg:w-[296px] lg:h-[296px] xl:w-[328px] xl:h-[328px] object-contain mix-blend-multiply [filter:contrast(1.03)_brightness(1.01)]"
+              className="w-56 h-56 sm:w-64 sm:h-64 lg:w-[296px] lg:h-[296px] xl:w-[328px] xl:h-[328px] object-contain mix-blend-multiply [filter:contrast(1.03)_brightness(1.01)] [mask-image:radial-gradient(closest-side,black_62%,rgba(0,0,0,0.45)_82%,transparent_98%)] [-webkit-mask-image:radial-gradient(closest-side,black_62%,rgba(0,0,0,0.45)_82%,transparent_98%)]"
             />
           </motion.div>
         </div>
@@ -151,7 +151,7 @@ export function SecurityObsessedSection() {
           {ARCHITECTURAL_ASSURANCES.map((item) => (
             <div
               key={item.metric}
-              className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-2xs flex flex-col justify-between gap-2 last:col-span-2 sm:last:col-span-1"
+              className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col justify-between gap-2 last:col-span-2 sm:last:col-span-1"
             >
               <span className="font-display font-extrabold text-2xl sm:text-[28px] leading-none tracking-tight text-slate-950">
                 {item.metric}

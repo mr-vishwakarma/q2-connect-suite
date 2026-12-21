@@ -56,15 +56,15 @@ export function HowItWorksSection() {
                 key={step.number}
                 initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 16 }}
                 whileInView={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.2 }}
+                viewport={{ once: true, amount: 0.05 }}
                 transition={{ duration: 0.45, delay: idx * 0.08 }}
                 className="relative flex flex-col items-start p-6 sm:p-7 rounded-2xl bg-[#F8FAFC]/80 border border-slate-200/80"
               >
                 <div className="w-full flex items-center justify-between mb-6">
-                  <div className="w-11 h-11 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-900 shadow-2xs">
+                  <div className="w-11 h-11 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-900 shadow-sm">
                     <Icon className="w-5 h-5" />
                   </div>
-                  <span className="text-xs font-bold font-mono text-slate-400 tracking-widest">
+                  <span className="text-xs font-bold font-mono text-slate-600 tracking-widest">
                     STEP {step.number}
                   </span>
                 </div>
@@ -78,7 +78,7 @@ export function HowItWorksSection() {
 
                 {hasNext && (
                   <div
-                    className="hidden md:flex items-center justify-center absolute top-1/2 -right-5 lg:-right-6 -translate-y-1/2 w-8 h-8 rounded-full bg-white border border-slate-200 text-slate-400 shadow-xs z-10"
+                    className="hidden md:flex items-center justify-center absolute top-1/2 -right-5 lg:-right-6 -translate-y-1/2 w-8 h-8 rounded-full bg-white border border-slate-200 text-slate-500 shadow-sm z-10"
                     aria-hidden="true"
                   >
                     <ArrowRight className="w-3.5 h-3.5" />
