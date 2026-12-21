@@ -16,6 +16,7 @@ export default {
     extend: {
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],
+        display: ['Barlow Condensed', 'Inter', 'system-ui', 'sans-serif'],
       },
       colors: {
         border: "hsl(var(--border))",
@@ -81,6 +82,14 @@ export default {
           coral: "#ff6b8b",
           primary: "hsl(var(--primary))",
           accent: "hsl(var(--accent))",
+        },
+        landing: {
+          canvas: "#F6F7F9",
+          violet: "#CFA8FF",
+          lime: "#D3FC38",
+          blue: "#3B7CF6",
+          coral: "#FF986D",
+          obsidian: "#080C12",
         },
       },
       borderRadius: {

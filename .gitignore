@@ -47,6 +47,7 @@ coverage/
 
 # Misc
 .vercel
+.worktrees/
 backend/src/scripts/backups/
 *.tsbuildinfo
 .netlify
