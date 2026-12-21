@@ -1,371 +1,560 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   Users,
+  MessageSquareWarning,
+  Lightbulb,
   BedDouble,
-  DoorOpen,
-  IndianRupee,
-  Clock,
-  Wallet,
+  ArrowRight,
   CheckCircle2,
-  Building2,
-  Receipt,
-  TrendingUp,
+  TrendingDown,
 } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Separator } from '@/components/ui/separator';
+import emblemHostelCube from '@/assets/landing/emblem-hostel-cube.jpg';
+import emblemKeycardCube from '@/assets/landing/emblem-keycard-cube.jpg';
+import emblemSecurityPrism from '@/assets/landing/emblem-security-prism.jpg';
+import emblemCoinBadge from '@/assets/landing/emblem-coin-badge.jpg';
+import './DashboardShowcaseSection.css';
 
-const DEMO_METRICS = [
-  {
-    label: 'Total Students',
-    value: '248',
-    detail: 'Across 3 floors',
-    icon: Users,
-    accent: 'text-slate-900 bg-slate-100',
-  },
-  {
-    label: 'Room Occupancy',
-    value: '91.8%',
-    detail: '248 / 270 beds filled',
-    icon: BedDouble,
-    accent: 'text-emerald-700 bg-emerald-50',
-  },
-  {
-    label: 'Available Beds',
-    value: '22',
-    detail: 'Ready for allocation',
-    icon: DoorOpen,
-    accent: 'text-sky-700 bg-sky-50',
-  },
-  {
-    label: 'Fee Collection',
-    value: '₹18.45L',
-    detail: 'This billing cycle',
-    icon: IndianRupee,
-    accent: 'text-[#E8503A] bg-[#E8503A]/10',
-  },
-  {
-    label: 'Pending Payments',
-    value: '14',
-    detail: '₹1,12,000 balance',
-    icon: Clock,
-    accent: 'text-amber-700 bg-amber-50',
-  },
-  {
-    label: 'Financial Overview',
-    value: '94.3%',
-    detail: 'Rent collection rate',
-    icon: Wallet,
-    accent: 'text-teal-700 bg-teal-50',
-  },
+type LeftTabId = 'overview' | 'complaints' | 'suggestions' | 'rooms';
+
+const LEFT_TABS: ReadonlyArray<{ id: LeftTabId; label: string }> = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'complaints', label: 'Complaints' },
+  { id: 'suggestions', label: 'Suggestions' },
+  { id: 'rooms', label: 'Rooms' },
 ];
 
-const DEMO_RECENT_PAYMENTS = [
-  { name: 'Riya Sharma', room: 'A-204', receipt: 'RCPT-DEMO-1084', amount: '₹8,500', mode: 'UPI', status: 'Settled' },
-  { name: 'Arjun Nair', room: 'B-102', receipt: 'RCPT-DEMO-1083', amount: '₹9,000', mode: 'Bank', status: 'Settled' },
-  { name: 'Neha Verma', room: 'C-301', receipt: 'RCPT-DEMO-1082', amount: '₹7,500', mode: 'Cash', status: 'Partial' },
-];
+interface StatTile {
+  label: string;
+  value: string;
+  icon: typeof Users;
+  accent: string;
+}
 
-const DEMO_ROOMS = [
-  { room: 'A-101', sharing: '3-Sharing', occupied: 3, capacity: 3, rent: '₹8,000', state: 'Full' },
-  { room: 'A-102', sharing: '3-Sharing', occupied: 2, capacity: 3, rent: '₹8,000', state: '1 Bed Open' },
-  { room: 'B-201', sharing: '2-Sharing', occupied: 1, capacity: 2, rent: '₹9,500', state: '1 Bed Open' },
-  { room: 'C-304', sharing: '2-Sharing', occupied: 2, capacity: 2, rent: '₹9,500', state: 'Full' },
-];
+interface SampleRow {
+  title: string;
+  meta: string;
+  status: string;
+  tone: 'emerald' | 'violet' | 'lime';
+}
+
+interface LeftTabPanelData {
+  stats: StatTile[];
+  rows?: SampleRow[];
+  occupancyBar?: {
+    label: string;
+    detail: string;
+    percent: string;
+  };
+  lowerTitle: string;
+  lowerBadge: string;
+  lowerSummary: string;
+  ctaLabel: string;
+  ctaTo: string;
+}
+
+const LEFT_PANEL_DATA: Record<LeftTabId, LeftTabPanelData> = {
+  overview: {
+    stats: [
+      { label: 'Total Students', value: '248', icon: Users, accent: 'text-[#CFA8FF]' },
+      { label: 'Total Complaints', value: '0', icon: MessageSquareWarning, accent: 'text-emerald-400' },
+      { label: 'Total Suggestions', value: '0', icon: Lightbulb, accent: 'text-[#D3FC38]' },
+    ],
+    occupancyBar: {
+      label: 'Demo Residency Occupancy',
+      detail: '226 / 248 beds allocated · 22 vacant',
+      percent: '91.1%',
+    },
+    lowerTitle: 'New Complaints',
+    lowerBadge: '0 open',
+    lowerSummary: 'All maintenance and resident requests in Demo Residency are resolved and up to date.',
+    ctaLabel: 'Manage Complaints',
+    ctaTo: '/hostel-management-system#operations',
+  },
+  complaints: {
+    stats: [
+      { label: 'Open Now', value: '0', icon: MessageSquareWarning, accent: 'text-emerald-400' },
+      { label: 'In Progress', value: '0', icon: Users, accent: 'text-[#CFA8FF]' },
+      { label: 'Resolved (7d)', value: '8', icon: CheckCircle2, accent: 'text-[#D3FC38]' },
+    ],
+    rows: [
+      { title: 'RO Water Filter · Wing A', meta: 'Sample demo ticket #CMP-204', status: 'Resolved', tone: 'emerald' },
+      { title: 'Floor 2 Wi-Fi Access Point', meta: 'Sample demo ticket #CMP-203', status: 'Resolved', tone: 'emerald' },
+    ],
+    lowerTitle: 'New Complaints',
+    lowerBadge: 'Queue clear',
+    lowerSummary: 'Assign wardens, track turnaround SLAs, and keep every floor ticket transparent.',
+    ctaLabel: 'Manage Complaints',
+    ctaTo: '/hostel-management-system#operations',
+  },
+  suggestions: {
+    stats: [
+      { label: 'New Today', value: '0', icon: Lightbulb, accent: 'text-[#D3FC38]' },
+      { label: 'Reviewed', value: '4', icon: Users, accent: 'text-[#CFA8FF]' },
+      { label: 'Adopted', value: '2', icon: CheckCircle2, accent: 'text-emerald-400' },
+    ],
+    rows: [
+      { title: 'Extended Reading Room Hours', meta: 'Sample resident feedback', status: 'Adopted', tone: 'lime' },
+      { title: 'Extra Cycle Rack · Block B', meta: 'Sample resident feedback', status: 'Planned', tone: 'violet' },
+    ],
+    lowerTitle: 'New Suggestions',
+    lowerBadge: '0 unread',
+    lowerSummary: 'Collect student ideas cleanly and close the loop on campus improvements.',
+    ctaLabel: 'Manage Suggestions',
+    ctaTo: '/hostel-management-system#operations',
+  },
+  rooms: {
+    stats: [
+      { label: 'Allocated', value: '226', icon: BedDouble, accent: 'text-[#CFA8FF]' },
+      { label: 'Vacant Beds', value: '22', icon: Users, accent: 'text-[#D3FC38]' },
+      { label: 'Occupancy', value: '91.1%', icon: CheckCircle2, accent: 'text-emerald-400' },
+    ],
+    rows: [
+      { title: 'Room A-102 · 3-Sharing', meta: 'Demo Wing A · 2 / 3 occupied', status: '1 Bed Open', tone: 'lime' },
+      { title: 'Room B-204 · 2-Sharing', meta: 'Demo Wing B · 1 / 2 occupied', status: '1 Bed Open', tone: 'violet' },
+    ],
+    lowerTitle: 'Room Allocation',
+    lowerBadge: '22 vacant',
+    lowerSummary: 'Prevent double-booking with instant bed-level availability across every branch.',
+    ctaLabel: 'Manage Rooms',
+    ctaTo: '/hostel-management-system#rooms',
+  },
+};
+
+const DISTRIBUTION_LEGEND = [
+  { label: 'Allocated', value: '226 (91.1%)', dotClass: 'bg-[#CFA8FF]' },
+  { label: 'Pending', value: '0 (0%)', dotClass: 'bg-[#FF986D]' },
+  { label: 'Vacant', value: '22 (8.9%)', dotClass: 'bg-[#D3FC38]' },
+] as const;
+
+const SPARKLINE_POINTS = [
+  { day: 'Dec 14', value: 2, x: 10, y: 22 },
+  { day: 'Dec 15', value: 1, x: 53, y: 34 },
+  { day: 'Dec 16', value: 3, x: 97, y: 10 },
+  { day: 'Dec 17', value: 1, x: 140, y: 34 },
+  { day: 'Dec 18', value: 1, x: 183, y: 34 },
+  { day: 'Dec 19', value: 0, x: 227, y: 46 },
+  { day: 'Dec 20', value: 0, x: 270, y: 46 },
+] as const;
+
+const SPARKLINE_LINE_PATH = SPARKLINE_POINTS.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+const SPARKLINE_AREA_PATH = `${SPARKLINE_LINE_PATH} L 270 50 L 10 50 Z`;
+
+function getRowToneClasses(tone: SampleRow['tone']) {
+  if (tone === 'lime') {
+    return 'bg-[#D3FC38]/15 text-[#D3FC38] border-[#D3FC38]/25';
+  }
+  if (tone === 'violet') {
+    return 'bg-[#CFA8FF]/15 text-[#CFA8FF] border-[#CFA8FF]/25';
+  }
+  return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25';
+}
 
 export function DashboardShowcaseSection() {
-  const [activeTab, setActiveTab] = useState<'overview' | 'rooms' | 'finance'>('overview');
+  const [activeTab, setActiveTab] = useState<LeftTabId>('overview');
   const shouldReduceMotion = useReducedMotion();
+  const panelData = LEFT_PANEL_DATA[activeTab];
 
   return (
     <section
       id="dashboard-showcase"
-      className="relative w-full bg-gradient-to-b from-[#E2E6EA] via-white to-[#F8FAFC] py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 overflow-x-clip"
       aria-labelledby="dashboard-showcase-heading"
+      className="relative w-full bg-[#F6F7F9] py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 overflow-x-clip"
     >
-      <div className="max-w-7xl mx-auto">
-        {/* Centered Header */}
-        <motion.div
-          initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 18 }}
-          whileInView={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.3 }}
-          transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
-          className="text-center max-w-2xl mx-auto mb-12 sm:mb-16 space-y-3 sm:space-y-4"
-        >
-          <Badge variant="outline" className="rounded-full px-3.5 py-1 text-xs font-semibold border-slate-200 bg-white text-slate-700 shadow-xs">
-            Unified Control Console
-          </Badge>
-          <h2
-            id="dashboard-showcase-heading"
-            className="text-3xl sm:text-4xl lg:text-5xl font-bold text-slate-950 tracking-tight leading-[1.12]"
-          >
-            Your Entire Hostel. One Clear View.
-          </h2>
-          <p className="text-sm sm:text-base lg:text-lg text-slate-600 leading-relaxed">
-            Manage students, rooms, payments and everyday hostel operations from one connected platform.
-          </p>
-        </motion.div>
+      <div className="max-w-6xl mx-auto">
+        {/* Visual Stage: Vibrant Purple Slab + Dual Elevated Dark Panels + 4 3D Emblems */}
+        <div className="relative mx-auto px-2 py-3 sm:px-6 sm:py-16 md:px-10 md:py-16 lg:px-24 lg:py-12 xl:px-28">
+          {/* Soft Vibrant Purple Backdrop Slab */}
+          <div
+            aria-hidden="true"
+            className="ds-purple-stage bg-[#CFA8FF] pointer-events-none absolute inset-x-0 top-1 bottom-1 sm:inset-x-4 sm:top-14 sm:bottom-14 md:inset-x-6 md:top-14 md:bottom-14 lg:inset-x-20 lg:top-8 lg:bottom-8 xl:inset-x-24 rounded-[28px] sm:rounded-[36px]"
+          />
 
-        {/* Main Mockup Stage with Subtle Optional Floating Callouts (Desktop Only, max 3) */}
-        <div className="relative max-w-6xl mx-auto">
-          <motion.div
-            initial={
-              shouldReduceMotion
-                ? { opacity: 1, scale: 1, y: 0 }
-                : { opacity: 0, scale: 0.94, y: 24 }
-            }
-            whileInView={{ opacity: 1, scale: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.18 }}
-            transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
-            className="relative rounded-2xl sm:rounded-3xl bg-white border border-slate-200/90 shadow-[0_32px_70px_-18px_rgba(15,23,42,0.14)] overflow-hidden"
-          >
-            <Tabs
-              value={activeTab}
-              onValueChange={(val) => setActiveTab(val as 'overview' | 'rooms' | 'finance')}
+          {/* 4 Glossy Hosteliq 3D Emblems Surrounding the Stage (hidden on narrow mobile < 640px) */}
+          <img
+            src={emblemHostelCube}
+            alt="3D glossy Hosteliq isometric hostel building emblem"
+            width={320}
+            height={320}
+            loading="lazy"
+            decoding="async"
+            className="hidden sm:block pointer-events-none select-none mix-blend-multiply ds-emblem-float ds-emblem-delay-1 absolute z-20 sm:top-0 sm:left-4 md:top-0 md:left-6 lg:top-4 lg:left-2 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
+          />
+          <img
+            src={emblemKeycardCube}
+            alt="3D glossy Hosteliq digital keycard access cube emblem"
+            width={320}
+            height={320}
+            loading="lazy"
+            decoding="async"
+            className="hidden sm:block pointer-events-none select-none mix-blend-multiply ds-emblem-float-alt ds-emblem-delay-2 absolute z-20 sm:bottom-0 sm:left-4 md:bottom-0 md:left-6 lg:bottom-4 lg:left-2 xl:bottom-6 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
+          />
+          <img
+            src={emblemSecurityPrism}
+            alt="3D glossy Hosteliq verified security shield prism emblem"
+            width={320}
+            height={320}
+            loading="lazy"
+            decoding="async"
+            className="hidden sm:block pointer-events-none select-none mix-blend-multiply ds-emblem-float ds-emblem-delay-3 absolute z-20 sm:top-0 sm:right-4 md:top-0 md:right-6 lg:top-2 lg:right-2 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
+          />
+          <img
+            src={emblemCoinBadge}
+            alt="3D glossy Hosteliq residency ledger coin badge emblem"
+            width={320}
+            height={320}
+            loading="lazy"
+            decoding="async"
+            className="hidden sm:block pointer-events-none select-none mix-blend-multiply ds-emblem-float-alt ds-emblem-delay-4 absolute z-20 sm:bottom-0 sm:right-4 md:bottom-0 md:right-6 lg:bottom-6 lg:right-2 xl:bottom-8 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
+          />
+
+          {/* Dual Floating Dark Dashboard Panels */}
+          <div className="relative z-10 max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 lg:gap-7 items-start">
+            {/* LEFT FLOATING PANEL (Lower-left offset on desktop) */}
+            <motion.div
+              initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 20 }}
+              whileInView={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.2 }}
+              transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+              className="ds-dark-panel bg-[#0B0D12] border border-white/10 rounded-2xl shadow-2xl p-4 sm:p-5 text-white md:mt-8 lg:mt-12"
             >
-              {/* Browser / App Window Header */}
-              <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5 bg-slate-50/90 border-b border-slate-200/80">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="hidden sm:flex items-center gap-1.5 shrink-0" aria-hidden="true">
-                    <span className="w-2.5 h-2.5 rounded-full bg-slate-300" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-slate-300" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-slate-300" />
+              {/* Top Interactive Mini-Tabs */}
+              <div className="flex items-center justify-between gap-2 mb-3.5">
+                <div
+                  role="tablist"
+                  aria-label="Hosteliq sample dashboard views"
+                  className="inline-flex flex-wrap items-center gap-1 rounded-2xl sm:rounded-full bg-white/[0.06] border border-white/10 p-1 w-full sm:w-auto"
+                >
+                  {LEFT_TABS.map((tab) => {
+                    const isActive = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        aria-controls="showcase-left-panel-body"
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CFA8FF] ${
+                          isActive
+                            ? 'bg-white text-[#0B0D12] font-semibold shadow-sm'
+                            : 'text-slate-300 hover:text-white hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Warden Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3.5 border-b border-white/10">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="ds-live-dot w-2 h-2 rounded-full bg-emerald-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="text-xs font-medium text-slate-200 truncate">
+                    Warden Admin • Demo Residency · Active now
+                  </span>
+                </div>
+                <Badge
+                  variant="outline"
+                  className="rounded-full border-[#CFA8FF]/30 bg-[#CFA8FF]/15 text-[#CFA8FF] text-[10px] font-semibold px-2 py-0.5 shrink-0"
+                >
+                  Interactive Demo
+                </Badge>
+              </div>
+
+              {/* Dynamic Tab Content */}
+              <div id="showcase-left-panel-body" role="tabpanel" className="space-y-3.5">
+                {/* 3 Compact Stat Tiles */}
+                <div className="grid grid-cols-1 min-[375px]:grid-cols-3 gap-2.5">
+                  {panelData.stats.map((stat) => {
+                    const Icon = stat.icon;
+                    return (
+                      <div
+                        key={stat.label}
+                        className="rounded-xl bg-white/[0.04] border border-white/[0.08] p-2.5 sm:p-3 flex flex-col justify-between gap-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[10px] sm:text-[11px] font-medium text-slate-400 leading-tight">
+                            {stat.label}
+                          </span>
+                          <Icon className={`w-3.5 h-3.5 shrink-0 ${stat.accent}`} aria-hidden="true" />
+                        </div>
+                        <p className="text-lg sm:text-xl font-bold text-white tracking-tight tabular-nums">
+                          {stat.value}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Middle Context Strip (Occupancy bar on Overview OR sample rows on other tabs) */}
+                {panelData.occupancyBar && (
+                  <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-slate-200">{panelData.occupancyBar.label}</span>
+                      <span className="font-semibold text-[#CFA8FF] tabular-nums">
+                        {panelData.occupancyBar.percent}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                      <div className="h-full w-[91.1%] rounded-full bg-gradient-to-r from-[#CFA8FF] to-[#D3FC38]" />
+                    </div>
+                    <p className="text-[11px] text-slate-400">{panelData.occupancyBar.detail}</p>
                   </div>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <img
-                      src="/hosteliq-logo.png"
-                      alt="Hostel IQ"
-                      width={24}
-                      height={24}
-                      loading="lazy"
-                      decoding="async"
-                      className="w-6 h-6 object-contain shrink-0"
-                    />
-                    <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                      Sunrise Residency
+                )}
+
+                {panelData.rows && (
+                  <div className="space-y-2">
+                    {panelData.rows.map((row) => (
+                      <div
+                        key={row.title}
+                        className="rounded-xl bg-white/[0.03] border border-white/[0.07] px-3 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-slate-100 truncate">{row.title}</p>
+                          <p className="text-[10px] text-slate-400 truncate">{row.meta}</p>
+                        </div>
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] font-semibold rounded-full px-2 py-0.5 shrink-0 ${getRowToneClasses(row.tone)}`}
+                        >
+                          {row.status}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Lower New Complaints / Action Card */}
+                <div className="rounded-xl bg-white/[0.04] border border-white/[0.08] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs sm:text-sm font-semibold text-white">
+                      {panelData.lowerTitle}
                     </span>
-                    <Badge variant="secondary" className="text-[10px] font-medium bg-white border border-slate-200 text-slate-600 shrink-0">
-                      Demo Preview
+                    <Badge
+                      variant="outline"
+                      className="rounded-full border-emerald-500/30 bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold px-2 py-0.5"
+                    >
+                      {panelData.lowerBadge}
                     </Badge>
+                  </div>
+                  <p className="text-xs text-slate-400 leading-relaxed">{panelData.lowerSummary}</p>
+                  <div className="pt-0.5">
+                    <Link
+                      to={panelData.ctaTo}
+                      className="landing-pill-cta inline-flex items-center gap-1.5 rounded-full bg-[#CFA8FF] hover:bg-[#dcbeff] text-[#0B0D12] font-semibold text-xs px-3.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CFA8FF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0D12]"
+                    >
+                      <span>{panelData.ctaLabel}</span>
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+
+            {/* RIGHT FLOATING PANEL (Elevated higher-right offset on desktop) */}
+            <motion.div
+              initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 20 }}
+              whileInView={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.2 }}
+              transition={{ duration: 0.5, delay: shouldReduceMotion ? 0 : 0.08, ease: [0.16, 1, 0.3, 1] }}
+              className="ds-dark-panel bg-[#0B0D12] border border-white/10 rounded-2xl shadow-2xl p-4 sm:p-5 text-white space-y-3.5 md:mb-8 lg:mb-12"
+            >
+              {/* Top Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+                <span className="text-xs sm:text-sm font-semibold text-white">
+                  Student Distribution • Demo Residency
+                </span>
+                <span className="text-[10px] font-medium text-slate-400 bg-white/[0.06] border border-white/10 rounded-full px-2 py-0.5">
+                  Demo Snapshot
+                </span>
+              </div>
+
+              {/* Donut Ring SVG + Legend */}
+              <div className="rounded-xl bg-white/[0.04] border border-white/[0.08] p-3.5 flex flex-col min-[375px]:flex-row items-center gap-4">
+                <div className="relative w-24 h-24 sm:w-[104px] sm:h-[104px] shrink-0 flex items-center justify-center">
+                  <svg
+                    viewBox="0 0 120 120"
+                    className="w-full h-full"
+                    role="img"
+                    aria-label="Student Distribution donut chart: 248 Total, 226 Allocated (91.1%), 0 Pending (0%), 22 Vacant (8.9%)"
+                  >
+                    <circle
+                      cx={60}
+                      cy={60}
+                      r={44}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.08)"
+                      strokeWidth={12}
+                    />
+                    {/* Allocated 91.1% */}
+                    <circle
+                      cx={60}
+                      cy={60}
+                      r={44}
+                      fill="none"
+                      stroke="#CFA8FF"
+                      strokeWidth={12}
+                      strokeDasharray="249.8 276.46"
+                      strokeDashoffset={0}
+                      transform="rotate(-90 60 60)"
+                    />
+                    {/* Vacant 8.9% */}
+                    <circle
+                      cx={60}
+                      cy={60}
+                      r={44}
+                      fill="none"
+                      stroke="#D3FC38"
+                      strokeWidth={12}
+                      strokeDasharray="22.8 276.46"
+                      strokeDashoffset={-251.8}
+                      transform="rotate(-90 60 60)"
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <span className="text-lg sm:text-xl font-bold text-white leading-none tabular-nums">
+                      248
+                    </span>
+                    <span className="text-[10px] font-medium text-slate-400 mt-1">Total</span>
                   </div>
                 </div>
 
-                {/* Clean View Switcher Tabs */}
-                <TabsList className="grid w-full sm:w-auto grid-cols-3 h-8 bg-slate-200/70 p-0.5 rounded-full">
-                  <TabsTrigger value="overview" className="text-[11px] sm:text-xs rounded-full px-3 data-[state=active]:bg-white data-[state=active]:text-slate-950">
-                    Overview
-                  </TabsTrigger>
-                  <TabsTrigger value="rooms" className="text-[11px] sm:text-xs rounded-full px-3 data-[state=active]:bg-white data-[state=active]:text-slate-950">
-                    Rooms
-                  </TabsTrigger>
-                  <TabsTrigger value="finance" className="text-[11px] sm:text-xs rounded-full px-3 data-[state=active]:bg-white data-[state=active]:text-slate-950">
-                    Finance
-                  </TabsTrigger>
-                </TabsList>
+                <ul className="w-full space-y-2 text-xs">
+                  {DISTRIBUTION_LEGEND.map((item) => (
+                    <li key={item.label} className="flex items-center gap-2 text-slate-300">
+                      <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${item.dotClass}`} aria-hidden="true" />
+                      <span className="truncate">
+                        {item.label} •{' '}
+                        <strong className="font-semibold text-white tabular-nums">{item.value}</strong>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
-              {/* Inner Dashboard Canvas */}
-              <div className="p-4 sm:p-6 lg:p-8 bg-white">
-                <TabsContent value="overview" className="mt-0 space-y-5 sm:space-y-6">
-                  {/* 6 Supported Application Metrics */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                    {DEMO_METRICS.map((m) => {
-                      const Icon = m.icon;
+              {/* Middle Sparkline: Daily Complaints • Last 7 Days */}
+              <div className="rounded-xl bg-white/[0.04] border border-white/[0.08] p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-100">
+                    Daily Complaints • Last 7 Days
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-300 bg-emerald-500/15 border border-emerald-500/25 rounded-full px-2 py-0.5">
+                    <TrendingDown className="w-3 h-3" aria-hidden="true" />
+                    0 today
+                  </span>
+                </div>
+
+                <div className="w-full">
+                  <svg
+                    viewBox="0 0 280 54"
+                    className="w-full h-14 overflow-visible"
+                    role="img"
+                    aria-label="Daily complaints sparkline trend from Dec 14 to Dec 20 dropping to 0"
+                  >
+                    <defs>
+                      <linearGradient id="dsSparkAreaGradient" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#CFA8FF" stopOpacity="0.32" />
+                        <stop offset="100%" stopColor="#CFA8FF" stopOpacity="0" />
+                      </linearGradient>
+                    </defs>
+                    <line
+                      x1="6"
+                      y1="46"
+                      x2="274"
+                      y2="46"
+                      stroke="rgba(255,255,255,0.1)"
+                      strokeDasharray="3 3"
+                      strokeWidth="1"
+                    />
+                    <path d={SPARKLINE_AREA_PATH} fill="url(#dsSparkAreaGradient)" />
+                    <path
+                      d={SPARKLINE_LINE_PATH}
+                      fill="none"
+                      stroke="#CFA8FF"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {SPARKLINE_POINTS.map((point, index) => {
+                      const isLast = index === SPARKLINE_POINTS.length - 1;
                       return (
-                        <Card key={m.label} className="rounded-xl border-slate-200/80 bg-slate-50/50 shadow-none hover:shadow-sm transition-shadow">
-                          <CardContent className="p-3.5 sm:p-4 space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-medium text-slate-500 leading-tight">
-                                {m.label}
-                              </span>
-                              <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${m.accent}`}>
-                                <Icon className="w-3.5 h-3.5" />
-                              </span>
-                            </div>
-                            <p className="text-lg sm:text-xl font-bold text-slate-950 tracking-tight">
-                              {m.value}
-                            </p>
-                            <p className="text-[11px] text-slate-500">{m.detail}</p>
-                          </CardContent>
-                        </Card>
+                        <circle
+                          key={point.day}
+                          cx={point.x}
+                          cy={point.y}
+                          r={isLast ? 4 : 2.5}
+                          fill={isLast ? '#D3FC38' : '#CFA8FF'}
+                          stroke="#0B0D12"
+                          strokeWidth="1.5"
+                        />
                       );
                     })}
+                  </svg>
+                  <div className="flex items-center justify-between text-[10px] font-medium text-slate-400 tabular-nums pt-1">
+                    <span>Dec 14</span>
+                    <span>Dec 17</span>
+                    <span>Dec 20</span>
                   </div>
-
-                  {/* Lower Split: Occupancy Overview + Payment Activity */}
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
-                    <Card className="lg:col-span-5 rounded-xl border-slate-200/80 bg-white shadow-xs hover:shadow-sm">
-                      <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between space-y-0">
-                        <CardTitle className="text-sm font-semibold text-slate-900">
-                          Occupancy Overview
-                        </CardTitle>
-                        <Building2 className="w-4 h-4 text-slate-400" />
-                      </CardHeader>
-                      <CardContent className="p-4 pt-2 space-y-3.5">
-                        <div className="space-y-1.5">
-                          <div className="flex justify-between text-xs">
-                            <span className="text-slate-600 font-medium">Occupied Beds (248)</span>
-                            <span className="font-semibold text-slate-900">91.8%</span>
-                          </div>
-                          <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                            <div className="h-full w-[91.8%] rounded-full bg-slate-900" />
-                          </div>
-                        </div>
-
-                        <Separator className="bg-slate-100" />
-
-                        <div className="grid grid-cols-3 gap-2 text-center">
-                          <div className="rounded-lg bg-slate-50 p-2.5">
-                            <p className="text-[11px] text-slate-500">Wing A</p>
-                            <p className="text-sm font-bold text-slate-900">96%</p>
-                          </div>
-                          <div className="rounded-lg bg-slate-50 p-2.5">
-                            <p className="text-[11px] text-slate-500">Wing B</p>
-                            <p className="text-sm font-bold text-slate-900">90%</p>
-                          </div>
-                          <div className="rounded-lg bg-slate-50 p-2.5">
-                            <p className="text-[11px] text-slate-500">Wing C</p>
-                            <p className="text-sm font-bold text-slate-900">89%</p>
-                          </div>
-                        </div>
-                      </CardContent>
-                    </Card>
-
-                    <Card className="lg:col-span-7 rounded-xl border-slate-200/80 bg-white shadow-xs hover:shadow-sm">
-                      <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between space-y-0">
-                        <CardTitle className="text-sm font-semibold text-slate-900">
-                          Recent Payment Activity
-                        </CardTitle>
-                        <Receipt className="w-4 h-4 text-slate-400" />
-                      </CardHeader>
-                      <CardContent className="p-4 pt-2">
-                        <div className="divide-y divide-slate-100">
-                          {DEMO_RECENT_PAYMENTS.map((item) => (
-                            <div
-                              key={item.receipt}
-                              className="py-2.5 first:pt-1 last:pb-0 flex items-center justify-between gap-3 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <p className="font-semibold text-slate-900 truncate">
-                                  {item.name} · <span className="font-normal text-slate-500">Room {item.room}</span>
-                                </p>
-                                <p className="text-[11px] text-slate-500 font-mono">{item.receipt}</p>
-                              </div>
-                              <div className="flex items-center gap-2.5 shrink-0">
-                                <span className="font-bold text-slate-900">{item.amount}</span>
-                                <Badge
-                                  variant="outline"
-                                  className={
-                                    item.status === 'Settled'
-                                      ? 'text-[10px] border-emerald-200 bg-emerald-50 text-emerald-700'
-                                      : 'text-[10px] border-amber-200 bg-amber-50 text-amber-700'
-                                  }
-                                >
-                                  {item.status}
-                                </Badge>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </div>
-                </TabsContent>
-
-                <TabsContent value="rooms" className="mt-0 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900">Room & Bed Allocation Matrix</h3>
-                      <p className="text-xs text-slate-500">Real-time bed vacancy across active branches</p>
-                    </div>
-                    <Badge className="bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-50">
-                      22 Vacant Beds
-                    </Badge>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                    {DEMO_ROOMS.map((room) => (
-                      <Card key={room.room} className="rounded-xl border-slate-200/80 bg-slate-50/50 shadow-none">
-                        <CardContent className="p-4 space-y-2.5">
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold text-slate-900 text-sm">Room {room.room}</span>
-                            <Badge variant="outline" className="text-[10px] bg-white">
-                              {room.state}
-                            </Badge>
-                          </div>
-                          <p className="text-xs text-slate-500">
-                            {room.sharing} · {room.rent}/mo
-                          </p>
-                          <div className="flex gap-1.5 pt-1">
-                            {Array.from({ length: room.capacity }).map((_, idx) => (
-                              <span
-                                key={idx}
-                                className={`h-2 flex-1 rounded-full ${
-                                  idx < room.occupied ? 'bg-slate-900' : 'bg-emerald-400/70'
-                                }`}
-                              />
-                            ))}
-                          </div>
-                        </CardContent>
-                      </Card>
-                    ))}
-                  </div>
-                </TabsContent>
-
-                <TabsContent value="finance" className="mt-0 space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <Card className="rounded-xl border-slate-200/80 bg-slate-50/50 shadow-none">
-                      <CardContent className="p-4">
-                        <p className="text-xs text-slate-500">Operating Rent Collected</p>
-                        <p className="text-2xl font-bold text-slate-950 mt-1">₹18,45,000</p>
-                        <p className="text-[11px] text-emerald-700 mt-1 flex items-center gap-1">
-                          <TrendingUp className="w-3 h-3" /> 94.3% settled
-                        </p>
-                      </CardContent>
-                    </Card>
-                    <Card className="rounded-xl border-slate-200/80 bg-slate-50/50 shadow-none">
-                      <CardContent className="p-4">
-                        <p className="text-xs text-slate-500">Security Deposit Liability</p>
-                        <p className="text-2xl font-bold text-slate-950 mt-1">₹12,40,000</p>
-                        <p className="text-[11px] text-slate-500 mt-1">Held in separate refundable ledger</p>
-                      </CardContent>
-                    </Card>
-                    <Card className="rounded-xl border-slate-200/80 bg-slate-50/50 shadow-none">
-                      <CardContent className="p-4">
-                        <p className="text-xs text-slate-500">Outstanding Rent Dues</p>
-                        <p className="text-2xl font-bold text-[#E8503A] mt-1">₹1,12,000</p>
-                        <p className="text-[11px] text-slate-500 mt-1">14 pending invoices</p>
-                      </CardContent>
-                    </Card>
-                  </div>
-                </TabsContent>
+                </div>
               </div>
-            </Tabs>
-          </motion.div>
 
-          {/* Subtle Desktop Context Badges (Static/Gentle Depth — Max 3, Zero Continuous Floating) */}
-          <div className="hidden xl:flex items-center justify-between gap-4 mt-5 px-2">
-            <div className="inline-flex items-center gap-2 rounded-full bg-white border border-slate-200/90 px-4 py-2 shadow-sm text-xs text-slate-700">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              <span>
-                <strong className="text-slate-950">Occupancy Overview:</strong> 91.8% beds allocated
-              </span>
-            </div>
-            <div className="inline-flex items-center gap-2 rounded-full bg-white border border-slate-200/90 px-4 py-2 shadow-sm text-xs text-slate-700">
-              <IndianRupee className="w-3.5 h-3.5 text-[#E8503A]" />
-              <span>
-                <strong className="text-slate-950">Fee Collection:</strong> Separate rent & refundable deposits
-              </span>
-            </div>
-            <div className="inline-flex items-center gap-2 rounded-full bg-white border border-slate-200/90 px-4 py-2 shadow-sm text-xs text-slate-700">
-              <Receipt className="w-3.5 h-3.5 text-slate-700" />
-              <span>
-                <strong className="text-slate-950">Payment Activity:</strong> Instant verifiable receipts
-              </span>
-            </div>
+              {/* Lower New Suggestions Card */}
+              <div className="rounded-xl bg-white/[0.04] border border-white/[0.08] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs sm:text-sm font-semibold text-white">New Suggestions</span>
+                  <Badge
+                    variant="outline"
+                    className="rounded-full border-[#D3FC38]/30 bg-[#D3FC38]/15 text-[#D3FC38] text-[10px] font-semibold px-2 py-0.5"
+                  >
+                    0 new
+                  </Badge>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Review resident feedback across floors and convert approved ideas into hostel upgrades.
+                </p>
+                <div className="pt-0.5">
+                  <Link
+                    to="/hostel-management-system#operations"
+                    className="landing-pill-cta inline-flex items-center gap-1.5 rounded-full bg-white hover:bg-slate-100 text-[#0B0D12] font-semibold text-xs px-3.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CFA8FF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0D12]"
+                  >
+                    <span>Manage Suggestions</span>
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
+              </div>
+            </motion.div>
           </div>
         </div>
+
+        {/* Centered Editorial Headline & Caption Below the Visual Stage */}
+        <motion.div
+          initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 16 }}
+          whileInView={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.3 }}
+          transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+          className="text-center max-w-2xl mx-auto mt-10 sm:mt-14 space-y-4"
+        >
+          <h2
+            id="dashboard-showcase-heading"
+            className="landing-display-heading text-4xl sm:text-5xl lg:text-6xl text-slate-950"
+          >
+            Hostel management is better together
+          </h2>
+          <p className="text-sm sm:text-base lg:text-lg text-slate-600 leading-relaxed">
+            Track student occupancy, resolve complaints, and manage room allocations in real-time. Keep your residency organized, compliant, and running smoothly from one connected platform.
+          </p>
+          <p className="text-xs font-medium text-slate-500 pt-1">
+            Illustrative demo preview • Connect your live branches in minutes
+          </p>
+        </motion.div>
       </div>
     </section>
   );

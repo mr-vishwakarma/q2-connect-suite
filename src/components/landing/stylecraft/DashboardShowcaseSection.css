@@ -1,0 +1,105 @@
+/* ============================================================================
+ * Hosteliq Dashboard Showcase Section Styles
+ * Scoped specifically to DashboardShowcaseSection so global styles stay clean.
+ * ========================================================================== */
+
+.ds-purple-stage {
+  background:
+    radial-gradient(circle at 22% 18%, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0) 52%),
+    radial-gradient(circle at 82% 85%, rgba(168, 118, 255, 0.45) 0%, rgba(207, 168, 255, 0) 55%),
+    #cfa8ff;
+  box-shadow:
+    0 24px 60px -24px rgba(107, 63, 184, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.ds-dark-panel {
+  box-shadow:
+    0 28px 60px -16px rgba(8, 12, 18, 0.48),
+    0 8px 24px -8px rgba(8, 12, 18, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.ds-emblem-float {
+  transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1), filter 280ms ease;
+  will-change: transform;
+  animation: dsEmblemFloat 6.5s ease-in-out infinite;
+}
+
+.ds-emblem-float-alt {
+  transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1), filter 280ms ease;
+  will-change: transform;
+  animation: dsEmblemFloatAlt 7.2s ease-in-out infinite;
+}
+
+.ds-emblem-delay-1 {
+  animation-delay: 0s;
+}
+
+.ds-emblem-delay-2 {
+  animation-delay: -2.2s;
+}
+
+.ds-emblem-delay-3 {
+  animation-delay: -1.3s;
+}
+
+.ds-emblem-delay-4 {
+  animation-delay: -3.6s;
+}
+
+.ds-emblem-float:hover,
+.ds-emblem-float-alt:hover {
+  transform: translateY(-4px) scale(1.04);
+}
+
+.ds-live-dot {
+  animation: dsLivePulse 2.4s ease-in-out infinite;
+}
+
+@keyframes dsEmblemFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes dsEmblemFloatAlt {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes dsLivePulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.88);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-emblem-float,
+  .ds-emblem-float-alt,
+  .ds-live-dot {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+
+  .ds-emblem-float:hover,
+  .ds-emblem-float-alt:hover {
+    transform: none !important;
+  }
+}
