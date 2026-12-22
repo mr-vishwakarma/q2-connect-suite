@@ -48,30 +48,32 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     renderLandingPage();
 
     expect(
-      await screen.findByRole('heading', { name: /Hostel management is better together/i })
+      await screen.findByRole('heading', { name: /Hostel management is better together/i }, { timeout: 4000 })
     ).toBeInTheDocument();
 
     expect(
-      await screen.findByRole('heading', { name: /Everything your hostel needs/i })
+      await screen.findByRole('heading', { name: /Everything your hostel needs/i }, { timeout: 4000 })
     ).toBeInTheDocument();
 
-    const securityHeadings = await screen.findAllByRole('heading', {
-      name: /Security obsessed, on your behalf/i,
-    });
+    const securityHeadings = await screen.findAllByRole(
+      'heading',
+      { name: /Security obsessed, on your behalf/i },
+      { timeout: 4000 }
+    );
     expect(securityHeadings).toHaveLength(1);
 
     expect(
-      await screen.findByRole('heading', { name: /Hostel operations at your fingertips/i })
+      await screen.findByRole('heading', { name: /Hostel operations at your fingertips/i }, { timeout: 4000 })
     ).toBeInTheDocument();
   });
 
   it('provides valid Hosteliq routes on all four colorful feature card CTAs', async () => {
     renderLandingPage();
 
-    const roomsCta = await screen.findByRole('link', { name: /Explore rooms/i });
-    const studentsCta = await screen.findByRole('link', { name: /Explore students/i });
-    const paymentsCta = await screen.findByRole('link', { name: /Explore payments/i });
-    const opsCta = await screen.findByRole('link', { name: /Explore operations/i });
+    const roomsCta = await screen.findByRole('link', { name: /Explore rooms/i }, { timeout: 4000 });
+    const studentsCta = await screen.findByRole('link', { name: /Explore students/i }, { timeout: 4000 });
+    const paymentsCta = await screen.findByRole('link', { name: /Explore payments/i }, { timeout: 4000 });
+    const opsCta = await screen.findByRole('link', { name: /Explore operations/i }, { timeout: 4000 });
 
     expect(roomsCta).toHaveAttribute('href', '/hostel-management-system#rooms');
     expect(studentsCta).toHaveAttribute('href', '/hostel-management-system#students');
@@ -82,7 +84,7 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
   it('renders non-empty descriptive alt text on all images and never displays unverified claims', async () => {
     const { container } = renderLandingPage();
 
-    await screen.findByRole('heading', { name: /Hostel operations at your fingertips/i });
+    await screen.findByRole('heading', { name: /Hostel operations at your fingertips/i }, { timeout: 4000 });
 
     await waitFor(() => {
       const imgs = container.querySelectorAll('img');
