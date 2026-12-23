@@ -451,7 +451,7 @@ describe('Frontend Optimization & Security TDD Suite', () => {
     await screen.findByText('Riya Patel');
     expect(screen.queryByText('Q2')).not.toBeInTheDocument();
 
-    const presentBtn = screen.getByRole('button', { name: /Present/i });
+    const presentBtn = screen.getByRole('button', { name: /^Present$/i });
     fireEvent.click(presentBtn);
 
     await waitFor(() => {

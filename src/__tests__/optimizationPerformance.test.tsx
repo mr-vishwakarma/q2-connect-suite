@@ -409,7 +409,7 @@ describe('Frontend Optimization & Performance TDD Suite', () => {
     const pendingAmountLabel = screen.getByText('Pending Amount');
     const pendingAmountCard = pendingAmountLabel.closest('div')?.parentElement;
     expect(pendingAmountCard?.textContent).toContain('1,25,000');
-    expect(pendingAmountCard?.textContent).not.toContain('5,000');
+    expect(pendingAmountCard?.textContent).not.toContain('₹5,000');
 
     const collectionRateLabel = screen.getByText('Collection Rate');
     const collectionRateCard = collectionRateLabel.closest('div')?.parentElement;
