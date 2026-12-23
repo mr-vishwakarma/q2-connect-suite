@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import axios from 'axios';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -15,6 +16,7 @@ import {
   Shirt,
   Building2,
   AlertCircle,
+  RefreshCw,
   FileText,
   Sliders,
   Users,
@@ -65,12 +67,15 @@ export default function AdminSettings() {
     billingCycle?: string;
     status?: string;
     maxBranches?: number;
-    usedBranches?: number;
     maxBeds?: number;
-    usedBeds?: number;
   }>({});
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const usedBranches = Array.isArray(branches) ? branches.length : 0;
+  const usedBeds = currentBranch?.capacity || 0;
 
   // Initialize Branch Form from currentBranch
   useEffect(() => {
@@ -93,13 +98,25 @@ export default function AdminSettings() {
       if (!hostelLoading) setLoading(false);
       return;
     }
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       setLoading(true);
+      setLoadError(null);
 
       const [settingsRes, subRes] = await Promise.allSettled([
-        api.get(`/settings/${targetBranch}`),
-        api.get('/billing/subscription'),
+        api.get(`/settings/${targetBranch}`, { signal: controller.signal }),
+        api.get('/billing/subscription', { signal: controller.signal }),
       ]);
+
+      if (controller.signal.aborted) return;
+
+      if (settingsRes.status === 'rejected' && !axios.isCancel(settingsRes.reason)) {
+        setLoadError('Failed to load operational settings for this hostel branch.');
+      }
 
       if (settingsRes.status === 'fulfilled' && settingsRes.value.data?.success && settingsRes.value.data.data) {
         const d = settingsRes.value.data.data;
@@ -113,27 +130,32 @@ export default function AdminSettings() {
 
       if (subRes.status === 'fulfilled' && subRes.value.data?.success && subRes.value.data.data) {
         const s = subRes.value.data.data;
-        const limits = s.planSnapshot?.limits || s.plan?.limits || {};
+        const limits = s.pricingSnapshot?.limits || s.planId?.limits || s.planSnapshot?.limits || s.plan?.limits || {};
         setSubscriptionData({
-          planName: s.planSnapshot?.planName || s.plan?.name || 'Standard Tier',
+          planName: s.pricingSnapshot?.planName || s.planId?.name || s.planSnapshot?.planName || s.plan?.name || 'Standard Tier',
           billingCycle: s.billingCycle || 'MONTHLY',
           status: s.status || 'ACTIVE',
           maxBranches: limits.maxBranches ?? limits.maxHostels ?? 1,
-          usedBranches: Array.isArray(branches) ? branches.length : 1,
           maxBeds: limits.maxBeds ?? 0,
-          usedBeds: currentBranch?.capacity || 0,
         });
       }
     } catch (error) {
+      if (axios.isCancel(error) || controller.signal.aborted) return;
       console.error('Failed to load hostel settings:', error);
+      setLoadError('Failed to load operational settings for this hostel branch.');
       toast.error('Failed to load operational settings for this hostel branch', { toastId: 'settings-load-error' });
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  }, [selectedHostel, selectedHostelId, hostelLoading, branches, currentBranch]);
+  }, [selectedHostel, selectedHostelId, hostelLoading]);
 
   useEffect(() => {
     fetchSettings();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [fetchSettings]);
 
   // 1. Save Branch Profile (Name, Contact, Address) -> calls refetchBranches()
@@ -254,6 +276,22 @@ export default function AdminSettings() {
           Active Branch: {branchDisplay}
         </Badge>
       </div>
+
+      {/* Error Banner */}
+      {loadError && (
+        <Card className="border-destructive/30 bg-destructive/5">
+          <CardContent className="p-4 flex items-center justify-between gap-3 text-xs text-destructive">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{loadError}</span>
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={fetchSettings} className="h-7 px-2.5 text-xs shrink-0 gap-1">
+              <RefreshCw className="w-3 h-3" />
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       {/* 7 Categorized Settings Tabs */}
       <Tabs defaultValue="profile" className="space-y-6">
@@ -721,10 +759,10 @@ export default function AdminSettings() {
                 <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
                   <div className="text-xs text-muted-foreground font-semibold uppercase">Branch Entitlement</div>
                   <div className="text-xl font-bold text-primary mt-1">
-                    {subscriptionData.usedBranches} / {subscriptionData.maxBranches || '1'}
+                    {usedBranches} / {subscriptionData.maxBranches || '1'}
                   </div>
                   <p className="text-[11px] text-muted-foreground mt-0.5">
-                    {subscriptionData.usedBranches && subscriptionData.maxBranches && subscriptionData.usedBranches >= subscriptionData.maxBranches
+                    {subscriptionData.maxBranches && usedBranches >= subscriptionData.maxBranches
                       ? 'Branch capacity limit reached'
                       : 'Slots available'}
                   </p>
@@ -733,13 +771,13 @@ export default function AdminSettings() {
                 <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
                   <div className="text-xs text-muted-foreground font-semibold uppercase">Bed Capacity</div>
                   <div className="text-xl font-bold text-emerald-400 mt-1">
-                    {subscriptionData.usedBeds} / {subscriptionData.maxBeds ? subscriptionData.maxBeds : 'Unlimited'}
+                    {usedBeds} / {subscriptionData.maxBeds ? subscriptionData.maxBeds : 'Unlimited'}
                   </div>
                   <p className="text-[11px] text-muted-foreground mt-0.5">Total resident capacity</p>
                 </div>
               </div>
 
-              {subscriptionData.usedBranches && subscriptionData.maxBranches && subscriptionData.usedBranches >= subscriptionData.maxBranches && (
+              {subscriptionData.maxBranches && usedBranches >= subscriptionData.maxBranches && (
                 <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 flex items-center justify-between">
                   <div className="text-xs text-amber-300">
                     <strong>Capacity Notice: </strong> You have used all {subscriptionData.maxBranches} branches included in your current plan. To add more hostel properties, please upgrade your subscription.

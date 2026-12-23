@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowRight,
   BedDouble,
   Building2,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Compass,
   Loader2,
   MapPin,
   Navigation,
+  RefreshCw,
   Search,
   ShieldCheck,
   Utensils,
@@ -26,7 +30,17 @@ import {
   PublicHostelItem,
   publicDirectoryService,
 } from '@/services/api/publicDirectory.service';
+import { useDebounce } from '@/hooks/useDebounce';
+import { getErrorMessage } from '@/utils/errorHandling';
 import { toast } from 'react-toastify';
+
+const PAGE_LIMIT = 36;
+
+function isAbortError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const err = error as { name?: string; code?: string };
+  return err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED';
+}
 
 const CITY_COORDINATES: Record<string, { lat: number; lng: number }> = {
   delhi: { lat: 28.6139, lng: 77.209 },
@@ -81,11 +95,15 @@ export default function HostelsDirectory() {
     | 'COED';
 
   const [searchInput, setSearchInput] = useState(initialQuery);
-  const [debouncedSearch, setDebouncedSearch] = useState(initialQuery);
+  const debouncedSearch = useDebounce(searchInput, 280);
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'GIRLS' | 'BOYS' | 'COED'>(
     ['ALL', 'GIRLS', 'BOYS', 'COED'].includes(initialGender) ? initialGender : 'ALL'
   );
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
   const [hostels, setHostels] = useState<PublicHostelItem[]>([]);
   const [totalHostels, setTotalHostels] = useState(0);
@@ -95,39 +113,45 @@ export default function HostelsDirectory() {
   });
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchInput), 280);
-    return () => clearTimeout(timer);
-  }, [searchInput]);
+    setPage(1);
+  }, [debouncedSearch, cityInfo?.city, genderFilter]);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     setLoading(true);
+    setLoadError(null);
     publicDirectoryService
-      .listHostels({
-        search: debouncedSearch,
-        city: cityInfo?.city || undefined,
-        genderType: genderFilter,
-        limit: 36,
-      })
+      .listHostels(
+        {
+          search: debouncedSearch.trim(),
+          city: cityInfo?.city || undefined,
+          genderType: genderFilter,
+          page,
+          limit: PAGE_LIMIT,
+        },
+        { signal: controller.signal }
+      )
       .then((res) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setHostels(res.hostels);
         setTotalHostels(res.pagination.total);
+        setTotalPages(Math.max(1, res.pagination.totalPages || Math.ceil(res.pagination.total / PAGE_LIMIT)));
         setFacets(res.facets);
       })
-      .catch(() => {
-        if (active) {
-          setHostels([]);
-          setTotalHostels(0);
-        }
+      .catch((err: unknown) => {
+        if (isAbortError(err) || controller.signal.aborted) return;
+        setHostels([]);
+        setTotalHostels(0);
+        setTotalPages(1);
+        setLoadError(getErrorMessage(err, 'Unable to load hostels right now. Please try again.'));
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [debouncedSearch, cityInfo?.city, genderFilter]);
+  }, [debouncedSearch, cityInfo?.city, genderFilter, page, retryNonce]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -135,7 +159,7 @@ export default function HostelsDirectory() {
     if (searchInput.trim()) next.set('search', searchInput.trim());
     else next.delete('search');
     setSearchParams(next, { replace: true });
-    setDebouncedSearch(searchInput.trim());
+    setPage(1);
   };
 
   const handleNearMe = () => {
@@ -379,6 +403,37 @@ export default function HostelsDirectory() {
                 <div key={idx} className="h-64 rounded-2xl bg-white border border-slate-200 animate-pulse" />
               ))}
             </div>
+          ) : loadError ? (
+            <Card className="bg-white border-rose-200 rounded-2xl shadow-sm">
+              <CardContent className="p-8 sm:p-10 text-center space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div className="space-y-1.5 max-w-lg mx-auto">
+                  <h3 className="text-lg font-bold text-slate-950">Unable to load hostels</h3>
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{loadError}</p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                  <Button
+                    type="button"
+                    onClick={() => setRetryNonce((n) => n + 1)}
+                    className="rounded-full bg-[#E8503A] hover:bg-[#D43F2A] text-white text-xs font-semibold px-5 gap-1.5"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Try Again
+                  </Button>
+                  {cityInfo && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => navigate('/hostels')}
+                      className="rounded-full text-xs"
+                    >
+                      View All India Hostels
+                    </Button>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
           ) : hostels.length === 0 ? (
             <Card className="bg-white border-slate-200 rounded-2xl shadow-sm">
               <CardContent className="p-8 sm:p-10 text-center space-y-4">
@@ -518,6 +573,46 @@ export default function HostelsDirectory() {
             </div>
           )}
 
+          {!loading && !loadError && totalPages > 1 && (
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+              <p className="text-xs text-slate-600">
+                Showing {(page - 1) * PAGE_LIMIT + 1}–{Math.min(page * PAGE_LIMIT, totalHostels)} of{' '}
+                {totalHostels} hostels
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1}
+                  onClick={() => {
+                    setPage((p) => Math.max(1, p - 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="h-9 rounded-lg border-slate-200 text-xs gap-1"
+                >
+                  <ChevronLeft className="w-4 h-4" /> Previous
+                </Button>
+                <span className="text-xs font-medium text-slate-700 px-2">
+                  Page {page} of {totalPages}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= totalPages}
+                  onClick={() => {
+                    setPage((p) => Math.min(totalPages, p + 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="h-9 rounded-lg border-slate-200 text-xs gap-1"
+                >
+                  Next <ChevronRight className="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* Active Database Cities + All-India City Coverage Hub */}
           <div className="pt-4 space-y-6 border-t border-slate-200">
             {facets.cities.length > 0 && (
@@ -541,7 +636,7 @@ export default function HostelsDirectory() {
                             navigate(`/hostels/city/${matched.slug}`);
                           } else {
                             setSearchInput(c);
-                            setDebouncedSearch(c);
+                            setPage(1);
                           }
                         }}
                         className="h-8 rounded-full text-xs bg-white border-slate-200 hover:border-slate-400"

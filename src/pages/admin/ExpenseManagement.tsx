@@ -1,5 +1,7 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
-import { Plus, Receipt, Trash2, Calendar, DollarSign, Tag, TrendingDown } from 'lucide-react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import axios from 'axios';
+import { Plus, Trash2, AlertCircle, RefreshCw } from 'lucide-react';
+import { InlineSkeletonList } from '@/components/ui/dashboard-skeleton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -14,6 +16,7 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from '@/components/ui/pagination';
+import { api } from '@/lib/api';
 import { expenseService, type CreateExpensePayload } from '@/services/api/expense.service';
 import { getErrorMessage } from '@/utils/errorHandling';
 import { useHostel } from '@/contexts/HostelContext';
@@ -24,10 +27,13 @@ export default function ExpenseManagement() {
   const { selectedHostel } = useHostel();
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalExpenses, setTotalExpenses] = useState(0);
+  const [serverTotalAmount, setServerTotalAmount] = useState<number | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const [form, setForm] = useState({
     category: 'ELECTRICITY',
@@ -37,30 +43,52 @@ export default function ExpenseManagement() {
     paymentMode: 'UPI',
   });
 
+  useEffect(() => {
+    setPage(1);
+  }, [selectedHostel]);
+
   const fetchExpenses = useCallback(async (targetPage = page) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       setIsLoading(true);
-      const res = await expenseService.getExpenses({ 
-        hostel: selectedHostel,
-        page: targetPage,
-        limit: 20,
+      setLoadError(null);
+      const response = await api.get('/expenses', {
+        params: {
+          hostel: selectedHostel,
+          page: targetPage,
+          limit: 20,
+        },
+        signal: controller.signal,
       });
-      if (res.success && res.data) {
+      if (controller.signal.aborted) return;
+
+      const res = response.data;
+      if (res?.success && res.data) {
         setExpenses(res.data);
-        if (res.totalPages !== undefined) {
-          setTotalPages(res.totalPages || 1);
-          setTotalExpenses(res.total || res.data.length);
-        }
+        setTotalPages(res.totalPages || 1);
+        setTotalExpenses(res.total ?? res.data.length);
+        const authoritativeTotal = res.summary?.totalAmount ?? res.totalAmount;
+        setServerTotalAmount(typeof authoritativeTotal === 'number' ? authoritativeTotal : null);
       }
     } catch (error) {
+      if (axios.isCancel(error) || controller.signal.aborted) return;
       console.error('Failed to load expenses:', error);
+      setLoadError('Failed to load expense records. Please try again.');
     } finally {
-      setIsLoading(false);
+      if (!controller.signal.aborted) {
+        setIsLoading(false);
+      }
     }
   }, [selectedHostel, page]);
 
   useEffect(() => {
     fetchExpenses(page);
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [page, fetchExpenses]);
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -101,9 +129,16 @@ export default function ExpenseManagement() {
     }
   };
 
-  const totalExpense = useMemo(() => {
+  const pageExpenseTotal = useMemo(() => {
     return expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
   }, [expenses]);
+
+  const displayedTotalExpense = serverTotalAmount ?? pageExpenseTotal;
+  const hasServerTotal = serverTotalAmount !== null;
+  const totalCountForLabel = totalExpenses || expenses.length;
+  const averageExpenseTicket = hasServerTotal
+    ? (totalCountForLabel ? Math.round(serverTotalAmount / totalCountForLabel) : 0)
+    : (expenses.length ? Math.round(pageExpenseTotal / expenses.length) : 0);
 
   return (
     <div className="space-y-6">
@@ -123,11 +158,17 @@ export default function ExpenseManagement() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card className="border-border/60">
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-semibold text-muted-foreground uppercase">Total Recorded Expenses</CardTitle>
+            <CardTitle className="text-xs font-semibold text-muted-foreground uppercase">
+              {hasServerTotal || totalPages <= 1 ? 'Total Recorded Expenses' : `Page ${page} Expenses`}
+            </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-destructive">₹{totalExpense.toLocaleString()}</div>
-            <p className="text-xs text-muted-foreground mt-1">{totalExpenses || expenses.length} Records total</p>
+            <div className="text-2xl font-bold text-destructive">₹{displayedTotalExpense.toLocaleString()}</div>
+            <p className="text-xs text-muted-foreground mt-1">
+              {hasServerTotal || totalPages <= 1
+                ? `${totalCountForLabel} Records total`
+                : `Showing ${expenses.length} of ${totalCountForLabel} records`}
+            </p>
           </CardContent>
         </Card>
 
@@ -147,16 +188,39 @@ export default function ExpenseManagement() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-foreground">
-              ₹{expenses.length ? Math.round(totalExpense / expenses.length).toLocaleString() : '0'}
+              ₹{averageExpenseTicket.toLocaleString()}
             </div>
-            <p className="text-xs text-muted-foreground mt-1">Per transaction average</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              {hasServerTotal || totalPages <= 1 ? 'Per transaction average' : 'Average on current page'}
+            </p>
           </CardContent>
         </Card>
       </div>
 
+      {/* Error State */}
+      {loadError && (
+        <Card className="border-destructive/30 bg-destructive/5">
+          <CardContent className="p-4 flex items-center justify-between gap-3 text-xs text-destructive">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{loadError}</span>
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={() => fetchExpenses(page)} className="h-7 px-2.5 text-xs shrink-0 gap-1">
+              <RefreshCw className="w-3 h-3" />
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Expenses Table */}
       <Card className="border-border/60">
         <CardContent className="p-0">
+          {isLoading ? (
+            <div className="p-6">
+              <InlineSkeletonList rows={5} />
+            </div>
+          ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-secondary/40 text-muted-foreground text-xs uppercase border-b border-border/50">
@@ -206,13 +270,14 @@ export default function ExpenseManagement() {
                 ) : (
                   <tr>
                     <td colSpan={6} className="text-center py-8 text-xs text-muted-foreground">
-                      No expense records found. Click "Record New Expense" to create one.
+                      {loadError ? 'Unable to display expense records.' : 'No expense records found. Click "Record New Expense" to create one.'}
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
+          )}
 
           {/* Pagination */}
           {totalPages > 1 && (
@@ -224,21 +289,13 @@ export default function ExpenseManagement() {
                 <PaginationContent>
                   <PaginationItem>
                     <PaginationPrevious
-                      onClick={() => {
-                        const prev = Math.max(1, page - 1);
-                        setPage(prev);
-                        fetchExpenses(prev);
-                      }}
+                      onClick={() => setPage((prev) => Math.max(1, prev - 1))}
                       className={page === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
                     />
                   </PaginationItem>
                   <PaginationItem>
                     <PaginationNext
-                      onClick={() => {
-                        const next = Math.min(totalPages, page + 1);
-                        setPage(next);
-                        fetchExpenses(next);
-                      }}
+                      onClick={() => setPage((prev) => Math.min(totalPages, prev + 1))}
                       className={page === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
                     />
                   </PaginationItem>

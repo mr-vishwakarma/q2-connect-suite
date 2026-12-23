@@ -1,5 +1,6 @@
 import { InlineSkeletonList } from '@/components/ui/dashboard-skeleton';
-import { useCallback, useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
+import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useHostel } from '@/contexts/HostelContext';
@@ -9,12 +10,19 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationNext,
+  PaginationPrevious,
+} from '@/components/ui/pagination';
 import { toast } from 'react-toastify';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import {
   CheckCircle, RotateCcw, MessageSquare, Calendar, User, Search,
-  FileText, Phone, Home, Eye, ListChecks
+  FileText, Phone, Home, Eye, ListChecks, AlertCircle, RefreshCw
 } from 'lucide-react';
 
 interface LeaveRequest {
@@ -65,14 +73,39 @@ export default function LeaveRequests() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [recordsOpen, setRecordsOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalRequests, setTotalRequests] = useState(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedHostel]);
 
   useEffect(() => {
     if (!loading && (!user || !hasStaffAccess)) navigate('/login?role=admin');
   }, [user, hasStaffAccess, loading, navigate]);
 
   const fetchRequests = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
-      const response = await api.get('/mess-requests', { params: { hostel: selectedHostel } });
+      setIsLoading(true);
+      setLoadError(null);
+      const response = await api.get('/mess-requests', {
+        params: {
+          hostel: selectedHostel,
+          page: currentPage,
+          limit: 20,
+        },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+
       if (response.data?.success) {
         const reqs = (response.data.data as MessRequestApiRecord[]).map((r) => ({
           id: r._id,
@@ -94,15 +127,26 @@ export default function LeaveRequests() {
           parentPhone: r.studentId?.parentPhone || null,
         }));
         setRequests(reqs);
+        setTotalPages(response.data.totalPages || 1);
+        setTotalRequests(response.data.total ?? reqs.length);
       }
     } catch (e) {
+      if (axios.isCancel(e) || controller.signal.aborted) return;
       console.error('Error fetching leave requests:', e);
+      setLoadError('Failed to fetch leave requests. Please try again.');
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsLoading(false);
+      }
     }
-  }, [selectedHostel]);
+  }, [selectedHostel, currentPage]);
 
   useEffect(() => {
     if (user && hasStaffAccess) fetchRequests();
-  }, [user, hasStaffAccess, selectedHostel, fetchRequests]);
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [user, hasStaffAccess, fetchRequests]);
 
   const handleUpdateStatus = async (id: string, newStatus: string) => {
     setUpdatingId(id);
@@ -172,15 +216,32 @@ export default function LeaveRequests() {
     );
   }, [requests, search]);
 
-  if (loading) {
+  const { pendingCount, approvedCount, returnedCount } = useMemo(() => ({
+    pendingCount: requests.filter(r => r.status === 'pending').length,
+    approvedCount: requests.filter(r => r.status === 'approved').length,
+    returnedCount: requests.filter(r => r.status === 'returned').length,
+  }), [requests]);
+
+  if (loading || isLoading) {
     return (
       <div className="py-8"><InlineSkeletonList rows={5} /></div>
     );
   }
 
-  const pendingCount = requests.filter(r => r.status === 'pending').length;
-  const approvedCount = requests.filter(r => r.status === 'approved').length;
-  const returnedCount = requests.filter(r => r.status === 'returned').length;
+  if (loadError) {
+    return (
+      <Card className="border-destructive/30 bg-destructive/5">
+        <CardContent className="py-12 flex flex-col items-center justify-center gap-3 text-center">
+          <AlertCircle className="w-10 h-10 text-destructive" />
+          <p className="text-sm text-destructive">{loadError}</p>
+          <Button type="button" variant="outline" size="sm" onClick={fetchRequests} className="gap-1.5">
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -206,19 +267,25 @@ export default function LeaveRequests() {
           <Card className="bg-card border-border">
             <CardContent className="p-2 sm:p-4 text-center">
               <p className="text-xl sm:text-3xl font-bold text-yellow-400">{pendingCount}</p>
-              <p className="text-muted-foreground text-xs sm:text-sm mt-1">Pending</p>
+              <p className="text-muted-foreground text-xs sm:text-sm mt-1">
+                {totalPages > 1 ? 'Pending (Page)' : 'Pending'}
+              </p>
             </CardContent>
           </Card>
           <Card className="bg-card border-border">
             <CardContent className="p-2 sm:p-4 text-center">
               <p className="text-xl sm:text-3xl font-bold text-green-400">{approvedCount}</p>
-              <p className="text-muted-foreground text-xs sm:text-sm mt-1">Approved</p>
+              <p className="text-muted-foreground text-xs sm:text-sm mt-1">
+                {totalPages > 1 ? 'Approved (Page)' : 'Approved'}
+              </p>
             </CardContent>
           </Card>
           <Card className="bg-card border-border">
             <CardContent className="p-2 sm:p-4 text-center">
               <p className="text-xl sm:text-3xl font-bold text-blue-400">{returnedCount}</p>
-              <p className="text-muted-foreground text-xs sm:text-sm mt-1">Returned</p>
+              <p className="text-muted-foreground text-xs sm:text-sm mt-1">
+                {totalPages > 1 ? 'Returned (Page)' : 'Returned'}
+              </p>
             </CardContent>
           </Card>
         </div>
@@ -341,6 +408,30 @@ export default function LeaveRequests() {
                 </CardContent>
               </Card>
             ))}
+          </div>
+        )}
+
+        {totalPages > 1 && (
+          <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">
+              Page {currentPage} of {totalPages} ({totalRequests} Total)
+            </span>
+            <Pagination className="w-auto mx-0">
+              <PaginationContent>
+                <PaginationItem>
+                  <PaginationPrevious
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className={currentPage === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
+                  />
+                </PaginationItem>
+                <PaginationItem>
+                  <PaginationNext
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className={currentPage === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
+                  />
+                </PaginationItem>
+              </PaginationContent>
+            </Pagination>
           </div>
         )}
 

@@ -221,16 +221,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           hasExplicitFeatures,
         });
 
-        // Connect Socket.io client
-        try {
-          const socket = getSocket();
-          socket.connect();
-          if (userData.role === 'student' && student) {
-            socket.emit('join:hostel', student.hostel);
-          }
-        } catch (socketErr) {
-          console.warn('Socket connection failed, offline capability active:', socketErr);
-        }
+        // Connect Socket.io client lazily so landing routes never preload vendor-socket
+        void getSocket()
+          .then((socket) => {
+            socket.connect();
+            if (userData.role === 'student' && student) {
+              socket.emit('join:hostel', student.hostel);
+            }
+          })
+          .catch((socketErr) => {
+            console.warn('Socket connection failed, offline capability active:', socketErr);
+          });
       }
     } catch (err) {
       console.error('Error fetching profile:', err);
@@ -398,16 +399,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       hasExplicitFeatures,
     });
 
-    // Connect Socket
-    try {
-      const socket = getSocket();
-      socket.connect();
-      if (userData.role === 'student' && student?.hostel) {
-        socket.emit('join:hostel', student.hostel);
-      }
-    } catch (socketErr) {
-      console.warn('Socket connection failed:', socketErr);
-    }
+    // Connect Socket lazily
+    void getSocket()
+      .then((socket) => {
+        socket.connect();
+        if (userData.role === 'student' && student?.hostel) {
+          socket.emit('join:hostel', student.hostel);
+        }
+      })
+      .catch((socketErr) => {
+        console.warn('Socket connection failed:', socketErr);
+      });
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('auth:login_success'));

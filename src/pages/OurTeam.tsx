@@ -14,7 +14,7 @@ const teamMembers = [
   {
     name: 'Mr. Karan',
     role: 'Web App Developer',
-    description: 'Developed Adda Mess Management System & Hosteliq Platform',
+    description: 'Lead Developer of the Hosteliq Management Platform',
   },
   {
     name: 'Deepak Kumar Giri',
@@ -95,16 +95,6 @@ export default function OurTeam() {
                   <p className="text-muted-foreground text-sm leading-relaxed">
                     {member.description}
                   </p>
-
-                  {/* View Profile Button */}
-                  <motion.button
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    className="mt-4 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium transition-all hover:bg-primary/90"
-                    style={{ boxShadow: '0 0 20px hsl(0 100% 50% / 0.3)' }}
-                  >
-                    View Profile
-                  </motion.button>
                 </div>
               </motion.div>
             ))}

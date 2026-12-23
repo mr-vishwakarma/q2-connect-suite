@@ -1,6 +1,8 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import axios from 'axios';
 import { InlineSkeletonList } from '@/components/ui/dashboard-skeleton';
 import { useHostel } from '@/contexts/HostelContext';
+import { api } from '@/lib/api';
 import { roomService, studentService } from '@/services/api';
 import type { Room as ApiRoom, StudentApiRecord } from '@/types';
 import { getErrorMessage } from '@/utils/errorHandling';
@@ -32,7 +34,7 @@ import {
   PaginationPrevious,
 } from "@/components/ui/pagination";
 import { toast } from 'react-toastify';
-import { Home, Users, Plus, Edit2, Trash2, UserPlus } from 'lucide-react';
+import { Home, Users, Plus, Edit2, Trash2, UserPlus, AlertCircle, RefreshCw } from 'lucide-react';
 
 interface Room {
   id: string;
@@ -55,6 +57,7 @@ export default function RoomManagement() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [showAssignDialog, setShowAssignDialog] = useState(false);
   const [showEditDialog, setShowEditDialog] = useState(false);
@@ -66,11 +69,29 @@ export default function RoomManagement() {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalRooms, setTotalRooms] = useState(0);
+  const roomsAbortRef = useRef<AbortController | null>(null);
+  const studentsAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedHostel]);
 
   const fetchRooms = useCallback(async () => {
+    roomsAbortRef.current?.abort();
+    const controller = new AbortController();
+    roomsAbortRef.current = controller;
+
     try {
-      const response = await roomService.getRooms({ hostel: selectedHostel });
-      if (response.success && response.data) {
+      setLoading(true);
+      setLoadError(null);
+      const res = await api.get('/rooms', {
+        params: { hostel: selectedHostel, page: currentPage, limit: 20 },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+
+      const response = res.data;
+      if (response?.success && response.data) {
         const mapped = response.data.map((r: ApiRoom) => ({
           id: r._id || r.id || '',
           room_number: r.roomNumber,
@@ -79,16 +100,33 @@ export default function RoomManagement() {
           status: r.status,
         }));
         setRooms(mapped);
+        setTotalPages(response.totalPages || 1);
+        setTotalRooms(response.total ?? mapped.length);
       }
     } catch (err) {
+      if (axios.isCancel(err) || controller.signal.aborted) return;
       console.error('Error fetching rooms:', err);
+      setLoadError('Failed to load rooms. Please try again.');
       toast.error('Failed to load rooms');
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  }, [selectedHostel]);
+  }, [selectedHostel, currentPage]);
 
   const fetchStudents = useCallback(async () => {
+    studentsAbortRef.current?.abort();
+    const controller = new AbortController();
+    studentsAbortRef.current = controller;
+
     try {
-      const response = await studentService.getStudents({ hostel: selectedHostel, limit: 100 });
+      const response = await studentService.getStudents(
+        { hostel: selectedHostel, limit: 100 },
+        { signal: controller.signal }
+      );
+      if (controller.signal.aborted) return;
+
       if (response.success && response.data) {
         const studentList = Array.isArray(response.data) ? response.data : response.data.students || [];
         const mapped = (studentList as Array<StudentApiRecord & { room_no?: string | null }>).map((s) => ({
@@ -100,22 +138,24 @@ export default function RoomManagement() {
         setStudents(mapped);
       }
     } catch (err) {
+      if (axios.isCancel(err) || controller.signal.aborted) return;
       console.error('Error fetching students:', err);
     }
   }, [selectedHostel]);
 
-  const loadData = useCallback(async () => {
-    try {
-      setLoading(true);
-      await Promise.all([fetchRooms(), fetchStudents()]);
-    } finally {
-      setLoading(false);
-    }
-  }, [fetchRooms, fetchStudents]);
+  useEffect(() => {
+    fetchRooms();
+    return () => {
+      roomsAbortRef.current?.abort();
+    };
+  }, [fetchRooms]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    fetchStudents();
+    return () => {
+      studentsAbortRef.current?.abort();
+    };
+  }, [fetchStudents]);
 
   const handleAddRoom = async () => {
     if (!newRoom.room_number) {
@@ -229,7 +269,7 @@ export default function RoomManagement() {
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm text-muted-foreground truncate">Total Rooms</p>
-                  <p className="text-lg sm:text-2xl font-bold text-foreground">{rooms.length}</p>
+                  <p className="text-lg sm:text-2xl font-bold text-foreground">{totalRooms || rooms.length}</p>
                 </div>
               </div>
             </CardContent>
@@ -289,7 +329,16 @@ export default function RoomManagement() {
             <CardTitle className="text-foreground">Room List</CardTitle>
           </CardHeader>
           <CardContent>
-            {loading ? (
+            {loadError ? (
+              <div className="py-8 flex flex-col items-center justify-center gap-3 text-center">
+                <AlertCircle className="w-8 h-8 text-destructive" />
+                <p className="text-sm text-destructive">{loadError}</p>
+                <Button type="button" variant="outline" size="sm" onClick={fetchRooms} className="gap-1.5">
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Retry
+                </Button>
+              </div>
+            ) : loading ? (
               <div className="py-8">
                 <InlineSkeletonList rows={5} />
               </div>

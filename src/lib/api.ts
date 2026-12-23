@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { io, Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import { notifyApiError } from '@/utils/errorHandling';
 import {
   resolveApiBaseUrl,
@@ -152,8 +152,10 @@ api.interceptors.response.use(
   }
 );
 
-// Socket.io helper with dynamic auth callback, tab visibility reconnect, and clean teardown
+// Socket.io helper loaded dynamically on demand so landing routes do not preload vendor-socket
 let socket: Socket | null = null;
+let socketInitPromise: Promise<Socket> | null = null;
+let socketGeneration = 0;
 let visibilityListenerAttached = false;
 
 const handleVisibilityChange = () => {
@@ -163,32 +165,51 @@ const handleVisibilityChange = () => {
   }
 };
 
-export const getSocket = (): Socket => {
+export const getSocket = async (): Promise<Socket> => {
   if (socket) {
     return socket;
   }
 
-  socket = io(SOCKET_URL, {
-    auth: (cb) => cb({ token: getAccessToken() }),
-    transports: ['websocket', 'polling'],
-    autoConnect: false,
-    reconnection: true,
-    reconnectionAttempts: 10,
-    reconnectionDelay: 1000,
-    reconnectionDelayMax: 5000,
-    timeout: 15000,
-  });
-
-  // Single tab visibility listener to manage socket reconnection without duplicate listeners
-  if (!visibilityListenerAttached && typeof document !== 'undefined') {
-    visibilityListenerAttached = true;
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+  if (socketInitPromise) {
+    return socketInitPromise;
   }
 
-  return socket;
+  const gen = socketGeneration;
+  socketInitPromise = import('socket.io-client')
+    .then(({ io }) => {
+      const instance = io(SOCKET_URL, {
+        auth: (cb) => cb({ token: getAccessToken() }),
+        transports: ['websocket', 'polling'],
+        autoConnect: false,
+        reconnection: true,
+        reconnectionAttempts: 10,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
+        timeout: 15000,
+      });
+
+      // Only cache the instance if disconnectSocket() wasn't called while loading
+      if (gen === socketGeneration) {
+        socket = instance;
+        if (!visibilityListenerAttached && typeof document !== 'undefined') {
+          visibilityListenerAttached = true;
+          document.addEventListener('visibilitychange', handleVisibilityChange);
+        }
+      }
+      return instance;
+    })
+    .finally(() => {
+      if (gen === socketGeneration) {
+        socketInitPromise = null;
+      }
+    });
+
+  return socketInitPromise;
 };
 
 export const disconnectSocket = () => {
+  socketGeneration += 1;
+  socketInitPromise = null;
   if (visibilityListenerAttached && typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     visibilityListenerAttached = false;

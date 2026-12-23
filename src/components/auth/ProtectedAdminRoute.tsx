@@ -1,6 +1,17 @@
 import { ReactNode, useEffect } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
+
+function RouteAuthLoader() {
+  return (
+    <div className="flex h-screen w-full items-center justify-center bg-background">
+      <div className="flex flex-col items-center gap-3">
+        <div className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
+        <div className="h-2 w-24 rounded-full bg-muted animate-pulse" />
+      </div>
+    </div>
+  );
+}
 
 interface ProtectedAdminRouteProps {
   children: ReactNode;
@@ -27,9 +38,9 @@ export function ProtectedAdminRoute({ children }: ProtectedAdminRouteProps) {
     }
   }, [user, isAllowedAdminPortalUser, isUserSuperAdmin, loading, navigate]);
 
-  if (loading) return null;
+  if (loading) return <RouteAuthLoader />;
 
-  if (!user || !isAllowedAdminPortalUser) return null;
+  if (!user || !isAllowedAdminPortalUser) return <RouteAuthLoader />;
 
   return <>{children}</>;
 }
@@ -50,7 +61,8 @@ export function AdminOnlyRoute({ children }: AdminOnlyRouteProps) {
     }
   }, [user, isAllowedFullAdmin, loading, navigate]);
 
-  if (loading || !user || !isAllowedFullAdmin) return null;
+  if (loading) return <RouteAuthLoader />;
+  if (!user || !isAllowedFullAdmin) return null;
 
   return <>{children}</>;
 }

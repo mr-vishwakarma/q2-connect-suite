@@ -1,5 +1,4 @@
 import { Suspense, lazy } from 'react';
-import { Toaster } from "@/components/ui/toaster";
 import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -10,18 +9,33 @@ import { useAuth } from "@/hooks/useAuth";
 import { useHostel } from "@/contexts/HostelContext";
 import { AuthProvider } from "@/contexts/AuthProvider";
 import { HostelProvider } from "@/contexts/HostelProvider";
-import { ProtectedAdminRoute, AdminOnlyRoute } from "@/components/auth/ProtectedAdminRoute";
-import { AdminLayout } from "@/components/admin/AdminLayout";
 import ScrollToTop from "@/components/ScrollToTop";
 import { GlobalErrorBoundary } from "@/components/common/GlobalErrorBoundary";
 import { PageErrorBoundary } from "@/components/common/PageErrorBoundary";
 import { OfflineBanner } from "@/components/common/OfflineBanner";
+import { SeoHead } from "@/components/seo/SeoHead";
+import Index from "./pages/Index";
+
+const RouteLoadingFallback = () => (
+  <div className="flex h-screen w-full items-center justify-center bg-background">
+    <div className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
+  </div>
+);
 
 function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
   const { user, isSuperAdmin, isAdmin, isWarden, loading, policyStatus } = useAuth();
   const location = useLocation();
 
-  if (loading) return null;
+  if (loading) {
+    return (
+      <div className="flex min-h-screen w-full items-center justify-center bg-background">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
+          <div className="h-2 w-24 rounded-full bg-muted animate-pulse" />
+        </div>
+      </div>
+    );
+  }
 
   if (user && location.pathname === '/login' && location.search.includes('role=')) {
     return <>{children}</>;
@@ -42,20 +56,37 @@ function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
 
   return <>{children}</>;
 }
-import Index from "./pages/Index";
+
+const ProtectedAdminRoute = lazy(() =>
+  import("@/components/auth/ProtectedAdminRoute").then((m) => ({ default: m.ProtectedAdminRoute }))
+);
+const AdminOnlyRoute = lazy(() =>
+  import("@/components/auth/ProtectedAdminRoute").then((m) => ({ default: m.AdminOnlyRoute }))
+);
+const ProtectedStudentRoute = lazy(() =>
+  import("@/components/auth/ProtectedStudentRoute").then((m) => ({ default: m.ProtectedStudentRoute }))
+);
+const ProtectedSuperAdminRoute = lazy(() =>
+  import("@/components/auth/ProtectedSuperAdminRoute").then((m) => ({ default: m.ProtectedSuperAdminRoute }))
+);
+const AdminLayout = lazy(() =>
+  import("@/components/admin/AdminLayout").then((m) => ({ default: m.AdminLayout }))
+);
+const SuperAdminLayout = lazy(() =>
+  import("@/components/super-admin/SuperAdminLayout").then((m) => ({ default: m.SuperAdminLayout }))
+);
+
 const About = lazy(() => import("./pages/About"));
 const Contact = lazy(() => import("./pages/Contact"));
 const ConnectWithUs = lazy(() => import("./pages/ConnectWithUs"));
 const Login = lazy(() => import("./pages/Login"));
-const Signup = lazy(() => import("./pages/Signup"));
-const RegisterAdmin = lazy(() => import("./pages/RegisterAdmin"));
 const Unauthorized = lazy(() => import("./pages/Unauthorized"));
 const OurTeam = lazy(() => import("./pages/OurTeam"));
 const HostelsDirectory = lazy(() => import("./pages/HostelsDirectory"));
 const HostelPublicDetail = lazy(() => import("./pages/HostelPublicDetail"));
 const HostelManagementSystem = lazy(() => import("./pages/HostelManagementSystem"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
-const ForgotPassword = lazy(() => import("./pages/ForgotPassword.tsx"));
+const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const OAuthCallback = lazy(() => import("./pages/OAuthCallback"));
 const PolicyAcceptanceGate = lazy(() => import("./pages/student/PolicyAcceptanceGate"));
 const StudentDashboard = lazy(() => import("./pages/student/StudentDashboard"));
@@ -143,11 +174,6 @@ const superAdminTitles: Record<string, string> = {
   "/super-admin/settings": "Platform Settings",
 };
 
-import { ProtectedStudentRoute } from "@/components/auth/ProtectedStudentRoute";
-import { ProtectedSuperAdminRoute } from "@/components/auth/ProtectedSuperAdminRoute";
-import { SuperAdminLayout } from "@/components/super-admin/SuperAdminLayout";
-import { SeoHead } from "@/components/seo/SeoHead";
-
 function StudentShell() {
   const location = useLocation();
   return (
@@ -220,15 +246,10 @@ const App = () => (
       <AuthProvider>
         <HostelProvider>
           <OfflineBanner />
-          <Toaster />
           <ToastContainer position="top-right" autoClose={3000} theme="dark" />
           <BrowserRouter>
             <ScrollToTop />
-            <Suspense fallback={
-              <div className="flex h-screen w-full items-center justify-center bg-background">
-                <div className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
-              </div>
-            }>
+            <Suspense fallback={<RouteLoadingFallback />}>
             <Routes>
               <Route path="/" element={<PublicOnlyRoute><Index /></PublicOnlyRoute>} />
               <Route path="/hostels" element={<HostelsDirectory />} />

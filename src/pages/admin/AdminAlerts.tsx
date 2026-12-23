@@ -1,14 +1,22 @@
 import { InlineSkeletonList } from '@/components/ui/dashboard-skeleton';
-import { useCallback, useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useState, useRef, useMemo } from 'react';
+import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useAuth } from '@/hooks/useAuth';
 import { useHostel } from '@/contexts/HostelContext';
 import { api } from '@/lib/api';
-import { AlertTriangle, Download } from 'lucide-react';
+import { AlertTriangle, Download, AlertCircle, RefreshCw, ExternalLink } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Table,
   TableBody,
@@ -35,7 +43,7 @@ interface AlertStudent {
   feeStatus: 'paid' | 'unpaid';
 }
 
-import { studentService } from '@/services/api'; import type { StudentApiRecord } from '@/types';
+import type { StudentApiRecord } from '@/types';
 
 function formatValidDate(student: { valid_date?: string | null; start_date?: string | null }, dateFormat: string = 'dd-MM-yy'): string {
   if (student.valid_date) {
@@ -67,21 +75,28 @@ export default function AdminAlerts() {
   const navigate = useNavigate();
   const [alertStudents, setAlertStudents] = useState<AlertStudent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const reminderTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
-
-  useEffect(() => {
-    return () => {
-      reminderTimersRef.current.forEach((t) => clearTimeout(t));
-      reminderTimersRef.current = [];
-    };
-  }, []);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reminderQueue, setReminderQueue] = useState<AlertStudent[]>([]);
+  const [showReminderDialog, setShowReminderDialog] = useState(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const fetchAlertStudents = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       setIsLoading(true);
+      setLoadError(null);
 
-      const response = await studentService.getAlerts({ hostel: selectedHostel });
-      const students = response.success && Array.isArray(response.data) ? response.data : [];
+      const res = await api.get('/students/alerts', {
+        params: { hostel: selectedHostel },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+
+      const response = res.data;
+      const students = response?.success && Array.isArray(response.data) ? response.data : [];
 
       if (!students || students.length === 0) {
         setAlertStudents([]);
@@ -202,10 +217,14 @@ export default function AdminAlerts() {
 
       setAlertStudents(alerts);
     } catch (error) {
+      if (axios.isCancel(error) || controller.signal.aborted) return;
       console.error('Error fetching alert students:', error);
+      setLoadError('Failed to load alerts. Please try again.');
       setAlertStudents([]);
     } finally {
-      setIsLoading(false);
+      if (!controller.signal.aborted) {
+        setIsLoading(false);
+      }
     }
   }, [selectedHostel]);
 
@@ -213,21 +232,31 @@ export default function AdminAlerts() {
     if (user && hasStaffAccess) {
       fetchAlertStudents();
     }
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [user, hasStaffAccess, selectedHostel, fetchAlertStudents]);
 
   const [filterType, setFilterType] = useState<'all' | 'unpaid' | 'critical' | 'warning'>('all');
 
-  const handleWhatsAppReminder = (student: AlertStudent) => {
-    if (!student.phone) {
-      toast.error('No phone number registered for this resident');
-      return;
-    }
+  const buildWhatsAppUrl = (student: AlertStudent): string | null => {
+    if (!student.phone) return null;
     const cleanPhone = student.phone.replace(/[^0-9]/g, '');
+    if (!cleanPhone) return null;
     const phoneWithCountry = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
     const msg = encodeURIComponent(
       `Hello ${student.name}, this is a gentle reminder from Hosteliq management. Your monthly hostel fee of ₹${student.fees || ''} for Room ${student.room_no || ''} is currently ${student.status === 'expired' ? `overdue by ${student.daysOverdue} days` : `due soon on ${formatValidDate(student, 'dd MMM yyyy')}`}. Please clear your dues or contact the hostel office. Thank you!`
     );
-    window.open(`https://api.whatsapp.com/send?phone=${phoneWithCountry}&text=${msg}`, '_blank');
+    return `https://api.whatsapp.com/send?phone=${phoneWithCountry}&text=${msg}`;
+  };
+
+  const handleWhatsAppReminder = (student: AlertStudent) => {
+    const url = buildWhatsAppUrl(student);
+    if (!url) {
+      toast.error('No phone number registered for this resident');
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const handleBulkWhatsApp = () => {
@@ -236,21 +265,21 @@ export default function AdminAlerts() {
       toast.info('No overdue residents with phone numbers found');
       return;
     }
-    toast.success(`Broadcasting reminders to ${overdueWithPhones.length} residents...`);
-    reminderTimersRef.current.forEach((t) => clearTimeout(t));
-    reminderTimersRef.current = [];
-    overdueWithPhones.slice(0, 3).forEach((s, idx) => {
-      const timer = setTimeout(() => handleWhatsAppReminder(s), idx * 1000);
-      reminderTimersRef.current.push(timer);
-    });
+    if (overdueWithPhones.length === 1) {
+      handleWhatsAppReminder(overdueWithPhones[0]);
+      return;
+    }
+    setReminderQueue(overdueWithPhones);
+    setShowReminderDialog(true);
+    toast.info(`Browsers block automatic multiple popups. Use the links below to message ${overdueWithPhones.length} overdue residents.`);
   };
 
-  const filteredAlertStudents = alertStudents.filter((s) => {
+  const filteredAlertStudents = useMemo(() => alertStudents.filter((s) => {
     if (filterType === 'unpaid') return s.status === 'expired' && s.feeStatus === 'unpaid';
     if (filterType === 'critical') return s.status === 'critical';
     if (filterType === 'warning') return s.status === 'warning';
     return true;
-  });
+  }), [alertStudents, filterType]);
 
   const exportData = () => {
     const csvContent = [
@@ -298,16 +327,33 @@ export default function AdminAlerts() {
     return <Badge variant="destructive" className="text-xs">Unpaid</Badge>;
   };
 
+  const { expiredUnpaidCount, expiredCount, criticalCount, warningCount } = useMemo(() => ({
+    expiredUnpaidCount: alertStudents.filter(s => s.status === 'expired' && s.feeStatus === 'unpaid').length,
+    expiredCount: alertStudents.filter(s => s.status === 'expired').length,
+    criticalCount: alertStudents.filter(s => s.status === 'critical').length,
+    warningCount: alertStudents.filter(s => s.status === 'warning').length,
+  }), [alertStudents]);
+
   if (isLoading) {
     return (
       <div className="py-8"><InlineSkeletonList rows={5} /></div>
     );
   }
 
-  const expiredUnpaidCount = alertStudents.filter(s => s.status === 'expired' && s.feeStatus === 'unpaid').length;
-  const expiredCount = alertStudents.filter(s => s.status === 'expired').length;
-  const criticalCount = alertStudents.filter(s => s.status === 'critical').length;
-  const warningCount = alertStudents.filter(s => s.status === 'warning').length;
+  if (loadError) {
+    return (
+      <Card className="border-destructive/30 bg-destructive/5">
+        <CardContent className="py-12 flex flex-col items-center justify-center gap-3 text-center">
+          <AlertCircle className="w-10 h-10 text-destructive" />
+          <p className="text-sm text-destructive">{loadError}</p>
+          <Button type="button" variant="outline" size="sm" onClick={fetchAlertStudents} className="gap-1.5">
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -539,6 +585,44 @@ export default function AdminAlerts() {
           </div>
         </div>
       </div>
+
+      {/* User-initiated Overdue WhatsApp Reminder Links Dialog */}
+      <Dialog open={showReminderDialog} onOpenChange={setShowReminderDialog}>
+        <DialogContent className="max-w-lg max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Send Overdue WhatsApp Reminders</DialogTitle>
+            <DialogDescription className="text-xs">
+              Browsers block multiple automatic popups. Click each resident below to open their pre-filled WhatsApp reminder in a new tab.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 pt-2">
+            {reminderQueue.map((student) => {
+              const url = buildWhatsAppUrl(student);
+              if (!url) return null;
+              return (
+                <div
+                  key={student.id}
+                  className="flex items-center justify-between gap-3 p-3 rounded-lg border border-border bg-secondary/30"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-foreground truncate">{student.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      Room {student.room_no || 'N/A'} • {student.phone}
+                      {student.fees ? ` • ₹${student.fees.toLocaleString('en-IN')}` : ''}
+                    </p>
+                  </div>
+                  <Button asChild size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs shrink-0 gap-1">
+                    <a href={url} target="_blank" rel="noopener noreferrer">
+                      <span>Send</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

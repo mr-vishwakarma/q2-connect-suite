@@ -21,7 +21,7 @@ export const StudentIDCard = forwardRef<HTMLDivElement, StudentIDCardProps>(({
   email,
   username,
   roomNo,
-  hostel = 'Q2',
+  hostel = '',
   fees,
   startDate,
   profilePhoto,
@@ -43,8 +43,10 @@ export const StudentIDCard = forwardRef<HTMLDivElement, StudentIDCardProps>(({
   const numericFees = typeof fees === 'string' ? parseFloat(fees) || 0 : fees || 0;
   const formattedFees = `₹${numericFees.toLocaleString('en-IN')}`;
 
-  // Default barcode code
-  const code = studentCode || `${(hostel || 'Q2').toUpperCase().replace(/[^A-Z0-9]/g, '')}S${new Date().getFullYear()}${String(username || '001').slice(-3).padStart(3, '0').toUpperCase()}`;
+  // Normalize hostel header label and default barcode code
+  const normalizedHostel = (hostel || '').trim();
+  const hostelHeaderLabel = normalizedHostel ? `${normalizedHostel.toUpperCase()} HOSTEL` : 'HOSTELIQ';
+  const code = studentCode || `${(normalizedHostel || 'HIQ').toUpperCase().replace(/[^A-Z0-9]/g, '')}S${new Date().getFullYear()}${String(username || '001').slice(-3).padStart(3, '0').toUpperCase()}`;
 
   // Barcode lines pattern (repeating realistic varying line widths)
   const barcodePattern = [2, 1, 3, 1, 2, 4, 1, 2, 3, 1, 1, 3, 2, 1, 4, 1, 2, 1, 3, 2, 1, 1, 4, 2, 1, 3, 1, 2, 4, 1, 2, 3, 1, 2];
@@ -87,7 +89,7 @@ export const StudentIDCard = forwardRef<HTMLDivElement, StudentIDCardProps>(({
           </div>
           <div>
             <h4 className="text-sm font-bold tracking-wider text-white uppercase leading-tight">
-              {(hostel || 'Q2').toUpperCase()} HOSTEL
+              {hostelHeaderLabel}
             </h4>
             <p className="text-[10px] text-zinc-400 font-medium tracking-wide">
               A Better Stay, A Brighter Tomorrow

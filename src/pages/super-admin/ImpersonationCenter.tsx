@@ -1,25 +1,63 @@
-import { useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import {
   UserCheck,
   Shield,
   AlertTriangle,
   CheckCircle2,
+  RefreshCw,
+  Search,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { superAdminService } from '@/services/api/superAdmin.service';
 import { Organization, SaasUserListItem } from '@/types';
+import { useDebounce } from '@/hooks/useDebounce';
 import { toast } from 'react-toastify';
 import { useNavigate } from 'react-router-dom';
 import { getErrorMessage } from '@/utils/errorHandling';
 import { getAccessToken, getFallbackRefreshToken, setAuthTokens } from '@/lib/authTokenStore';
 import { AuthContext } from '@/contexts/authContextInstance';
 
+type ImpersonationUserItem = SaasUserListItem & {
+  activeOrganizationId?: { _id?: string } | string | null;
+  memberships?: Array<{ organizationId?: string | { _id?: string } }>;
+};
+
+function isAbortError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const err = error as { name?: string; code?: string };
+  return err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED';
+}
+
+function userBelongsToOrg(user: ImpersonationUserItem, orgId: string): boolean {
+  if (user.organization?._id) {
+    return user.organization._id === orgId;
+  }
+  const activeOrgId =
+    typeof user.activeOrganizationId === 'string'
+      ? user.activeOrganizationId
+      : user.activeOrganizationId?._id;
+  if (activeOrgId) {
+    return String(activeOrgId) === orgId;
+  }
+  if (Array.isArray(user.memberships) && user.memberships.length > 0) {
+    return user.memberships.some((m) => {
+      const mOrgId = typeof m.organizationId === 'string' ? m.organizationId : m.organizationId?._id;
+      return String(mOrgId) === orgId;
+    });
+  }
+  return true;
+}
+
 export default function ImpersonationCenter() {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
+  const [orgsError, setOrgsError] = useState<string | null>(null);
   const [selectedOrgId, setSelectedOrgId] = useState('');
+  const [userSearch, setUserSearch] = useState('');
+  const debouncedUserSearch = useDebounce(userSearch, 300);
   const [orgUsers, setOrgUsers] = useState<SaasUserListItem[]>([]);
+  const [usersError, setUsersError] = useState<string | null>(null);
   const [selectedUserId, setSelectedUserId] = useState('');
   const [reason, setReason] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -27,52 +65,84 @@ export default function ImpersonationCenter() {
   const navigate = useNavigate();
   const auth = useContext(AuthContext);
 
-  useEffect(() => {
-    fetchOrganizations();
-  }, []);
-
-  useEffect(() => {
-    if (selectedOrgId) {
-      fetchUsersForOrg(selectedOrgId);
-    } else {
-      setOrgUsers([]);
-      setSelectedUserId('');
-    }
-  }, [selectedOrgId]);
-
-  const fetchOrganizations = async () => {
+  const fetchOrganizations = useCallback(async (signal?: AbortSignal) => {
     try {
+      setOrgsError(null);
       const res = await superAdminService.getOrganizations();
+      if (signal?.aborted) return;
       if (res.success && res.data) {
         const orgList = Array.isArray(res.data) ? res.data : res.data.organizations || [];
         setOrganizations(orgList);
       }
     } catch (error) {
+      if (isAbortError(error) || signal?.aborted) return;
       console.error('Failed to load organizations:', error);
+      setOrgsError(getErrorMessage(error, 'Failed to load organizations.'));
     }
-  };
+  }, []);
 
-  const fetchUsersForOrg = async (orgId: string) => {
-    try {
-      setIsUsersLoading(true);
-      const res = await superAdminService.getUsers({ limit: 50 });
-      if (res.success && res.data) {
-        const filtered = (res.data.users || []).filter(
-          (u) => u.organization?._id === orgId && u.role !== 'SUPER_ADMIN'
-        );
-        setOrgUsers(filtered);
-        if (filtered.length > 0) {
-          setSelectedUserId(filtered[0]._id);
-        } else {
-          setSelectedUserId('');
+  const fetchUsersForOrg = useCallback(
+    async (orgId: string, search: string, signal?: AbortSignal) => {
+      try {
+        setIsUsersLoading(true);
+        setUsersError(null);
+        const params: Parameters<typeof superAdminService.getUsers>[0] & {
+          organizationId?: string;
+        } = {
+          organizationId: orgId,
+          limit: 50,
+          ...(search.trim() ? { search: search.trim() } : {}),
+        };
+        const res = await superAdminService.getUsers(params, { signal });
+        if (signal?.aborted) return;
+        if (res.success && res.data) {
+          const filtered = (res.data.users || []).filter(
+            (u) =>
+              u.role !== 'SUPER_ADMIN' &&
+              userBelongsToOrg(u as ImpersonationUserItem, orgId)
+          );
+          setOrgUsers(filtered);
+          if (filtered.length > 0) {
+            setSelectedUserId((prev) =>
+              filtered.some((u) => u._id === prev) ? prev : filtered[0]._id
+            );
+          } else {
+            setSelectedUserId('');
+          }
+        }
+      } catch (error) {
+        if (isAbortError(error) || signal?.aborted) return;
+        console.error('Failed to load users for organization:', error);
+        setOrgUsers([]);
+        setSelectedUserId('');
+        setUsersError(getErrorMessage(error, 'Failed to load tenant users.'));
+      } finally {
+        if (!signal?.aborted) {
+          setIsUsersLoading(false);
         }
       }
-    } catch (error) {
-      console.error('Failed to load users for organization:', error);
-    } finally {
-      setIsUsersLoading(false);
+    },
+    []
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchOrganizations(controller.signal);
+    return () => controller.abort();
+  }, [fetchOrganizations]);
+
+  useEffect(() => {
+    if (!selectedOrgId) {
+      setOrgUsers([]);
+      setSelectedUserId('');
+      setUsersError(null);
+      setUserSearch('');
+      return;
     }
-  };
+    const controller = new AbortController();
+    void fetchUsersForOrg(selectedOrgId, debouncedUserSearch, controller.signal);
+    return () => controller.abort();
+  }, [selectedOrgId, debouncedUserSearch, fetchUsersForOrg]);
 
   const handleStartImpersonation = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,6 +249,20 @@ export default function ImpersonationCenter() {
                     </option>
                   ))}
                 </select>
+                {orgsError && (
+                  <div className="flex items-center justify-between gap-2 text-xs text-destructive pt-1">
+                    <span>{orgsError}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs"
+                      onClick={() => fetchOrganizations()}
+                    >
+                      <RefreshCw className="w-3 h-3 mr-1" /> Retry
+                    </Button>
+                  </div>
+                )}
               </div>
 
               {/* Step 2: Select User */}
@@ -186,6 +270,17 @@ export default function ImpersonationCenter() {
                 <label className="text-xs font-semibold uppercase text-muted-foreground">
                   2. Target User / Administrator
                 </label>
+                {selectedOrgId && (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      placeholder="Filter tenant users by name, email, or username..."
+                      value={userSearch}
+                      onChange={(e) => setUserSearch(e.target.value)}
+                      className="pl-8 h-9 text-xs bg-secondary"
+                    />
+                  </div>
+                )}
                 <select
                   value={selectedUserId}
                   onChange={(e) => setSelectedUserId(e.target.value)}
@@ -205,6 +300,20 @@ export default function ImpersonationCenter() {
                     ))
                   )}
                 </select>
+                {usersError && (
+                  <div className="flex items-center justify-between gap-2 text-xs text-destructive pt-1">
+                    <span>{usersError}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs"
+                      onClick={() => fetchUsersForOrg(selectedOrgId, debouncedUserSearch)}
+                    >
+                      <RefreshCw className="w-3 h-3 mr-1" /> Retry
+                    </Button>
+                  </div>
+                )}
               </div>
 
               {/* Step 3: Mandatory Reason */}

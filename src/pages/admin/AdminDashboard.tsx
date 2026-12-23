@@ -75,7 +75,7 @@ export default function AdminDashboard() {
       return response.data;
     },
     staleTime: 60 * 1000,
-    enabled: !!(user && hasStaffAccess),
+    enabled: !!(user && hasStaffAccess && !hostelLoading),
   });
 
   const dashboardDerived = useMemo(() => {
@@ -127,7 +127,7 @@ export default function AdminDashboard() {
     [profile?.name, user?.email]
   );
 
-  if (isLoading && !dashboardData) {
+  if ((hostelLoading || isLoading) && !dashboardData) {
     return <DashboardSkeleton />;
   }
 

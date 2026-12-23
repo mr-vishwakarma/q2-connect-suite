@@ -43,7 +43,7 @@ export interface StylecraftLandingPageProps {
 export function StylecraftLandingPage({ heroImageSrc }: StylecraftLandingPageProps) {
   const navigate = useNavigate();
 
-  const activeImage = heroImageSrc || defaultHeroLounge || '/assets/hero-modern-lounge.jpg';
+  const activeImage = heroImageSrc || defaultHeroLounge;
 
   const handleConnect = () => {
     navigate('/connect');

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, useMemo, memo } from 'react';
+import { useMemo, memo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { useHostel } from '@/contexts/HostelContext';
-import { studentService } from '@/services/api';
+import { api } from '@/lib/api';
 import { SidebarNavItem } from './SidebarNavItem';
 import { ADMIN_NAV_LINKS } from './adminNavLinks';
 
@@ -13,25 +14,24 @@ export interface SidebarNavigationProps {
 function SidebarNavigationInner({ isCollapsed = false, onNavigate }: SidebarNavigationProps) {
   const { user, isAdmin, isWarden, hasFeature } = useAuth();
   const { selectedHostel } = useHostel();
-  const [alertCount, setAlertCount] = useState(0);
+  const canViewAlerts = !!(user && (isAdmin || isWarden || user.role === 'warden'));
+  const scopeKey = user?.organizationId || user?.id || 'anon';
 
-  const fetchAlertCount = useCallback(async () => {
-    try {
-      const response = await studentService.getAlertsCount({ hostel: selectedHostel });
-      if (response.success) {
-        const count = response.data?.count ?? response.count ?? 0;
-        setAlertCount(count);
+  const { data: alertCount = 0 } = useQuery({
+    queryKey: ['adminAlertsCount', scopeKey, selectedHostel || 'All'],
+    queryFn: async ({ signal }) => {
+      const response = await api.get('/students/alerts/count', {
+        params: { hostel: selectedHostel },
+        signal,
+      });
+      if (response.data?.success) {
+        return Number(response.data?.data?.count ?? response.data?.count ?? 0);
       }
-    } catch (error) {
-      console.error('Error fetching alert count in sidebar:', error);
-    }
-  }, [selectedHostel]);
-
-  useEffect(() => {
-    if (user && (isAdmin || isWarden || user.role === 'warden')) {
-      fetchAlertCount();
-    }
-  }, [user, isAdmin, isWarden, selectedHostel, fetchAlertCount]);
+      return 0;
+    },
+    staleTime: 60 * 1000,
+    enabled: canViewAlerts,
+  });
 
   // Only recompute when hasFeature or role changes
   const isWardenUser = (isWarden || user?.role === 'warden') && !isAdmin;

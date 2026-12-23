@@ -1,10 +1,13 @@
-import { ReactNode } from 'react';
+import { ReactNode, lazy, Suspense } from 'react';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { MobileBottomNav } from './MobileBottomNav';
 import { useSidebarDrawer } from '@/hooks/useSidebarDrawer';
 import { useAuth } from '@/hooks/useAuth';
-import { SmartChatbot } from '@/components/chatbot/SmartChatbot';
+
+const SmartChatbot = lazy(() =>
+  import('@/components/chatbot/SmartChatbot').then((m) => ({ default: m.SmartChatbot }))
+);
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -34,7 +37,11 @@ export function DashboardLayout({ children, title, isAdmin = false }: DashboardL
       {/* Mobile Bottom Navigation */}
       <MobileBottomNav />
       
-      {canUseAssistant && <SmartChatbot isAdmin={false} />}
+      {canUseAssistant && (
+        <Suspense fallback={null}>
+          <SmartChatbot isAdmin={false} />
+        </Suspense>
+      )}
     </div>
   );
 }

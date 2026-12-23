@@ -200,6 +200,42 @@
   contain-intrinsic-size: 1px 120px;
 }
 
+/* Lightweight CSS 3D-perspective floating artwork replacing Three.js WebGL canvas */
+@keyframes building-bg-float {
+  0%, 100% {
+    transform: translateY(0px) rotateX(1.5deg) scale(1);
+  }
+  50% {
+    transform: translateY(-10px) rotateX(-1deg) scale(1.015);
+  }
+}
+
+@keyframes building-bg-glow {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+.building-bg-float {
+  animation: building-bg-float 9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.building-bg-glow {
+  animation: building-bg-glow 7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .building-bg-float,
+  .building-bg-glow {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
 /* ==========================================================================
    Authoritative Print Styles for Fee Receipts & Invoices
    ========================================================================== */

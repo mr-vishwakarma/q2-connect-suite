@@ -64,13 +64,21 @@ import {
 import { format, parseISO } from 'date-fns';
 import { toast } from 'react-toastify';
 import { api } from '@/lib/api';
+import { useDebounce } from '@/hooks/useDebounce';
 import { getErrorMessage } from '@/utils/errorHandling';
+
+function isAbortError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const err = error as { name?: string; code?: string };
+  return err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED';
+}
 
 export default function CouponsVouchers() {
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
   const [plans, setPlans] = useState<SaaSPlan[]>([]);
   const [organizations, setOrganizations] = useState<{ _id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [totalCount, setTotalCount] = useState(0);
   const [activeTab, setActiveTab] = useState('vouchers');
 
@@ -78,11 +86,13 @@ export default function CouponsVouchers() {
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [voucherTypeFilter, setVoucherTypeFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearch = useDebounce(searchQuery, 300);
   const [page, setPage] = useState(1);
 
   // Redemptions Report State
   const [redemptions, setRedemptions] = useState<VoucherRedemptionItem[]>([]);
   const [redemptionsLoading, setRedemptionsLoading] = useState(false);
+  const [redemptionsError, setRedemptionsError] = useState<string | null>(null);
   const [redemptionsTotal, setRedemptionsTotal] = useState(0);
 
   // Create Voucher Modal State
@@ -117,9 +127,10 @@ export default function CouponsVouchers() {
   const [isDetailsLoading, setIsDetailsLoading] = useState(false);
 
   // Fetch Vouchers List
-  const fetchVouchers = useCallback(async () => {
+  const fetchVouchers = useCallback(async (signal?: AbortSignal) => {
     try {
       setLoading(true);
+      setLoadError(null);
       const params: {
         page: number;
         limit: number;
@@ -129,43 +140,76 @@ export default function CouponsVouchers() {
       } = { page, limit: 20 };
       if (statusFilter !== 'ALL') params.status = statusFilter;
       if (voucherTypeFilter !== 'ALL') params.voucherType = voucherTypeFilter;
-      if (searchQuery.trim()) params.search = searchQuery.trim();
+      if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
 
-      const response = await voucherService.getVouchers(params);
-      setVouchers(response.data || []);
-      setTotalCount(response.pagination?.total || 0);
+      const res = await api.get<{
+        data?: Voucher[];
+        pagination?: { total?: number };
+      }>('/super-admin/vouchers', { params, signal });
+      if (signal?.aborted) return;
+      const response = res.data;
+      setVouchers(response?.data || []);
+      setTotalCount(response?.pagination?.total || 0);
     } catch (err: unknown) {
+      if (isAbortError(err) || signal?.aborted) return;
       console.error('Error fetching vouchers:', err);
-      toast.error(getErrorMessage(err, 'Failed to load vouchers'));
+      const message = getErrorMessage(err, 'Failed to load vouchers');
+      setLoadError(message);
+      toast.error(message);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
-  }, [page, statusFilter, voucherTypeFilter, searchQuery]);
+  }, [page, statusFilter, voucherTypeFilter, debouncedSearch]);
 
   // Fetch Redemptions Report
-  const fetchRedemptions = useCallback(async () => {
+  const fetchRedemptions = useCallback(async (signal?: AbortSignal) => {
     try {
       setRedemptionsLoading(true);
-      const response = await voucherService.getRedemptionsReport({ limit: 50 });
-      setRedemptions(response.data || []);
-      setRedemptionsTotal(response.pagination?.total || 0);
+      setRedemptionsError(null);
+      const res = await api.get<{
+        data?: VoucherRedemptionItem[];
+        pagination?: { total?: number };
+      }>('/super-admin/vouchers/reports/redemptions', {
+        params: { limit: 50 },
+        signal,
+      });
+      if (signal?.aborted) return;
+      const response = res.data;
+      setRedemptions(response?.data || []);
+      setRedemptionsTotal(response?.pagination?.total || 0);
     } catch (err: unknown) {
+      if (isAbortError(err) || signal?.aborted) return;
       console.error('Error fetching redemptions report:', err);
-      toast.error('Failed to load redemptions report');
+      const message = getErrorMessage(err, 'Failed to load redemptions report');
+      setRedemptionsError(message);
+      toast.error(message);
     } finally {
-      setRedemptionsLoading(false);
+      if (!signal?.aborted) {
+        setRedemptionsLoading(false);
+      }
     }
   }, []);
 
   // Fetch Plans & Orgs for Form Selectors
   useEffect(() => {
+    const controller = new AbortController();
     const fetchMetadata = async () => {
       try {
         const [plansRes, orgsRes] = await Promise.all([
-          api.get('/super-admin/plans').catch(() => ({ data: { data: [] } })),
-          api.get('/super-admin/organizations?limit=100').catch(() => ({ data: { data: [] } })),
+          api.get('/super-admin/plans', { signal: controller.signal }).catch((err) => {
+            if (isAbortError(err)) throw err;
+            return { data: { data: [] } };
+          }),
+          api.get('/super-admin/organizations?limit=100', { signal: controller.signal }).catch((err) => {
+            if (isAbortError(err)) throw err;
+            return { data: { data: [] } };
+          }),
         ]);
+        if (controller.signal.aborted) return;
         const plansList = Array.isArray(plansRes.data?.data) ? plansRes.data.data : await billingService.getPlans().catch(() => []);
+        if (controller.signal.aborted) return;
         const rawOrgs = orgsRes.data?.data;
         const orgsList = Array.isArray(rawOrgs)
           ? rawOrgs
@@ -175,20 +219,29 @@ export default function CouponsVouchers() {
         setPlans(plansList);
         setOrganizations(orgsList);
       } catch (err) {
+        if (isAbortError(err) || controller.signal.aborted) return;
         console.warn('Metadata fetch notice:', err);
       }
     };
-    fetchMetadata();
+    void fetchMetadata();
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
-    fetchVouchers();
+    setPage(1);
+  }, [debouncedSearch, statusFilter, voucherTypeFilter]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchVouchers(controller.signal);
+    return () => controller.abort();
   }, [fetchVouchers]);
 
   useEffect(() => {
-    if (activeTab === 'redemptions') {
-      fetchRedemptions();
-    }
+    if (activeTab !== 'redemptions') return;
+    const controller = new AbortController();
+    void fetchRedemptions(controller.signal);
+    return () => controller.abort();
   }, [activeTab, fetchRedemptions]);
 
   // Handle Create Voucher Submission
@@ -555,6 +608,17 @@ Distribute directly to the authorized organization administrator.
                 <div className="flex items-center justify-center min-h-[300px]">
                   <Loader2 className="w-8 h-8 animate-spin text-primary" />
                 </div>
+              ) : loadError ? (
+                <div className="text-center py-12 px-4 space-y-3">
+                  <div className="w-12 h-12 rounded-full bg-destructive/10 mx-auto flex items-center justify-center text-destructive">
+                    <AlertCircle className="w-6 h-6" />
+                  </div>
+                  <h4 className="text-base font-semibold text-foreground">Unable to Load Vouchers</h4>
+                  <p className="text-sm text-muted-foreground max-w-sm mx-auto">{loadError}</p>
+                  <Button onClick={() => fetchVouchers()} variant="outline" size="sm">
+                    <RefreshCw className="w-4 h-4 mr-1.5" /> Retry
+                  </Button>
+                </div>
               ) : vouchers.length === 0 ? (
                 <div className="text-center py-12 space-y-3">
                   <div className="w-12 h-12 rounded-full bg-muted/40 mx-auto flex items-center justify-center text-muted-foreground">
@@ -915,6 +979,17 @@ Distribute directly to the authorized organization administrator.
               {redemptionsLoading ? (
                 <div className="flex items-center justify-center min-h-[250px]">
                   <Loader2 className="w-8 h-8 animate-spin text-primary" />
+                </div>
+              ) : redemptionsError ? (
+                <div className="text-center py-12 px-4 space-y-3">
+                  <div className="w-12 h-12 rounded-full bg-destructive/10 mx-auto flex items-center justify-center text-destructive">
+                    <AlertCircle className="w-6 h-6" />
+                  </div>
+                  <h4 className="text-base font-semibold text-foreground">Unable to Load Redemptions</h4>
+                  <p className="text-sm text-muted-foreground max-w-sm mx-auto">{redemptionsError}</p>
+                  <Button onClick={() => fetchRedemptions()} variant="outline" size="sm">
+                    <RefreshCw className="w-4 h-4 mr-1.5" /> Retry
+                  </Button>
                 </div>
               ) : redemptions.length === 0 ? (
                 <div className="text-center py-12 text-muted-foreground text-sm">

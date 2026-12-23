@@ -12,7 +12,7 @@ export interface StylecraftHeroProps {
 
 export function StylecraftHero({ imageSrc, onConnect }: StylecraftHeroProps) {
   const navigate = useNavigate();
-  const activeImage = imageSrc || defaultHeroLounge || '/assets/hero-modern-lounge.jpg';
+  const activeImage = imageSrc || defaultHeroLounge;
 
   const handleConnect = () => {
     if (onConnect) {
