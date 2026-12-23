@@ -5,8 +5,12 @@
       "destination": "https://q2-connect-api.onrender.com/sitemap.xml"
     },
     {
-      "source": "/auth/(.*)",
-      "destination": "https://q2-connect-api.onrender.com/auth/$1"
+      "source": "/auth/google",
+      "destination": "https://q2-connect-api.onrender.com/auth/google"
+    },
+    {
+      "source": "/auth/google/callback",
+      "destination": "https://q2-connect-api.onrender.com/auth/google/callback"
     },
     {
       "source": "/api/(.*)",
@@ -27,7 +31,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "upgrade-insecure-requests"
+          "value": "default-src 'self'; script-src 'self' https://accounts.google.com https://checkout.razorpay.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://q2-connect-api.onrender.com wss://q2-connect-api.onrender.com https://api.razorpay.com https://accounts.google.com https://ik.imagekit.io; frame-src https://accounts.google.com https://api.razorpay.com https://checkout.razorpay.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; upgrade-insecure-requests"
         },
         {
           "key": "X-Content-Type-Options",
@@ -35,7 +39,7 @@
         },
         {
           "key": "X-Frame-Options",
-          "value": "SAMEORIGIN"
+          "value": "DENY"
         },
         {
           "key": "Referrer-Policy",
@@ -44,6 +48,15 @@
         {
           "key": "Permissions-Policy",
           "value": "camera=(), microphone=()"
+        }
+      ]
+    },
+    {
+      "source": "/(index\\.html|sw\\.js|registerSW\\.js)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, must-revalidate"
         }
       ]
     },

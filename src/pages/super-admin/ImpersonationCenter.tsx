@@ -1,25 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import {
   UserCheck,
-  Building2,
-  Users,
   Shield,
   AlertTriangle,
-  ArrowRight,
-  Clock,
-  History,
   CheckCircle2,
-  Lock,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import { superAdminService } from '@/services/api/superAdmin.service';
 import { Organization, SaasUserListItem } from '@/types';
 import { toast } from 'react-toastify';
 import { useNavigate } from 'react-router-dom';
 import { getErrorMessage } from '@/utils/errorHandling';
+import { getAccessToken, getFallbackRefreshToken, setAuthTokens } from '@/lib/authTokenStore';
+import { AuthContext } from '@/contexts/authContextInstance';
 
 export default function ImpersonationCenter() {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
@@ -30,6 +25,7 @@ export default function ImpersonationCenter() {
   const [isLoading, setIsLoading] = useState(false);
   const [isUsersLoading, setIsUsersLoading] = useState(false);
   const navigate = useNavigate();
+  const auth = useContext(AuthContext);
 
   useEffect(() => {
     fetchOrganizations();
@@ -99,16 +95,26 @@ export default function ImpersonationCenter() {
         sessionStorage.setItem('impersonation_active', 'true');
         sessionStorage.setItem('impersonation_target', JSON.stringify(res.data.user || {}));
         sessionStorage.setItem('impersonation_org', JSON.stringify(res.data.organization || {}));
-        
-        // Save current super admin token if needed to revert later
-        const currentToken = localStorage.getItem('token');
+
+        // Preserve current super admin tokens in sessionStorage so exit can restore safely
+        const currentToken = getAccessToken();
         if (currentToken) {
           sessionStorage.setItem('superadmin_original_token', currentToken);
         }
-        
-        // Set impersonation token
+        const currentRefresh = getFallbackRefreshToken();
+        if (currentRefresh) {
+          sessionStorage.setItem('superadmin_original_refresh', currentRefresh);
+        }
+
+        // Store scoped impersonation token in memory store (never localStorage)
         if (res.data.token) {
-          localStorage.setItem('token', res.data.token);
+          setAuthTokens(res.data.token, null, false);
+        }
+
+        try {
+          await auth?.refreshProfile?.();
+        } catch {
+          // Non-fatal if profile refresh runs asynchronously after navigation
         }
 
         // Navigate into tenant manager dashboard

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { PUBLIC_GOOGLE_CLIENT_ID } from '@/config/env';
 import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
@@ -12,6 +12,7 @@ import { GoogleStep2Modal } from '@/components/auth/GoogleStep2Modal';
 import { GoogleInitialDetailsModal } from '@/components/auth/GoogleInitialDetailsModal';
 import { GoogleProfilePreview } from '@/services/api/auth.service';
 import { useAuth } from '@/hooks/useAuth';
+import type { AuthContextType, PolicyStatusSummary, User } from '@/contexts/authContextInstance';
 import { setAuthTokens } from '@/lib/authTokenStore';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/utils/errorHandling';
@@ -52,7 +53,7 @@ const ROLE_CONFIGS: Record<AuthRole, RoleConfig> = {
     id: 'student',
     label: 'Student',
     fieldPrefix: 'Email:',
-    identifierPlaceholder: 'elisesmorisev@gmail.com',
+    identifierPlaceholder: 'student@college.edu',
     icon: GraduationCap,
   },
   admin: {
@@ -105,8 +106,19 @@ export default function Login() {
   const [workspaces] = useState<Workspace[]>([]);
   const [showWorkspaceSelect] = useState(false);
 
-  const { signIn, signInWithGoogle, requestGoogleRegistration, refreshProfile, user, isAdmin, policyStatus } = useAuth();
+  const auth = useAuth() as AuthContextType & {
+    verifyMfa?: (
+      mfaToken: string,
+      otp: string,
+      portal?: AuthRole
+    ) => Promise<{ error: Error | null; user?: User; policyStatus?: PolicyStatusSummary | null }>;
+    exchangeOAuthCode?: (
+      code: string
+    ) => Promise<{ error: Error | null; user?: User; policyStatus?: PolicyStatusSummary | null }>;
+  };
+  const { signIn, signInWithGoogle, requestGoogleRegistration, refreshProfile, user, isAdmin, policyStatus } = auth;
   const navigate = useNavigate();
+  const oauthCodeHandledRef = useRef(false);
 
   const resolveStudentDestination = useCallback(
     (resolvedStatus?: { allAccepted?: boolean; requiresAcceptance?: boolean } | null) => {
@@ -142,14 +154,15 @@ export default function Login() {
 
     const statusParam = searchParams.get('status');
     if (statusParam === 'pending_approval') {
+      window.history.replaceState({}, document.title, window.location.pathname);
       toast.info('Your registration request is pending admin approval. You will receive an update once verified.', { toastId: 'oauth-pending' });
       return;
     }
 
-    const statusParamRejected = searchParams.get('status');
-    if (statusParamRejected === 'rejected') {
+    if (statusParam === 'rejected') {
       const reason = searchParams.get('reason') || 'Please contact administration.';
       const msg = `Registration not approved: ${decodeURIComponent(reason)}`;
+      window.history.replaceState({}, document.title, window.location.pathname);
       setErrorBanner(msg);
       toast.error(msg, { toastId: 'oauth-rejected' });
       return;
@@ -158,29 +171,87 @@ export default function Login() {
     const setupTokenParam = searchParams.get('setupToken');
     if (setupTokenParam) {
       const emailParam = searchParams.get('email') || '';
+      window.history.replaceState({}, document.title, window.location.pathname);
       setGoogleSetupToken(setupTokenParam);
       setGoogleProfileData({ email: emailParam, name: '' });
       setShowGoogleStep2(true);
       return;
     }
 
+    const oauthCode = searchParams.get('oauth_code');
+    const returnToParam = searchParams.get('returnTo');
+    if (oauthCode) {
+      if (oauthCodeHandledRef.current) return;
+      oauthCodeHandledRef.current = true;
+      window.history.replaceState({}, document.title, window.location.pathname);
+      setIsLoading(true);
+
+      const redeemOAuthCode = async () => {
+        try {
+          let loggedUser: User | undefined;
+          let resolvedPolicyStatus: PolicyStatusSummary | null | undefined;
+
+          if (auth.exchangeOAuthCode) {
+            const result = await auth.exchangeOAuthCode(oauthCode);
+            if (result.error) throw result.error;
+            loggedUser = result.user;
+            resolvedPolicyStatus = result.policyStatus;
+          } else {
+            const res = await api.post('/auth/oauth/exchange', { code: oauthCode });
+            if (!res.data?.success || !res.data?.accessToken) {
+              throw new Error(res.data?.message || 'OAuth code exchange failed');
+            }
+            setAuthTokens(res.data.accessToken, res.data.refreshToken || null);
+            await refreshProfile();
+            loggedUser = res.data.user;
+            resolvedPolicyStatus = res.data.policyStatus;
+          }
+
+          toast.success('Signed in with Google!', { toastId: 'oauth-success' });
+
+          if (returnToParam && returnToParam.startsWith('/') && !returnToParam.startsWith('//')) {
+            navigate(returnToParam, { replace: true });
+            return;
+          }
+
+          const verifiedRole = loggedUser?.role;
+          const isSuper = Boolean(loggedUser?.isSuperAdmin || verifiedRole === 'super_admin');
+          if (isSuper) {
+            navigate('/super-admin/dashboard', { replace: true });
+          } else if (verifiedRole === 'admin' || verifiedRole === 'warden') {
+            navigate('/admin/dashboard', { replace: true });
+          } else {
+            navigate(resolveStudentDestination(resolvedPolicyStatus), { replace: true });
+          }
+        } catch (err: unknown) {
+          const msg = getErrorMessage(err, 'Google authentication failed');
+          setErrorBanner(msg);
+          toast.error(msg, { toastId: 'oauth-error' });
+        } finally {
+          setIsLoading(false);
+        }
+      };
+
+      void redeemOAuthCode();
+      return;
+    }
+
     const tokenParam = searchParams.get('accessToken') || searchParams.get('token');
     const refreshParam = searchParams.get('refreshToken');
-    const returnToParam = searchParams.get('returnTo');
 
-    if (tokenParam && refreshParam) {
-      setAuthTokens(tokenParam, refreshParam);
+    if (tokenParam) {
+      setAuthTokens(tokenParam, refreshParam || null);
 
       window.history.replaceState({}, document.title, window.location.pathname);
       toast.success('Signed in with Google!', { toastId: 'oauth-success' });
 
       void refreshProfile().then(() => {
-        if (returnToParam && returnToParam.startsWith('/')) {
+        if (returnToParam && returnToParam.startsWith('/') && !returnToParam.startsWith('//')) {
           navigate(returnToParam, { replace: true });
         }
       });
     }
-  }, [searchParams, setSearchParams, navigate, refreshProfile]);
+  }, [searchParams, setSearchParams, navigate, refreshProfile, auth, resolveStudentDestination]);
 
   // Authenticated redirect guard: if already logged in and visiting without query, route to verified portal
   useEffect(() => {
@@ -275,36 +346,62 @@ export default function Login() {
 
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorBanner(null);
+
     if (!otpCode || otpCode.trim().length < 6) {
       toast.error('Please enter the 6-digit OTP code', { toastId: 'auth-login-error' });
+      return;
+    }
+    if (!mfaData?.mfaToken) {
+      const msg = 'Verification session expired. Please sign in again.';
+      setErrorBanner(msg);
+      toast.error(msg, { toastId: 'auth-login-error' });
       return;
     }
 
     setIsLoading(true);
     try {
-      const response = await api.post('/auth/verify-otp', {
-        mfaToken: mfaData?.mfaToken,
-        otp: otpCode.trim(),
-        portal: selectedRole === 'super_admin' ? 'SUPER_ADMIN' : selectedRole === 'admin' ? 'ADMIN' : 'STUDENT',
-      });
+      let verifiedUser: User | undefined;
+      let verifiedPolicyStatus: PolicyStatusSummary | null | undefined;
+
+      if (auth.verifyMfa) {
+        const result = await auth.verifyMfa(mfaData.mfaToken, otpCode.trim(), selectedRole);
+        if (result.error) {
+          throw result.error;
+        }
+        verifiedUser = result.user;
+        verifiedPolicyStatus = result.policyStatus;
+      } else {
+        const portal =
+          selectedRole === 'super_admin' ? 'SUPER_ADMIN' : selectedRole === 'admin' ? 'ADMIN' : 'STUDENT';
+        const response = await api.post('/auth/verify-mfa', {
+          mfaToken: mfaData.mfaToken,
+          otp: otpCode.trim(),
+          portal,
+        });
+        if (!response.data?.success || !response.data?.accessToken) {
+          throw new Error(response.data?.message || 'Verification failed');
+        }
+        setAuthTokens(response.data.accessToken, response.data.refreshToken || null);
+        await refreshProfile();
+        verifiedUser = response.data.user;
+        verifiedPolicyStatus = response.data.policyStatus;
+      }
 
       setIsLoading(false);
-      if (response.data?.success) {
-        toast.success('Identity verified!', { toastId: 'auth-login-success' });
-        const u = response.data.user;
-        if (u?.isSuperAdmin || u?.role === 'super_admin') {
-          navigate('/super-admin/dashboard', { replace: true });
-        } else if (u?.role === 'admin' || u?.role === 'warden') {
-          navigate('/admin/dashboard', { replace: true });
-        } else {
-          navigate(resolveStudentDestination(response.data.policyStatus), { replace: true });
-        }
+      toast.success('Identity verified!', { toastId: 'auth-login-success' });
+      if (verifiedUser?.isSuperAdmin || verifiedUser?.role === 'super_admin') {
+        navigate('/super-admin/dashboard', { replace: true });
+      } else if (verifiedUser?.role === 'admin' || verifiedUser?.role === 'warden') {
+        navigate('/admin/dashboard', { replace: true });
       } else {
-        toast.error(response.data?.message || 'Verification failed', { toastId: 'auth-login-error' });
+        navigate(resolveStudentDestination(verifiedPolicyStatus), { replace: true });
       }
     } catch (err: unknown) {
       setIsLoading(false);
-      toast.error(getErrorMessage(err, 'Invalid or expired verification code'), { toastId: 'auth-login-error' });
+      const msg = getErrorMessage(err, 'Invalid or expired verification code');
+      setErrorBanner(msg);
+      toast.error(msg, { toastId: 'auth-login-error' });
     }
   };
 
@@ -416,6 +513,13 @@ export default function Login() {
   );
 
   const handleDemoGoogleLogin = async () => {
+    if (!import.meta.env.DEV) {
+      toast.error('Google Sign-In is currently unavailable. Please use email and password.', {
+        toastId: 'auth-login-error',
+      });
+      return;
+    }
+
     let emailToUse = identifier?.includes('@') ? identifier.trim() : '';
     if (!emailToUse) {
       emailToUse = window.prompt(
@@ -439,7 +543,13 @@ export default function Login() {
 
   const handleSocialGoogleClick = () => {
     if (!hasValidGoogleClientId) {
-      handleDemoGoogleLogin();
+      if (import.meta.env.DEV) {
+        void handleDemoGoogleLogin();
+      } else {
+        toast.error('Google Sign-In is not configured. Please sign in with email and password.', {
+          toastId: 'auth-login-error',
+        });
+      }
     }
   };
 
@@ -512,6 +622,12 @@ export default function Login() {
             </div>
 
             <form onSubmit={handleVerifyOtp} className="space-y-4">
+              {errorBanner && (
+                <div className="p-3 rounded-2xl bg-rose-950/40 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-300">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <span>{errorBanner}</span>
+                </div>
+              )}
               <div className="space-y-1.5">
                 <Label htmlFor="mfa-otp" className="text-xs font-medium text-zinc-300">
                   6-Digit Verification Code

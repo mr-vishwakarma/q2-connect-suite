@@ -7,6 +7,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useHostel } from '@/contexts/HostelContext';
 import { useAuth } from '@/hooks/useAuth';
 import { feeService, settingsService } from '@/services/api';
+import type { FeeDashboardData } from '@/services/api/fee.service';
 import { Student, Fee, Payment, SecurityDeposit, Deposit } from '@/types';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -61,6 +62,24 @@ const MONTH_OPTIONS = generateMonthOptions();
 const genReceiptNo = () =>
   `RCPT-${format(new Date(), 'yyyyMMdd')}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
 
+interface FeeDashboardSummary {
+  totalStudents?: number;
+  totalExpected?: number;
+  totalCollected?: number;
+  totalPending?: number;
+  overdueAmount?: number;
+  upcomingAmount?: number;
+  collectionRate?: number;
+  paidCount?: number;
+  pendingCount?: number;
+  overdueCount?: number;
+  upcomingCount?: number;
+}
+
+type FeeDashboardResponseData = FeeDashboardData & {
+  summary?: FeeDashboardSummary;
+};
+
 export default function FeeManagement() {
   const { selectedHostel, selectedHostelId, isLoading: hostelLoading } = useHostel();
   const { profile } = useAuth();
@@ -70,6 +89,7 @@ export default function FeeManagement() {
   const [students, setStudents] = useState<Student[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [deposits, setDeposits] = useState<Deposit[]>([]);
+  const [serverSummary, setServerSummary] = useState<FeeDashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -87,6 +107,7 @@ export default function FeeManagement() {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
   const handleSort = (field: SortField) => {
+    setCurrentPage(1);
     if (sortField === field) {
       setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
@@ -158,12 +179,21 @@ export default function FeeManagement() {
     }
 
     try {
+      const dashboardParams = {
+        hostel: selectedHostel || undefined,
+        page: currentPage,
+        limit: 100,
+        sortBy: sortField === 'name' ? 'name' : 'roomNo',
+        sortOrder,
+        ...(debouncedSearch.trim() ? { search: debouncedSearch.trim() } : {}),
+        ...(filterStatus !== 'all' ? { status: filterStatus } : {}),
+        ...(selectedMonth ? { month: selectedMonth } : {}),
+      };
+
       const [response, settingsResponse] = await Promise.all([
-        feeService.getFeeDashboard({
-          hostel: selectedHostel || undefined,
-          page: currentPage,
-          limit: 100,
-        }),
+        feeService.getFeeDashboard(
+          dashboardParams as Parameters<typeof feeService.getFeeDashboard>[0]
+        ),
         targetBranch
           ? settingsService.getHostelSettings(targetBranch).catch((err) => {
               console.warn('FeeManagement settings fallback:', err);
@@ -175,13 +205,15 @@ export default function FeeManagement() {
       if (isMounted && !isMounted()) return;
 
       if (response.success && response.data) {
-        const { students, fees, payments, deposits, totalPages, total } = response.data;
+        const data = response.data as FeeDashboardResponseData;
+        const { students, fees, payments, deposits, totalPages, total, summary } = data;
         setStudents(students || []);
         setFees(fees || []);
         setPayments(payments || []);
         setDeposits(deposits || []);
+        setServerSummary(summary ?? null);
         setTotalPages(totalPages || 1);
-        setTotalStudents(total || (students || []).length);
+        setTotalStudents(summary?.totalStudents ?? total ?? (students || []).length);
       }
 
       if (settingsResponse.success && settingsResponse.data) {
@@ -199,7 +231,7 @@ export default function FeeManagement() {
         }
       }
     }
-  }, [selectedHostel, selectedHostelId, hostelLoading, currentPage]);
+  }, [selectedHostel, selectedHostelId, hostelLoading, currentPage, sortField, sortOrder, debouncedSearch, filterStatus, selectedMonth]);
 
   useEffect(() => {
     let active = true;
@@ -209,24 +241,55 @@ export default function FeeManagement() {
     };
   }, [fetchData]);
 
+  // O(1) pre-indexed Maps for fees, payments, and deposits
+  const feesByStudent = useMemo(() => {
+    const map = new Map<string, Fee[]>();
+    for (let i = 0; i < fees.length; i++) {
+      const f = fees[i];
+      const list = map.get(f.student_id);
+      if (list) list.push(f);
+      else map.set(f.student_id, [f]);
+    }
+    return map;
+  }, [fees]);
+
+  const paymentsByStudent = useMemo(() => {
+    const map = new Map<string, Payment[]>();
+    for (let i = 0; i < payments.length; i++) {
+      const p = payments[i];
+      const list = map.get(p.student_id);
+      if (list) list.push(p);
+      else map.set(p.student_id, [p]);
+    }
+    return map;
+  }, [payments]);
+
+  const { depositByStudent, collectedDepositByStudent } = useMemo(() => {
+    const firstMap = new Map<string, Deposit>();
+    const collectedMap = new Map<string, number>();
+    for (let i = 0; i < deposits.length; i++) {
+      const d = deposits[i];
+      if (!firstMap.has(d.student_id)) {
+        firstMap.set(d.student_id, d);
+      }
+      if (d.status === 'collected' || d.status === 'active' || d.status === 'held') {
+        const amt = d.paid_amount !== undefined ? d.paid_amount : (d.amount || 0);
+        collectedMap.set(d.student_id, (collectedMap.get(d.student_id) || 0) + amt);
+      }
+    }
+    return { depositByStudent: firstMap, collectedDepositByStudent: collectedMap };
+  }, [deposits]);
+
   // Build matrix records with enhanced status classification (O(N) with Hash Indexing)
   const records: MatrixStudentRecord[] = useMemo(() => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const next7Days = addDays(today, 7);
 
-    // O(1) Lookup Maps
-    const feesByStudent = new Map<string, typeof fees>();
+    // O(1) Lookup Map for the selected month fee
     const currentFeeByStudent = new Map<string, (typeof fees)[0]>();
-
     for (let i = 0; i < fees.length; i++) {
       const f = fees[i];
-      let list = feesByStudent.get(f.student_id);
-      if (!list) {
-        list = [];
-        feesByStudent.set(f.student_id, list);
-      }
-      list.push(f);
       if (f.month === selectedMonth) {
         currentFeeByStudent.set(f.student_id, f);
       }
@@ -294,10 +357,8 @@ export default function FeeManagement() {
         status = 'pending';
       }
 
-      // Compute deposit due: required deposit minus collected deposits
-      const studentCollectedDeposit = deposits
-        .filter((d) => d.student_id === s.id && (d.status === 'collected' || d.status === 'active' || d.status === 'held'))
-        .reduce((sum, d) => sum + (d.paid_amount !== undefined ? d.paid_amount : (d.amount || 0)), 0);
+      // Compute deposit due via O(1) pre-indexed deposit map
+      const studentCollectedDeposit = collectedDepositByStudent.get(s.id) || 0;
       const requiredDeposit = s.security_deposit || 0;
       const depositDue = Math.max(0, requiredDeposit - studentCollectedDeposit);
 
@@ -321,7 +382,7 @@ export default function FeeManagement() {
         dueDate: currentFee?.due_date || s.valid_date,
       };
     });
-  }, [students, fees, deposits, selectedMonth, gracePeriodSetting, lateFeeSetting]);
+  }, [students, fees, collectedDepositByStudent, selectedMonth, gracePeriodSetting, lateFeeSetting]);
 
   // Filtered records
   const filteredRecords = useMemo(() => {
@@ -387,10 +448,10 @@ export default function FeeManagement() {
     });
   }, [filteredRecords, sortField, sortOrder]);
 
-  // Top 6 KPI summary calculations
-  const totalExpectedMonth = useMemo(() => students.reduce((s, x) => s + (x.fees || 0), 0), [students]);
+  // Top 6 KPI summary calculations (prefer authoritative server summary over paginated row slice)
+  const localTotalExpectedMonth = useMemo(() => students.reduce((s, x) => s + (x.fees || 0), 0), [students]);
 
-  const thisMonthCollection = useMemo(() => {
+  const localThisMonthCollection = useMemo(() => {
     const mS = startOfMonth(new Date());
     const mE = endOfMonth(new Date());
     return payments
@@ -404,30 +465,52 @@ export default function FeeManagement() {
       .reduce((s, p) => s + Number(p.amount || 0) + Number(p.security_deposit || 0), 0);
   }, [payments]);
 
-  const totalPending = useMemo(() => records.reduce((s, r) => s + r.totalDue, 0), [records]);
+  const localTotalPending = useMemo(() => records.reduce((s, r) => s + r.totalDue, 0), [records]);
 
-  const overdueAmount = useMemo(() => {
+  const localOverdueAmount = useMemo(() => {
     return records
       .filter((r) => r.status === 'overdue')
       .reduce((s, r) => s + (r.totalDue || 0), 0);
   }, [records]);
 
-  const upcomingAmount = useMemo(() => {
+  const localUpcomingAmount = useMemo(() => {
     return records
       .filter((r) => r.status === 'upcoming')
       .reduce((s, r) => s + (r.totalDue || 0), 0);
   }, [records]);
 
+  const totalExpectedMonth = serverSummary?.totalExpected ?? localTotalExpectedMonth;
+  const thisMonthCollection = serverSummary?.totalCollected ?? localThisMonthCollection;
+  const totalPending = serverSummary?.totalPending ?? localTotalPending;
+  const overdueAmount = serverSummary?.overdueAmount ?? localOverdueAmount;
+  const upcomingAmount = serverSummary?.upcomingAmount ?? localUpcomingAmount;
+  const displayTotalStudents = serverSummary?.totalStudents ?? (totalStudents || students.length);
+
   const collectionRate = useMemo(() => {
+    if (serverSummary?.collectionRate !== undefined && serverSummary?.collectionRate !== null) {
+      return serverSummary.collectionRate;
+    }
     if (!totalExpectedMonth || totalExpectedMonth === 0) return 0;
     const rate = (thisMonthCollection / totalExpectedMonth) * 100;
     return Math.min(100, Math.round(rate * 10) / 10);
-  }, [thisMonthCollection, totalExpectedMonth]);
+  }, [serverSummary?.collectionRate, thisMonthCollection, totalExpectedMonth]);
 
-  const paidCount = useMemo(() => records.filter((r) => r.status === 'paid').length, [records]);
-  const pendingCount = useMemo(() => records.filter((r) => r.status === 'pending').length, [records]);
-  const overdueCount = useMemo(() => records.filter((r) => r.status === 'overdue').length, [records]);
-  const upcomingCount = useMemo(() => records.filter((r) => r.status === 'upcoming').length, [records]);
+  const paidCount = useMemo(
+    () => serverSummary?.paidCount ?? records.filter((r) => r.status === 'paid').length,
+    [serverSummary?.paidCount, records]
+  );
+  const pendingCount = useMemo(
+    () => serverSummary?.pendingCount ?? records.filter((r) => r.status === 'pending').length,
+    [serverSummary?.pendingCount, records]
+  );
+  const overdueCount = useMemo(
+    () => serverSummary?.overdueCount ?? records.filter((r) => r.status === 'overdue').length,
+    [serverSummary?.overdueCount, records]
+  );
+  const upcomingCount = useMemo(
+    () => serverSummary?.upcomingCount ?? records.filter((r) => r.status === 'upcoming').length,
+    [serverSummary?.upcomingCount, records]
+  );
 
   // Open Collect Payment dialog with authoritative dynamic calculation
   const openCollect = useCallback(async (s: Student, monthToSelect?: string) => {
@@ -453,7 +536,7 @@ export default function FeeManagement() {
       }
     } catch {
       let dDate: Date | null = null;
-      const cf = fees.find((f) => f.student_id === s.id && f.month === targetMonth);
+      const cf = (feesByStudent.get(s.id) || []).find((f) => f.month === targetMonth);
       if (cf?.due_date) {
         dDate = new Date(cf.due_date);
       } else if (s.start_date) {
@@ -489,7 +572,7 @@ export default function FeeManagement() {
       pNotes: '',
     });
     setShowPaymentDialog(true);
-  }, [selectedMonth, fees, gracePeriodSetting, lateFeeSetting]);
+  }, [selectedMonth, feesByStudent, gracePeriodSetting, lateFeeSetting]);
 
   // Deep-link integration from alerts & dashboard cards
   const alertStudentId = searchParams.get('studentId');
@@ -564,7 +647,7 @@ export default function FeeManagement() {
   };
 
   const downloadHistoryForStudent = async (s: Student) => {
-    const studentPayments = payments.filter((p) => p.student_id === s.id);
+    const studentPayments = paymentsByStudent.get(s.id) || [];
     if (studentPayments.length === 0) {
       toast.error(`No payment receipts found for ${s.name}`);
       return;
@@ -599,10 +682,10 @@ export default function FeeManagement() {
     ];
 
     const rows = filteredRecords.map((r) => {
-      const studentPayments = payments.filter((p) => p.student_id === r.student.id);
+      const studentPayments = paymentsByStudent.get(r.student.id) || [];
       const totalPaid = studentPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
-      const studentDeposit = deposits.find((d) => d.student_id === r.student.id);
+      const studentDeposit = depositByStudent.get(r.student.id);
       const depositAmount = studentDeposit ? Number(studentDeposit.amount) : 0;
 
       const rowData = [
@@ -645,13 +728,13 @@ export default function FeeManagement() {
   }
 
   const selectedStudentPayments = selectedStudent
-    ? payments.filter((p) => p.student_id === selectedStudent.id)
+    ? paymentsByStudent.get(selectedStudent.id) || []
     : [];
   const selectedStudentFees = selectedStudent
-    ? fees.filter((f) => f.student_id === selectedStudent.id)
+    ? feesByStudent.get(selectedStudent.id) || []
     : [];
   const selectedStudentDeposit = selectedStudent
-    ? deposits.find((d) => d.student_id === selectedStudent.id)
+    ? depositByStudent.get(selectedStudent.id)
     : undefined;
 
   return (
@@ -668,7 +751,7 @@ export default function FeeManagement() {
           </div>
           <div>
             <h3 className="text-xl sm:text-2xl font-extrabold text-foreground font-mono">
-              {students.length}
+              {displayTotalStudents}
             </h3>
             <p className="text-[11px] text-muted-foreground mt-0.5">100% Occupied</p>
           </div>
@@ -832,7 +915,13 @@ export default function FeeManagement() {
             </div>
 
             {/* Month Filter */}
-            <Select value={selectedMonth} onValueChange={setSelectedMonth}>
+            <Select
+              value={selectedMonth}
+              onValueChange={(value) => {
+                setSelectedMonth(value);
+                setCurrentPage(1);
+              }}
+            >
               <SelectTrigger className="w-[170px] h-10 rounded-xl bg-background">
                 <Calendar className="w-4 h-4 mr-2 text-muted-foreground" />
                 <SelectValue />
@@ -847,7 +936,13 @@ export default function FeeManagement() {
             </Select>
 
             {/* Status Filter */}
-            <Select value={filterStatus} onValueChange={setFilterStatus}>
+            <Select
+              value={filterStatus}
+              onValueChange={(value) => {
+                setFilterStatus(value);
+                setCurrentPage(1);
+              }}
+            >
               <SelectTrigger className="w-[150px] h-10 rounded-xl bg-background">
                 <Filter className="w-4 h-4 mr-2 text-muted-foreground" />
                 <SelectValue />

@@ -43,7 +43,11 @@ function getStudentUserId(s: StudentApiRecord): string {
 }
 
 export default function AttendanceManagement() {
-  const { selectedHostel } = useHostel();
+  const { selectedHostel, currentBranch } = useHostel();
+  const fallbackHostelCode =
+    (selectedHostel && (selectedHostel as string) !== 'All' ? selectedHostel : '') ||
+    currentBranch?.code ||
+    '';
   const [selectedDate, setSelectedDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [students, setStudents] = useState<StudentApiRecord[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<Record<string, 'present' | 'absent' | 'mess_off'>>({});
@@ -83,7 +87,12 @@ export default function AttendanceManagement() {
     loadAttendanceData();
   }, [loadAttendanceData]);
 
-  const handleMarkAttendance = async (userId: string, studentId: string, status: 'present' | 'absent') => {
+  const handleMarkAttendance = async (
+    userId: string,
+    studentId: string,
+    status: 'present' | 'absent',
+    studentHostel?: string
+  ) => {
     // Optimistic UI update
     setAttendanceRecords((prev) => ({ ...prev, [userId]: status }));
 
@@ -91,7 +100,7 @@ export default function AttendanceManagement() {
       const res = await api.post('/attendance', {
         userId,
         studentId,
-        hostel: (selectedHostel as string) !== 'All' ? selectedHostel : 'Q2',
+        hostel: studentHostel || fallbackHostelCode,
         date: selectedDate,
         status,
       });
@@ -111,7 +120,7 @@ export default function AttendanceManagement() {
       return api.post('/attendance', {
         userId: uId,
         studentId: s._id,
-        hostel: s.hostel || selectedHostel || 'Q2',
+        hostel: s.hostel || fallbackHostelCode,
         date: selectedDate,
         status: 'present',
       });
@@ -376,7 +385,7 @@ export default function AttendanceManagement() {
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline" className="text-[10px]">
-                          {student.hostel || 'Q2'}
+                          {student.hostel || fallbackHostelCode || 'N/A'}
                         </Badge>
                       </TableCell>
                       <TableCell>
@@ -405,7 +414,7 @@ export default function AttendanceManagement() {
                         <div className="flex items-center justify-end gap-1.5">
                           <Button
                             size="sm"
-                            onClick={() => handleMarkAttendance(uId, student._id, 'present')}
+                            onClick={() => handleMarkAttendance(uId, student._id, 'present', student.hostel)}
                             className={`text-xs px-2.5 h-7 ${
                               currentStatus === 'present'
                                 ? 'bg-emerald-600 text-white'
@@ -417,7 +426,7 @@ export default function AttendanceManagement() {
                           </Button>
                           <Button
                             size="sm"
-                            onClick={() => handleMarkAttendance(uId, student._id, 'absent')}
+                            onClick={() => handleMarkAttendance(uId, student._id, 'absent', student.hostel)}
                             className={`text-xs px-2.5 h-7 ${
                               currentStatus === 'absent'
                                 ? 'bg-rose-600 text-white'

@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { api } from '@/lib/api';
-import { useAuth } from '@/hooks/useAuth';
+import { clearAuthTokens } from '@/lib/authTokenStore';
 
 export default function ResetPassword() {
   const [searchParams] = useSearchParams();
@@ -32,11 +32,11 @@ export default function ResetPassword() {
   const [completedPortalRole, setCompletedPortalRole] = useState<string>('student');
   const [expiredNotice, setExpiredNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const { signOut } = useAuth();
 
   useEffect(() => {
-    signOut();
-  }, [signOut]);
+    // Clear local in-memory session state without broadcasting cross-tab signout
+    clearAuthTokens(false);
+  }, []);
 
   useEffect(() => {
     let active = true;

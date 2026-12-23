@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { ShieldCheck, AlertCircle, Loader2, CheckCircle2, Building, Calendar, IndianRupee } from 'lucide-react';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { ShieldCheck, AlertCircle, Loader2, CheckCircle2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card, CardContent } from '@/components/ui/card';
 
@@ -21,8 +21,9 @@ interface VerificationData {
 }
 
 export default function VerifyReceiptPage() {
+  const { receiptNo: paramReceiptNo } = useParams<{ receiptNo?: string }>();
   const [searchParams] = useSearchParams();
-  const receiptNo = searchParams.get('no') || searchParams.get('receiptNo');
+  const receiptNo = paramReceiptNo || searchParams.get('no') || searchParams.get('receiptNo');
 
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<VerificationData | null>(null);

@@ -3,7 +3,7 @@ import { EditStudentDialog } from './components/EditStudentDialog';
 import { CompleteRegistrationDialog } from './components/CompleteRegistrationDialog';
 import { getAvatarUrl } from '@/utils/imageUtils';
 import { formatDateDMY } from '@/utils/dateUtils';
-import { useCallback, useEffect, useRef, useState, startTransition } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, startTransition } from 'react';
 import { cn } from '@/lib/utils';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
@@ -145,7 +145,7 @@ function getStudentStatus(validDate: string | null): { label: string; type: 'exp
 export default function AllStudents() {
   const { user, isAdmin, isWarden, loading } = useAuth();
   const hasStaffAccess = isAdmin || isWarden;
-  const { selectedHostel } = useHostel();
+  const { selectedHostel, branches } = useHostel();
   const navigate = useNavigate();
   const [students, setStudents] = useState<Student[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -170,7 +170,17 @@ export default function AllStudents() {
   // Approval Workflow State
   const [activeTab, setActiveTab] = useState<'active' | 'pending'>('active');
   const [pendingRegistrations, setPendingRegistrations] = useState<PendingApplicant[]>([]);
-  const [pendingBranchFilter, setPendingBranchFilter] = useState<'All' | 'Q2' | 'Q2.0' | 'Q2.1'>('All');
+  const [pendingBranchFilter, setPendingBranchFilter] = useState<string>('All');
+  const pendingBranchOptions = useMemo(() => {
+    const codes = Array.from(
+      new Set(
+        (branches || [])
+          .map((b) => b.code || b.name)
+          .filter((code): code is string => Boolean(code && code.trim()))
+      )
+    );
+    return ['All', ...codes];
+  }, [branches]);
   const [isPendingLoading, setIsPendingLoading] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [registeringApplicant, setRegisteringApplicant] = useState<PendingApplicant | null>(null);
@@ -491,7 +501,7 @@ export default function AllStudents() {
           {/* Branch Quick Filter for Pending Approvals */}
           <div className="flex items-center justify-between gap-2 flex-wrap pb-1">
             <div className="flex items-center gap-1.5 bg-secondary/50 p-1 rounded-xl border border-border/60">
-              {(['All', 'Q2', 'Q2.0', 'Q2.1'] as const).map((branch) => (
+              {pendingBranchOptions.map((branch) => (
                 <button
                   key={branch}
                   type="button"

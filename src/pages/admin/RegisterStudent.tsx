@@ -486,7 +486,7 @@ function RegisterStudentContent() {
     }
   };
 
-  // Print Student ID Card
+  // Print Student ID Card safely via DOM construction (no document.write HTML interpolation)
   const handlePrintIDCard = () => {
     const cardElem = document.getElementById('student-id-card-element');
     if (!cardElem) return;
@@ -495,29 +495,62 @@ function RegisterStudentContent() {
       toast.error('Please allow popups to print ID card');
       return;
     }
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Student ID Card - ${formData.name || 'Student'}</title>
-          <style>
-            @page { size: auto; margin: 15mm; }
-            body { margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; background: #fff; font-family: sans-serif; }
-            @media print {
-              body { padding: 0; background: transparent; }
-              #student-id-card-element { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            }
-          </style>
-        </head>
-        <body>
-          ${cardElem.outerHTML}
-          <script>
-            setTimeout(() => { window.print(); window.close(); }, 600);
-          </script>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
+
+    const printDoc = printWindow.document;
+    printDoc.open();
+    let htmlEl = printDoc.documentElement;
+    if (!htmlEl) {
+      htmlEl = printDoc.createElement('html');
+      printDoc.appendChild(htmlEl);
+    }
+    let headEl = printDoc.head;
+    if (!headEl) {
+      headEl = printDoc.createElement('head');
+      htmlEl.appendChild(headEl);
+    } else {
+      while (headEl.firstChild) headEl.removeChild(headEl.firstChild);
+    }
+    let bodyEl = printDoc.body;
+    if (!bodyEl) {
+      bodyEl = printDoc.createElement('body');
+      htmlEl.appendChild(bodyEl);
+    } else {
+      while (bodyEl.firstChild) bodyEl.removeChild(bodyEl.firstChild);
+    }
+
+    const titleEl = printDoc.createElement('title');
+    titleEl.textContent = `Student ID Card - ${formData.name || 'Student'}`;
+    headEl.appendChild(titleEl);
+
+    document.querySelectorAll('link[rel="stylesheet"], style').forEach((styleNode) => {
+      headEl.appendChild(printDoc.importNode(styleNode, true));
+    });
+
+    const styleEl = printDoc.createElement('style');
+    styleEl.textContent = [
+      '@page { size: auto; margin: 15mm; }',
+      'body { margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; background: #fff; font-family: sans-serif; }',
+      '@media print {',
+      '  body { padding: 0; background: transparent; }',
+      '  #student-id-card-element { -webkit-print-color-adjust: exact; print-color-adjust: exact; }',
+      '}',
+    ].join('\n');
+    headEl.appendChild(styleEl);
+
+    bodyEl.appendChild(printDoc.importNode(cardElem, true));
+    printDoc.close();
+
+    try {
+      printWindow.opener = null;
+    } catch {
+      // Ignore read-only opener in test doubles
+    }
+
+    printWindow.focus();
+    setTimeout(() => {
+      printWindow.print();
+      printWindow.close();
+    }, 600);
   };
 
   if (loading) {
@@ -1245,7 +1278,7 @@ function RegisterStudentContent() {
                     email={formData.email || 'karan@example.com'}
                     username={formData.username || 'karan123'}
                     roomNo={roomDisplayName}
-                    hostel={selectedHostel || 'Q2'}
+                    hostel={selectedHostel || currentBranch?.code || 'Hostel'}
                     fees={formData.fees || '5000'}
                     startDate={startDate}
                   />

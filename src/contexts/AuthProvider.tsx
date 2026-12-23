@@ -105,7 +105,10 @@ interface AuthState {
   profile: Profile | null;
   policyStatus: PolicyStatusSummary | null;
   features: Record<string, boolean>;
+  hasExplicitFeatures: boolean;
 }
+
+const CORE_SAFE_FEATURES = ['student_management', 'room_management', 'fee_management', 'reports'] as const;
 
 const LOGGED_OUT_STATE: AuthState = {
   user: null,
@@ -116,6 +119,7 @@ const LOGGED_OUT_STATE: AuthState = {
   profile: null,
   policyStatus: null,
   features: {},
+  hasExplicitFeatures: false,
 };
 
 // SECURITY NOTE: `isAdmin` / `isPrimaryAdmin` below are UX-only hints used to show
@@ -131,31 +135,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { user, isAdmin, isWarden, isSuperAdmin, isPrimaryAdmin, profile, policyStatus, features } = authState;
 
   const hasFeature = useCallback((featureKey: string): boolean => {
-    if (authState.isSuperAdmin || authState.user?.isSuperAdmin || authState.user?.role === 'super_admin') return true;
-    const coreFeatures = ['student_management', 'room_management', 'fee_management', 'reports'];
-    if (coreFeatures.includes(featureKey)) return true;
-    if (authState.features && Object.keys(authState.features).length > 0) {
-      return !!authState.features[featureKey];
+    if (authState.isSuperAdmin || authState.user?.isSuperAdmin || authState.user?.role === 'super_admin') {
+      return true;
     }
-    if (authState.isAdmin) {
-      const defaultAdminFeatures = [
-        'student_management',
-        'room_management',
-        'fee_management',
-        'security_deposit',
-        'expense_management',
-        'attendance',
-        'mess_management',
-        'laundry',
-        'complaints',
-        'reports',
-        'notifications',
-        'advanced_analytics',
-        'registration_form_builder',
-      ];
-      return defaultAdminFeatures.includes(featureKey);
+    if (authState.hasExplicitFeatures) {
+      return Boolean(authState.features[featureKey]);
     }
-    return !!authState.features[featureKey];
+    // Legacy fallback: preserve only core safe defaults when backend response lacks a features object
+    if (authState.isAdmin || authState.isWarden) {
+      return (CORE_SAFE_FEATURES as readonly string[]).includes(featureKey);
+    }
+    return false;
   }, [authState]);
 
   const fetchProfile = useCallback(async () => {
@@ -218,6 +208,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         // Single setState → 1 re-render
+        const hasExplicitFeatures = Boolean(userFeatures && typeof userFeatures === 'object');
         setAuthState({
           user: mappedUser,
           isSuperAdmin: userData.role === 'super_admin' || !!userData.isSuperAdmin,
@@ -226,7 +217,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           isPrimaryAdmin: Boolean(userData.isPrimaryAdmin ?? userData.is_primary ?? (userData.role === 'super_admin' || userData.isSuperAdmin)),
           profile: newProfile,
           policyStatus: resolvedPolicyStatus ?? null,
-          features: (userFeatures && typeof userFeatures === 'object') ? userFeatures : {},
+          features: hasExplicitFeatures && userFeatures ? userFeatures : {},
+          hasExplicitFeatures,
         });
 
         // Connect Socket.io client
@@ -311,11 +303,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
     };
 
-    const unsubscribeSync = subscribeAuthSync(() => {
-      clearTenantCache();
-      setAuthState(LOGGED_OUT_STATE);
-      disconnectSocket();
-    });
+    const unsubscribeSync = subscribeAuthSync(
+      () => {
+        clearTenantCache();
+        setAuthState(LOGGED_OUT_STATE);
+        disconnectSocket();
+      },
+      () => {
+        if (!getAccessToken() && hasRecoverableSession()) {
+          void (async () => {
+            try {
+              await performSilentRefresh();
+              await fetchProfile();
+            } catch {
+              // Ignore transient cross-tab sync failure if cookie isn't available
+            }
+          })();
+        }
+      }
+    );
 
     window.addEventListener('auth:unauthorized', handleUnauthorized);
     window.addEventListener('auth:policy_acceptance_required', handlePolicyRequired);
@@ -379,6 +385,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     // Single setState → 1 re-render on login
+    const hasExplicitFeatures = Boolean(data.features && typeof data.features === 'object');
     setAuthState({
       user: mappedUser,
       isSuperAdmin: userData.role === 'super_admin' || !!userData.isSuperAdmin,
@@ -387,7 +394,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isPrimaryAdmin: Boolean(userData.isPrimaryAdmin ?? userData.is_primary ?? (userData.role === 'super_admin' || userData.isSuperAdmin)),
       profile: newProfile,
       policyStatus: resolvedPolicyStatus ?? null,
-      features: (data.features && typeof data.features === 'object') ? data.features : {},
+      features: hasExplicitFeatures && data.features ? data.features : {},
+      hasExplicitFeatures,
     });
 
     // Connect Socket
@@ -444,7 +452,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         errorObj.requiresMfa = true;
         errorObj.mfaToken = response.data.mfaToken;
         errorObj.destinationMasked = response.data.destinationMasked;
-        return { error: errorObj };
+        const mfaResult = {
+          error: errorObj,
+          requiresMfa: true,
+          mfaToken: response.data.mfaToken as string | undefined,
+          destinationMasked: response.data.destinationMasked as string | undefined,
+        };
+        return mfaResult;
       }
 
       if (response.data?.success) {
@@ -466,6 +480,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       errorObj.mfaToken = data?.mfaToken;
       errorObj.destinationMasked = data?.destinationMasked;
       return { error: errorObj };
+    }
+  }, [fetchProfile, handleAuthSuccess]);
+
+  const verifyMfa = useCallback(async (
+    mfaToken: string,
+    otp: string,
+    portal: 'super_admin' | 'admin' | 'student' = 'student'
+  ): Promise<{ error: AuthActionError | null; user?: User; policyStatus?: PolicyStatusSummary | null }> => {
+    try {
+      const requestedPortal =
+        portal === 'super_admin' ? 'SUPER_ADMIN' : portal === 'admin' ? 'ADMIN' : 'STUDENT';
+      const response = await api.post('/auth/verify-mfa', {
+        mfaToken,
+        otp: otp.trim(),
+        portal: requestedPortal,
+      });
+      if (response.data?.success && response.data?.accessToken) {
+        const mappedUser = handleAuthSuccess(response.data);
+        if (response.data.features === undefined) {
+          await fetchProfile();
+        }
+        return { error: null, user: mappedUser, policyStatus: response.data.policyStatus ?? null };
+      }
+      return { error: new Error(response.data?.message || 'Verification failed') };
+    } catch (err: unknown) {
+      return { error: new Error(getErrorMessage(err, 'Invalid or expired verification code')) };
+    }
+  }, [fetchProfile, handleAuthSuccess]);
+
+  const exchangeOAuthCode = useCallback(async (
+    code: string
+  ): Promise<{ error: AuthActionError | null; user?: User; policyStatus?: PolicyStatusSummary | null }> => {
+    try {
+      const response = await api.post('/auth/oauth/exchange', { code });
+      if (response.data?.success && response.data?.accessToken) {
+        const mappedUser = handleAuthSuccess(response.data);
+        if (response.data.features === undefined) {
+          await fetchProfile();
+        }
+        return { error: null, user: mappedUser, policyStatus: response.data.policyStatus ?? null };
+      }
+      return { error: new Error(response.data?.message || 'OAuth code exchange failed') };
+    } catch (err: unknown) {
+      return { error: new Error(getErrorMessage(err, 'OAuth authentication failed')) };
     }
   }, [fetchProfile, handleAuthSuccess]);
 
@@ -613,6 +671,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     features,
     hasFeature,
     signIn,
+    verifyMfa,
+    exchangeOAuthCode,
     signInWithGoogle,
     requestGoogleRegistration,
     completeGoogleSetup,
@@ -632,6 +692,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     features,
     hasFeature,
     signIn,
+    verifyMfa,
+    exchangeOAuthCode,
     signInWithGoogle,
     requestGoogleRegistration,
     completeGoogleSetup,

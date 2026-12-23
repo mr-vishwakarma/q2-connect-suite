@@ -23,6 +23,7 @@ export const api = axios.create({
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
   },
   timeout: 60000,
 });
@@ -35,14 +36,16 @@ api.interceptors.request.use(
       config.headers.Authorization = `Bearer ${token}`;
     }
 
-    const activeHostelId = sessionStorage.getItem('selectedHostelId') || localStorage.getItem('selectedHostelId');
-    if (activeHostelId && config.headers) {
-      config.headers['x-hostel-id'] = activeHostelId;
-    }
+    if (typeof window !== 'undefined') {
+      const activeHostelId = localStorage.getItem('selectedHostelId') || sessionStorage.getItem('selectedHostelId');
+      if (activeHostelId && config.headers) {
+        config.headers['x-hostel-id'] = activeHostelId;
+      }
 
-    const activeOrgId = sessionStorage.getItem('selectedOrganizationId') || localStorage.getItem('selectedOrganizationId');
-    if (activeOrgId && config.headers) {
-      config.headers['x-organization-id'] = activeOrgId;
+      const activeOrgId = localStorage.getItem('selectedOrganizationId') || sessionStorage.getItem('selectedOrganizationId');
+      if (activeOrgId && config.headers) {
+        config.headers['x-organization-id'] = activeOrgId;
+      }
     }
 
     return config;
@@ -50,37 +53,38 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Single-flight silent refresh queue
-interface QueuedRequest {
-  resolve: (token: string | null) => void;
-  reject: (error: unknown) => void;
-}
-
-let isRefreshing = false;
-let failedRequestsQueue: QueuedRequest[] = [];
-
-const processQueue = (error: unknown, token: string | null = null) => {
-  failedRequestsQueue.forEach((prom) => {
-    if (error) {
-      prom.reject(error);
-    } else {
-      prom.resolve(token);
-    }
-  });
-  failedRequestsQueue = [];
-};
+// Shared single-flight silent refresh mutex across initAuth() and 401 interceptors
+let refreshPromise: Promise<string> | null = null;
 
 export async function performSilentRefresh(): Promise<string> {
-  const fallbackRefreshToken = getFallbackRefreshToken();
-  const response = await axios.post(
-    `${API_URL}/auth/refresh`,
-    fallbackRefreshToken ? { refreshToken: fallbackRefreshToken } : {},
-    { withCredentials: true, timeout: 20000 }
-  );
-  const { accessToken, refreshToken: newRefreshToken } = response.data;
-  setAuthTokens(accessToken, newRefreshToken);
-  api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
-  return accessToken;
+  if (refreshPromise) {
+    return refreshPromise;
+  }
+
+  refreshPromise = (async () => {
+    try {
+      const fallbackRefreshToken = getFallbackRefreshToken();
+      const response = await axios.post(
+        `${API_URL}/auth/refresh`,
+        fallbackRefreshToken ? { refreshToken: fallbackRefreshToken } : {},
+        {
+          withCredentials: true,
+          timeout: 20000,
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+        }
+      );
+      const { accessToken, refreshToken: newRefreshToken } = response.data;
+      setAuthTokens(accessToken, newRefreshToken);
+      api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
+      return accessToken;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
 }
 
 api.interceptors.response.use(
@@ -88,7 +92,7 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
-    // Handle expired 15m access token (skip refresh loop on /auth/refresh itself)
+    // Handle expired 15m access token (skip refresh loop on /auth/refresh and /auth/login)
     if (
       error.response?.status === 401 &&
       originalRequest &&
@@ -96,34 +100,30 @@ api.interceptors.response.use(
       !String(originalRequest.url || '').includes('/auth/refresh') &&
       !String(originalRequest.url || '').includes('/auth/login')
     ) {
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          failedRequestsQueue.push({ resolve, reject });
-        })
-          .then((token) => {
-            originalRequest.headers.Authorization = `Bearer ${token}`;
-            return api(originalRequest);
-          })
-          .catch((err) => Promise.reject(err));
-      }
-
       if (!hasRecoverableSession()) {
         window.dispatchEvent(new Event('auth:unauthorized'));
         return Promise.reject(error);
       }
 
       originalRequest._retry = true;
-      isRefreshing = true;
 
       try {
-        const accessToken = await performSilentRefresh();
-        originalRequest.headers.Authorization = `Bearer ${accessToken}`;
-        processQueue(null, accessToken);
-        isRefreshing = false;
+        const currentToken = getAccessToken();
+        const sentAuth = String(
+          originalRequest.headers?.Authorization || originalRequest.headers?.authorization || ''
+        );
+        const sentToken = sentAuth.startsWith('Bearer ') ? sentAuth.slice(7) : '';
+
+        const accessToken =
+          currentToken && currentToken !== sentToken && !refreshPromise
+            ? currentToken
+            : await performSilentRefresh();
+
+        if (originalRequest.headers) {
+          originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+        }
         return api(originalRequest);
       } catch (refreshError) {
-        processQueue(refreshError, null);
-        isRefreshing = false;
         clearAuthTokens();
         window.dispatchEvent(new Event('auth:unauthorized'));
         return Promise.reject(refreshError);
@@ -152,23 +152,24 @@ api.interceptors.response.use(
   }
 );
 
-// Socket.io helper with reconnection, tab visibility, and memory cleanup
+// Socket.io helper with dynamic auth callback, tab visibility reconnect, and clean teardown
 let socket: Socket | null = null;
 let visibilityListenerAttached = false;
 
-export const getSocket = (): Socket => {
-  const token = getAccessToken();
+const handleVisibilityChange = () => {
+  const currentToken = getAccessToken();
+  if (typeof document !== 'undefined' && !document.hidden && socket && !socket.connected && currentToken) {
+    socket.connect();
+  }
+};
 
+export const getSocket = (): Socket => {
   if (socket) {
-    const authPayload = socket.auth as { token?: string } | undefined;
-    if (token && authPayload?.token !== token) {
-      socket.auth = { token };
-    }
     return socket;
   }
 
   socket = io(SOCKET_URL, {
-    auth: { token },
+    auth: (cb) => cb({ token: getAccessToken() }),
     transports: ['websocket', 'polling'],
     autoConnect: false,
     reconnection: true,
@@ -181,19 +182,17 @@ export const getSocket = (): Socket => {
   // Single tab visibility listener to manage socket reconnection without duplicate listeners
   if (!visibilityListenerAttached && typeof document !== 'undefined') {
     visibilityListenerAttached = true;
-    document.addEventListener('visibilitychange', () => {
-      const currentToken = getAccessToken();
-      if (!document.hidden && socket && !socket.connected && currentToken) {
-        socket.auth = { token: currentToken };
-        socket.connect();
-      }
-    });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
   }
 
   return socket;
 };
 
 export const disconnectSocket = () => {
+  if (visibilityListenerAttached && typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    visibilityListenerAttached = false;
+  }
   if (socket) {
     socket.removeAllListeners();
     socket.disconnect();

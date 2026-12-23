@@ -5,7 +5,7 @@ import { VitePWA } from "vite-plugin-pwa";
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  envPrefix: ['VITE_', 'GOOGLE_', 'API_', 'SITE_'],
+  envPrefix: ['VITE_'],
   server: {
     host: "0.0.0.0",
     port: 8080,
@@ -14,7 +14,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
+      includeAssets: ['favicon.ico', 'apple-touch-icon.png'],
       manifest: {
         name: 'Hosteliq',
         short_name: 'Hosteliq',
@@ -50,41 +50,51 @@ export default defineConfig({
     chunkSizeWarningLimit: 1600,
     rollupOptions: {
       output: {
-        manualChunks(id) {
-          const normalizedId = id.replace(/\\/g, '/');
-          if (normalizedId.includes('node_modules')) {
-            if (
-              normalizedId.includes('/react/') ||
-              normalizedId.includes('/react-dom/') ||
-              normalizedId.includes('/react-router-dom/') ||
-              normalizedId.includes('/react-router/')
-            ) {
-              return 'vendor-react';
-            }
-            if (normalizedId.includes('three') || normalizedId.includes('@react-three')) {
-              return 'vendor-three';
-            }
-            if (normalizedId.includes('xlsx')) {
-              return 'vendor-sheets';
-            }
-            if (normalizedId.includes('jspdf') || normalizedId.includes('html2canvas')) {
-              return 'vendor-pdf';
-            }
-            if (normalizedId.includes('recharts')) {
-              return 'vendor-charts';
-            }
-            if (normalizedId.includes('@tanstack/react-query')) {
-              return 'vendor-query';
-            }
-            if (normalizedId.includes('socket.io-client')) {
-              return 'vendor-socket';
-            }
-            if (normalizedId.includes('lucide-react') || normalizedId.includes('framer-motion') || normalizedId.includes('@radix-ui')) {
-              return 'vendor-ui';
-            }
-          }
-        }
-      }
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /(?:[\\/]node_modules[\\/](?:react|react-dom|scheduler|react-router-dom|react-router)[\\/]|vite[\\/]preload-helper)/,
+              priority: 60,
+            },
+            {
+              name: 'vendor-ui',
+              test: /[\\/]node_modules[\\/](?:lucide-react|framer-motion|@radix-ui|clsx|tailwind-merge|class-variance-authority)[\\/]/,
+              priority: 50,
+            },
+            {
+              name: 'vendor-query',
+              test: /[\\/]node_modules[\\/]@tanstack[\\/]react-query[\\/]/,
+              priority: 45,
+            },
+            {
+              name: 'vendor-socket',
+              test: /[\\/]node_modules[\\/]socket\.io-client[\\/]/,
+              priority: 45,
+            },
+            {
+              name: 'vendor-three',
+              test: /[\\/]node_modules[\\/](?:three|@react-three)[\\/]/,
+              priority: 40,
+            },
+            {
+              name: 'vendor-sheets',
+              test: /[\\/]node_modules[\\/]xlsx[\\/]/,
+              priority: 40,
+            },
+            {
+              name: 'vendor-pdf',
+              test: /[\\/]node_modules[\\/](?:jspdf|jspdf-autotable|html2canvas)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'vendor-charts',
+              test: /[\\/]node_modules[\\/]recharts[\\/]/,
+              priority: 30,
+            },
+          ],
+        },
+      },
     }
   },
 });

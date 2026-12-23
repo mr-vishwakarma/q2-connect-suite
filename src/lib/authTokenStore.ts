@@ -2,10 +2,9 @@
  * Frontend Access-Token Memory Store & Cross-Site Refresh Coordinator
  *
  * - Keeps short-lived (15m) accessToken strictly in JS module memory (not localStorage).
- * - Relies on backend HttpOnly `hosteliq_rt` cookie via `withCredentials: true` for refresh/logout,
- *   with a controlled session fallback while frontend (hosteliq.in) and backend (onrender.com)
- *   operate across different sites (e.g., mobile Safari ITP before api.hosteliq.in cutover).
- * - Coordinates multi-tab logout via BroadcastChannel / storage events.
+ * - Keeps cross-origin refresh fallback strictly in sessionStorage (never localStorage).
+ * - Relies on backend HttpOnly `hosteliq_rt` cookie via `withCredentials: true` for refresh/logout.
+ * - Coordinates multi-tab logout/login sync via BroadcastChannel / storage events.
  */
 
 const SESSION_MARKER_KEY = 'hosteliq_session_active';
@@ -31,11 +30,15 @@ export function getAccessToken(): string | null {
   if (inMemoryAccessToken) return inMemoryAccessToken;
   // Clean transition: if a legacy localStorage accessToken exists before rotation, migrate to memory once
   if (typeof window !== 'undefined') {
-    const legacy = localStorage.getItem(LEGACY_ACCESS_KEY);
-    if (legacy) {
-      inMemoryAccessToken = legacy;
-      localStorage.removeItem(LEGACY_ACCESS_KEY);
-      return inMemoryAccessToken;
+    try {
+      const legacy = localStorage.getItem(LEGACY_ACCESS_KEY);
+      if (legacy) {
+        inMemoryAccessToken = legacy;
+        localStorage.removeItem(LEGACY_ACCESS_KEY);
+        return inMemoryAccessToken;
+      }
+    } catch {
+      // ignore storage errors
     }
   }
   return null;
@@ -43,29 +46,53 @@ export function getAccessToken(): string | null {
 
 export function getFallbackRefreshToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem(FALLBACK_REFRESH_KEY) || null;
+  try {
+    const sessionVal = sessionStorage.getItem(FALLBACK_REFRESH_KEY);
+    if (sessionVal) return sessionVal;
+    const legacyVal = localStorage.getItem(FALLBACK_REFRESH_KEY);
+    if (legacyVal) {
+      sessionStorage.setItem(FALLBACK_REFRESH_KEY, legacyVal);
+      localStorage.removeItem(FALLBACK_REFRESH_KEY);
+      return legacyVal;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
 }
 
 export function hasRecoverableSession(): boolean {
   if (inMemoryAccessToken) return true;
   if (typeof window === 'undefined') return false;
-  return Boolean(
-    localStorage.getItem(SESSION_MARKER_KEY) ||
-    localStorage.getItem(FALLBACK_REFRESH_KEY) ||
-    localStorage.getItem(LEGACY_ACCESS_KEY)
-  );
+  try {
+    return Boolean(
+      localStorage.getItem(SESSION_MARKER_KEY) ||
+      sessionStorage.getItem(FALLBACK_REFRESH_KEY) ||
+      localStorage.getItem(FALLBACK_REFRESH_KEY) ||
+      localStorage.getItem(LEGACY_ACCESS_KEY)
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function setAuthTokens(accessToken: string, refreshToken?: string | null, broadcast = true): void {
   inMemoryAccessToken = accessToken || null;
   if (typeof window !== 'undefined') {
-    // Ensure access token is not retained in localStorage
-    localStorage.removeItem(LEGACY_ACCESS_KEY);
-    if (accessToken) {
-      localStorage.setItem(SESSION_MARKER_KEY, '1');
-    }
-    if (refreshToken) {
-      localStorage.setItem(FALLBACK_REFRESH_KEY, refreshToken);
+    try {
+      // Ensure access token and refresh token are never retained in localStorage
+      localStorage.removeItem(LEGACY_ACCESS_KEY);
+      localStorage.removeItem(FALLBACK_REFRESH_KEY);
+      if (accessToken) {
+        localStorage.setItem(SESSION_MARKER_KEY, '1');
+      }
+      if (refreshToken) {
+        sessionStorage.setItem(FALLBACK_REFRESH_KEY, refreshToken);
+      } else if (refreshToken === null) {
+        sessionStorage.removeItem(FALLBACK_REFRESH_KEY);
+      }
+    } catch {
+      // ignore storage errors
     }
   }
   if (broadcast) {
@@ -76,9 +103,14 @@ export function setAuthTokens(accessToken: string, refreshToken?: string | null,
 export function clearAuthTokens(broadcast = true): void {
   inMemoryAccessToken = null;
   if (typeof window !== 'undefined') {
-    localStorage.removeItem(LEGACY_ACCESS_KEY);
-    localStorage.removeItem(FALLBACK_REFRESH_KEY);
-    localStorage.removeItem(SESSION_MARKER_KEY);
+    try {
+      localStorage.removeItem(LEGACY_ACCESS_KEY);
+      localStorage.removeItem(FALLBACK_REFRESH_KEY);
+      localStorage.removeItem(SESSION_MARKER_KEY);
+      sessionStorage.removeItem(FALLBACK_REFRESH_KEY);
+    } catch {
+      // ignore storage errors
+    }
   }
   if (broadcast) {
     getChannel()?.postMessage({ type: 'SIGNED_OUT' });
