@@ -5,6 +5,99 @@ const Room = require('../models/Room');
 const Subscription = require('../models/Subscription');
 const AuditLog = require('../models/AuditLog');
 const Plan = require('../models/Plan');
+const Invoice = require('../models/Invoice');
+const Payment = require('../models/Payment');
+
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function buildTrailingMonthBuckets(count = 6) {
+  const now = new Date();
+  const buckets = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    buckets.push({
+      key: `${y}-${m}`,
+      label: MONTH_LABELS[d.getUTCMonth()],
+    });
+  }
+  const windowStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (count - 1), 1));
+  return { buckets, windowStart };
+}
+
+async function getTrailingSixMonthMetrics() {
+  const { buckets, windowStart } = buildTrailingMonthBuckets(6);
+
+  const [orgTrendRes, studentTrendRes, revenueTrendRes] = await Promise.all([
+    Organization.aggregate([
+      { $match: { isDeleted: false } },
+      {
+        $facet: {
+          baseline: [{ $match: { createdAt: { $lt: windowStart } } }, { $count: 'count' }],
+          monthly: [
+            { $match: { createdAt: { $gte: windowStart } } },
+            { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$createdAt' } }, count: { $sum: 1 } } },
+          ],
+        },
+      },
+    ]),
+    Student.aggregate([
+      { $match: { isActive: true } },
+      {
+        $facet: {
+          baseline: [{ $match: { createdAt: { $lt: windowStart } } }, { $count: 'count' }],
+          monthly: [
+            { $match: { createdAt: { $gte: windowStart } } },
+            { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$createdAt' } }, count: { $sum: 1 } } },
+          ],
+        },
+      },
+    ]),
+    Payment.aggregate([
+      {
+        $match: {
+          billingDomain: 'SAAS',
+          status: 'CAPTURED',
+        },
+      },
+      {
+        $project: {
+          effectiveDate: { $ifNull: ['$capturedAt', '$createdAt'] },
+          amountRupees: { $toDouble: { $ifNull: ['$amountRupees', 0] } },
+        },
+      },
+      { $match: { effectiveDate: { $gte: windowStart } } },
+      {
+        $group: {
+          _id: { $dateToString: { format: '%Y-%m', date: '$effectiveDate' } },
+          revenue: { $sum: '$amountRupees' },
+        },
+      },
+    ]),
+  ]);
+
+  const orgMonthly = new Map((orgTrendRes[0]?.monthly || []).map((r) => [r._id, r.count]));
+  const studentMonthly = new Map((studentTrendRes[0]?.monthly || []).map((r) => [r._id, r.count]));
+  const revenueMonthly = new Map((revenueTrendRes || []).map((r) => [r._id, Math.round(Number(r.revenue || 0))]));
+
+  let runningOrgs = orgTrendRes[0]?.baseline?.[0]?.count || 0;
+  let runningStudents = studentTrendRes[0]?.baseline?.[0]?.count || 0;
+
+  const series = buckets.map((b) => {
+    runningOrgs += orgMonthly.get(b.key) || 0;
+    runningStudents += studentMonthly.get(b.key) || 0;
+    const revenue = revenueMonthly.get(b.key) || 0;
+    return {
+      month: b.label,
+      organizations: runningOrgs,
+      students: runningStudents,
+      revenue,
+    };
+  });
+
+  return series;
+}
 
 const platformAnalyticsService = {
   async getPlatformStats() {
@@ -14,6 +107,8 @@ const platformAnalyticsService = {
       totalStudents,
       totalRooms,
       mrrAgg,
+      collectionAgg,
+      trailingSeries,
       recentActivity,
     ] = await Promise.all([
       Organization.aggregate([
@@ -66,6 +161,25 @@ const platformAnalyticsService = {
           },
         },
       ]),
+      Invoice.aggregate([
+        { $match: { invoiceType: 'SAAS_INVOICE', status: { $ne: 'VOID' } } },
+        {
+          $group: {
+            _id: null,
+            billedRupees: { $sum: { $toDouble: { $ifNull: ['$totalRupees', 0] } } },
+            collectedRupees: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$status', 'PAID'] },
+                  { $toDouble: { $ifNull: ['$totalRupees', 0] } },
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ]),
+      getTrailingSixMonthMetrics(),
       AuditLog.find().sort({ createdAt: -1, _id: -1 }).limit(10).lean(),
     ]);
 
@@ -75,9 +189,15 @@ const platformAnalyticsService = {
     const trialOrganizations = orgStatusMap.get('TRIAL') || 0;
     const suspendedOrganizations = orgStatusMap.get('SUSPENDED') || 0;
 
-    // Calculate Platform MRR via database aggregation
+    // Calculate Platform MRR and invoice collection rate from MongoDB aggregations
     const monthlyRecurringRevenue = Number(mrrAgg[0]?.mrr || 0);
     const annualRecurringRevenue = monthlyRecurringRevenue * 12;
+
+    const billedRupees = Number(collectionAgg[0]?.billedRupees || 0);
+    const collectedRupees = Number(collectionAgg[0]?.collectedRupees || 0);
+    const platformCollectionRate = billedRupees > 0
+      ? Math.min(100, Math.round((collectedRupees / billedRupees) * 1000) / 10)
+      : null;
 
     return {
       totalOrganizations,
@@ -89,7 +209,7 @@ const platformAnalyticsService = {
       totalRooms,
       monthlyRecurringRevenue,
       annualRecurringRevenue,
-      platformCollectionRate: 98.4,
+      platformCollectionRate,
       recentActivity: recentActivity.map((log) => ({
         id: log._id,
         action: log.action,
@@ -98,10 +218,10 @@ const platformAnalyticsService = {
         type: 'org',
       })),
       growthMetrics: {
-        months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
-        organizations: [1, 2, 4, 8, 12, totalOrganizations || 15],
-        students: [50, 120, 280, 450, 800, totalStudents || 1200],
-        revenue: [12000, 24000, 48000, 96000, 144000, monthlyRecurringRevenue || 180000],
+        months: trailingSeries.map((s) => s.month),
+        organizations: trailingSeries.map((s) => s.organizations),
+        students: trailingSeries.map((s) => s.students),
+        revenue: trailingSeries.map((s) => s.revenue),
       },
     };
   },
@@ -114,6 +234,7 @@ const platformAnalyticsService = {
       plans,
       subFacetRes,
       roomAggregation,
+      trailingSeries,
     ] = await Promise.all([
       Organization.aggregate([
         { $match: { isDeleted: false } },
@@ -205,6 +326,7 @@ const platformAnalyticsService = {
           },
         },
       ]),
+      getTrailingSixMonthMetrics(),
     ]);
 
     const orgStatusMap = new Map(orgStatusAgg.map((r) => [r._id, r.count]));
@@ -264,14 +386,14 @@ const platformAnalyticsService = {
         pastDueSubCount,
       },
       planDistribution,
-      monthlyTrends: [
-        { month: 'Jan', organizations: Math.max(1, Math.round(totalOrgs * 0.4)), students: Math.max(10, Math.round(totalStudents * 0.3)), mrr: Math.round(mrr * 0.4) },
-        { month: 'Feb', organizations: Math.max(2, Math.round(totalOrgs * 0.5)), students: Math.max(25, Math.round(totalStudents * 0.45)), mrr: Math.round(mrr * 0.52) },
-        { month: 'Mar', organizations: Math.max(3, Math.round(totalOrgs * 0.65)), students: Math.max(40, Math.round(totalStudents * 0.6)), mrr: Math.round(mrr * 0.68) },
-        { month: 'Apr', organizations: Math.max(5, Math.round(totalOrgs * 0.8)), students: Math.max(65, Math.round(totalStudents * 0.78)), mrr: Math.round(mrr * 0.82) },
-        { month: 'May', organizations: Math.max(7, Math.round(totalOrgs * 0.9)), students: Math.max(85, Math.round(totalStudents * 0.9)), mrr: Math.round(mrr * 0.91) },
-        { month: 'Jun', organizations: totalOrgs, students: totalStudents, mrr },
-      ],
+      // Real trailing 6-month captured SaaS revenue & cumulative growth (zero synthetic multipliers)
+      monthlyTrends: trailingSeries.map((s) => ({
+        month: s.month,
+        organizations: s.organizations,
+        students: s.students,
+        mrr: s.revenue,
+        revenue: s.revenue,
+      })),
     };
   },
 };
