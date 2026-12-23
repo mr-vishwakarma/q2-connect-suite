@@ -14,7 +14,6 @@ const compression = require('compression');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const mongoSanitize = require('express-mongo-sanitize');
-const xss = require('xss-clean');
 
 // Route imports
 const authRoutes = require('./routes/auth.routes');
@@ -108,9 +107,6 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Data sanitization against NoSQL query injection
 app.use(mongoSanitize());
-
-// Data sanitization against XSS
-app.use(xss());
 
 // Anti-caching header middleware for private dynamic API routes (public directory sets edge/browser caching)
 app.use('/api', (req, res, next) => {
