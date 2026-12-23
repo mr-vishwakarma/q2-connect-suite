@@ -21,6 +21,19 @@ const {
 } = require('./policyAssetStorage.service');
 const cacheService = require('./cache.service');
 const { logAuditAction } = require('../middleware/audit.middleware');
+const { startSafeTransaction } = require('../utils/transaction');
+
+function isAlreadyNormalizedContent(sc) {
+  return Boolean(
+    sc &&
+      typeof sc === 'object' &&
+      Array.isArray(sc.sections) &&
+      Array.isArray(sc.blocks) &&
+      sc.blocks.length > 0 &&
+      typeof sc.title === 'string' &&
+      sc.title.length > 0
+  );
+}
 
 const MANDATORY_CATEGORIES = [
   'TERMS_AND_CONDITIONS',
@@ -143,7 +156,7 @@ const invalidatePolicyCacheForOrg = async (organizationId, hostelId = null) => {
 const resolveApplicablePolicies = async (
   organizationId,
   hostelId = null,
-  { includeContent = true } = {}
+  { includeContent = true, bypassCache = false } = {}
 ) => {
   const resolvedHostelId = await resolveCanonicalHostelId(organizationId, hostelId);
 
@@ -182,7 +195,7 @@ const resolveApplicablePolicies = async (
     return result;
   };
 
-  if (!includeContent && organizationId) {
+  if (!includeContent && !bypassCache && organizationId) {
     const cacheKey = cacheService.CACHE_KEYS.policyMeta(
       organizationId,
       resolvedHostelId ? String(resolvedHostelId) : 'org'
@@ -190,7 +203,7 @@ const resolveApplicablePolicies = async (
     return await cacheService.getOrSet(cacheKey, 300, () => loadFromDb(false));
   }
 
-  return await loadFromDb(true);
+  return await loadFromDb(includeContent);
 };
 
 const buildReadinessFromResolved = (resolved) => {
@@ -943,57 +956,80 @@ const publishVersion = async ({ versionId, organizationId, userId, req = null })
     });
   }
 
-  const document = await HostelPolicyDocument.findById(version.documentId);
-  if (!document) {
-    const error = new Error('Parent document record not found');
-    error.statusCode = 404;
-    throw error;
-  }
-
-  if (document.currentPublishedVersionId) {
-    const currentPublished = await HostelPolicyVersion.findById(document.currentPublishedVersionId);
-    if (
-      currentPublished &&
-      currentPublished.status === 'PUBLISHED' &&
-      currentPublished.contentHash === version.contentHash
-    ) {
-      // Identical content: avoid creating redundant version bump / unnecessary student reacceptance
-      version.status = 'ARCHIVED';
-      version.updatedBy = userId;
-      await version.save();
-
-      document.draftVersionId = null;
-      document.status = 'PUBLISHED';
-      document.updatedBy = userId;
-      await document.save();
-
-      await invalidatePolicyCacheForOrg(organizationId);
-      return currentPublished;
+  const tx = await startSafeTransaction();
+  let publishedResult = version;
+  let shouldInvalidate = false;
+  try {
+    const txOpts = tx.hasTransaction ? { session: tx.session } : {};
+    const document = await tx.withSession(HostelPolicyDocument.findById(version.documentId));
+    if (!document) {
+      const error = new Error('Parent document record not found');
+      error.statusCode = 404;
+      throw error;
     }
 
-    await HostelPolicyVersion.findByIdAndUpdate(document.currentPublishedVersionId, {
-      $set: {
-        status: 'SUPERSEDED',
-        supersededAt: new Date(),
-        supersededBy: userId,
-      },
-    });
+    if (document.currentPublishedVersionId) {
+      const currentPublished = await tx.withSession(
+        HostelPolicyVersion.findById(document.currentPublishedVersionId)
+      );
+      if (
+        currentPublished &&
+        currentPublished.status === 'PUBLISHED' &&
+        currentPublished.contentHash === version.contentHash
+      ) {
+        // Identical content: avoid creating redundant version bump / unnecessary student reacceptance
+        version.status = 'ARCHIVED';
+        version.updatedBy = userId;
+        await version.save(txOpts);
+
+        document.draftVersionId = null;
+        document.status = 'PUBLISHED';
+        document.updatedBy = userId;
+        await document.save(txOpts);
+
+        publishedResult = currentPublished;
+        shouldInvalidate = true;
+        await tx.commit();
+        if (shouldInvalidate) await invalidatePolicyCacheForOrg(organizationId);
+        return publishedResult;
+      }
+
+      await HostelPolicyVersion.findByIdAndUpdate(
+        document.currentPublishedVersionId,
+        {
+          $set: {
+            status: 'SUPERSEDED',
+            supersededAt: new Date(),
+            supersededBy: userId,
+          },
+        },
+        txOpts
+      );
+    }
+
+    version.status = 'PUBLISHED';
+    version.isImmutable = true;
+    version.publishedAt = new Date();
+    version.publishedBy = userId;
+    version.updatedBy = userId;
+    await version.save(txOpts);
+
+    document.currentPublishedVersionId = version._id;
+    document.draftVersionId = null;
+    document.status = 'PUBLISHED';
+    document.updatedBy = userId;
+    await document.save(txOpts);
+
+    shouldInvalidate = true;
+    await tx.commit();
+  } catch (err) {
+    await tx.abort();
+    throw err;
   }
 
-  version.status = 'PUBLISHED';
-  version.isImmutable = true;
-  version.publishedAt = new Date();
-  version.publishedBy = userId;
-  version.updatedBy = userId;
-  await version.save();
-
-  document.currentPublishedVersionId = version._id;
-  document.draftVersionId = null;
-  document.status = 'PUBLISHED';
-  document.updatedBy = userId;
-  await document.save();
-
-  await invalidatePolicyCacheForOrg(organizationId);
+  if (shouldInvalidate) {
+    await invalidatePolicyCacheForOrg(organizationId);
+  }
 
   await safeAuditLog({
     req,
@@ -1015,30 +1051,39 @@ const publishVersion = async ({ versionId, organizationId, userId, req = null })
 /**
  * Retrieves version history for a document.
  */
-const getVersionHistory = async (documentId, organizationId) => {
+const getVersionHistory = async (documentId, organizationId, options = {}) => {
   const filter = { documentId };
   if (organizationId) filter.organizationId = organizationId;
 
+  const page = Math.max(1, parseInt(options.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(options.limit, 10) || 50));
+  const skip = (page - 1) * limit;
+
   const versions = await HostelPolicyVersion.find(filter)
     .sort({ versionNumber: -1 })
+    .skip(skip)
+    .limit(limit)
     .populate('publishedBy', 'name email')
     .populate('createdBy', 'name email')
     .lean();
 
   return versions.map((v) => ({
     ...v,
-    structuredContent: normalizeStructuredContent(v.structuredContent, {
-      defaultTitle: v.title,
-      category: v.category,
-    }),
+    structuredContent: isAlreadyNormalizedContent(v.structuredContent)
+      ? v.structuredContent
+      : normalizeStructuredContent(v.structuredContent, {
+          defaultTitle: v.title,
+          category: v.category,
+        }),
   }));
 };
 
 /**
  * Retrieves applicable policies for a student and verifies their acceptance status.
  * Set `light = true` on API gate checks to eliminate heavy text payloads and duplicate DB queries.
+ * Set `bypassCache = true` for mandatory gate compliance checks so newly published policies apply immediately.
  */
-const getStudentPolicyStatus = async (user, studentDoc = null, { light = false } = {}) => {
+const getStudentPolicyStatus = async (user, studentDoc = null, { light = false, bypassCache = false } = {}) => {
   let student = studentDoc;
   if (!student) {
     student = await Student.findOne({ userId: user._id })
@@ -1065,6 +1110,7 @@ const getStudentPolicyStatus = async (user, studentDoc = null, { light = false }
   // Resolve once (light projection for gate checks, full content for viewer/acceptance screen)
   const resolvedVersions = await resolveApplicablePolicies(organizationId, hostelId, {
     includeContent: !light,
+    bypassCache,
   });
   const readiness = buildReadinessFromResolved(resolvedVersions);
 
@@ -1208,10 +1254,12 @@ const getStudentPolicyStatus = async (user, studentDoc = null, { light = false }
         acceptedAt: existingAcceptance?.acceptedAt || null,
       });
     } else {
-      const canonicalStructured = normalizeStructuredContent(version.structuredContent, {
-        defaultTitle: version.title,
-        category: version.category,
-      });
+      const canonicalStructured = isAlreadyNormalizedContent(version.structuredContent)
+        ? version.structuredContent
+        : normalizeStructuredContent(version.structuredContent, {
+            defaultTitle: version.title,
+            category: version.category,
+          });
       applicableVersions.push({
         documentId: version.documentId,
         versionId: version._id,
@@ -1386,40 +1434,28 @@ const recordStudentAcceptance = async ({
     throw error;
   }
 
-  // Persist using MongoDB transaction when replica set supports it, falling back safely on standalone instances
-  const persistRecords = async (session = null) => {
-    const results = [];
-    for (const record of recordsToInsert) {
-      const res = await HostelPolicyAcceptance.findOneAndUpdate(
-        { studentId: record.studentId, versionId: record.versionId },
-        { $setOnInsert: record },
-        { upsert: true, new: true, ...(session ? { session } : {}) }
-      );
-      results.push(res);
-    }
-    return results;
-  };
+  // Persist atomically via bulkWrite inside a safe transaction (falls back cleanly on standalone MongoDB)
+  const bulkOps = recordsToInsert.map((record) => ({
+    updateOne: {
+      filter: { studentId: record.studentId, versionId: record.versionId },
+      update: { $setOnInsert: record },
+      upsert: true,
+    },
+  }));
 
-  let results = [];
-  let session = null;
+  let acceptedCount = recordsToInsert.length;
+  const tx = await startSafeTransaction();
   try {
-    session = await mongoose.startSession();
-    try {
-      await session.withTransaction(async () => {
-        results = await persistRecords(session);
-      });
-    } catch (txErr) {
-      const msg = String(txErr?.message || '');
-      if (msg.includes('Transaction numbers are only allowed on a replica set') || msg.includes('does not support')) {
-        results = await persistRecords(null);
-      } else {
-        throw txErr;
-      }
-    }
-  } finally {
-    if (session) {
-      await session.endSession().catch(() => {});
-    }
+    const bulkResult = await HostelPolicyAcceptance.bulkWrite(
+      bulkOps,
+      tx.hasTransaction ? { session: tx.session, ordered: false } : { ordered: false }
+    );
+    acceptedCount =
+      (bulkResult?.upsertedCount || 0) + (bulkResult?.matchedCount || 0) || recordsToInsert.length;
+    await tx.commit();
+  } catch (txErr) {
+    await tx.abort();
+    throw txErr;
   }
 
   await safeAuditLog({
@@ -1428,17 +1464,17 @@ const recordStudentAcceptance = async ({
     entityType: 'HostelPolicyAcceptance',
     entityId: student._id,
     newValue: {
-      acceptedCount: results.length,
+      acceptedCount,
       finalDeclarationAccepted: Boolean(finalDeclarationAccepted),
       versions: recordsToInsert.map((r) => ({ category: r.category, versionNumber: r.versionNumber })),
     },
   });
 
-  const updatedStatus = await getStudentPolicyStatus(user, student, { light: false });
+  const updatedStatus = await getStudentPolicyStatus(user, student, { light: false, bypassCache: true });
 
   return {
     success: true,
-    acceptedCount: results.length,
+    acceptedCount,
     allAccepted: updatedStatus.allAccepted,
     requiresAcceptance: !updatedStatus.allAccepted,
     status: updatedStatus,
@@ -1446,11 +1482,17 @@ const recordStudentAcceptance = async ({
 };
 
 /**
- * Retrieves complete student acceptance history including readable document content links.
+ * Retrieves paginated student acceptance history including readable document content links.
  */
-const getStudentAcceptanceHistory = async (studentId) => {
+const getStudentAcceptanceHistory = async (studentId, options = {}) => {
+  const page = Math.max(1, parseInt(options.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(options.limit, 10) || 50));
+  const skip = (page - 1) * limit;
+
   const history = await HostelPolicyAcceptance.find({ studentId })
     .sort({ acceptedAt: -1 })
+    .skip(skip)
+    .limit(limit)
     .populate('versionId', 'title versionLabel effectiveDate publishedAt structuredContent rawText sourceType status')
     .lean();
 
@@ -1469,10 +1511,12 @@ const getStudentAcceptanceHistory = async (studentId) => {
     publishedAt: h.versionId?.publishedAt,
     versionStatus: h.versionId?.status,
     sourceType: h.versionId?.sourceType || 'PDF',
-    structuredContent: normalizeStructuredContent(h.versionId?.structuredContent, {
-      defaultTitle: h.versionId?.title || CATEGORY_METADATA[h.category]?.title,
-      category: h.category,
-    }),
+    structuredContent: isAlreadyNormalizedContent(h.versionId?.structuredContent)
+      ? h.versionId.structuredContent
+      : normalizeStructuredContent(h.versionId?.structuredContent, {
+          defaultTitle: h.versionId?.title || CATEGORY_METADATA[h.category]?.title,
+          category: h.category,
+        }),
     rawText: h.versionId?.rawText,
   }));
 };

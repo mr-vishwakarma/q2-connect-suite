@@ -1,16 +1,36 @@
 /**
  * Health & Dependency Diagnostic Endpoints (Phase G)
- * 
+ *
  * Provides:
- * - GET /api/health/live   -> Liveness Probe (process responsiveness, uptime, heap)
- * - GET /api/health/ready  -> Readiness Probe (deep dependency status for Mongo, Redis, BullMQ)
- * - GET /api/health        -> Backward compatible health check
+ * - GET /api/health/live             -> Liveness Probe (process responsiveness, uptime, heap)
+ * - GET /api/health/ready            -> Public Readiness Probe (redacts internal hosts/ports/lastError; 2s Mongo ping timeout)
+ * - GET /api/health/email-diagnostic -> Protected Super Admin Email Transport Diagnostic Probe
+ * - GET /api/health                  -> Backward compatible health check
  */
 
 const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const { getRedisStatus } = require('../config/redis');
+const { protect } = require('../middleware/auth.middleware');
+const { requireSuperAdmin } = require('../middleware/rbac.middleware');
+
+const MONGO_PING_TIMEOUT_MS = 2000;
+
+async function pingMongoWithTimeout(timeoutMs = MONGO_PING_TIMEOUT_MS) {
+  let timer = null;
+  try {
+    await Promise.race([
+      mongoose.connection.db.admin().ping(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('MongoDB ping timeout')), timeoutMs);
+        if (typeof timer.unref === 'function') timer.unref();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 /**
  * Liveness Probe: Checks if the Node.js process is alive and responsive.
@@ -33,31 +53,28 @@ router.get('/live', (req, res) => {
 });
 
 /**
- * Readiness Probe: Checks whether the service is ready to accept user traffic.
- * Inspects MongoDB connection and Redis/BullMQ status.
+ * Public Readiness Probe: Checks whether the service is ready to accept user traffic.
+ * Intentionally redacts internal infrastructure metadata (mongodb.host, smtp.host, smtp.port, lastError).
  */
 router.get('/ready', async (req, res) => {
   const startTime = Date.now();
   const dependencies = {};
   let isReady = true;
 
-  // 1. Check MongoDB
+  // 1. Check MongoDB (bounded 2000ms ping)
   const mongoState = mongoose.connection.readyState;
-  // readyState: 0 = disconnected, 1 = connected, 2 = connecting, 3 = disconnecting
-  if (mongoState === 1) {
+  if (mongoState === 1 && mongoose.connection.db) {
     try {
       const pingStart = Date.now();
-      await mongoose.connection.db.admin().ping();
+      await pingMongoWithTimeout(MONGO_PING_TIMEOUT_MS);
       dependencies.mongodb = {
         status: 'HEALTHY',
         latencyMs: Date.now() - pingStart,
-        host: mongoose.connection.host,
       };
-    } catch (err) {
+    } catch {
       isReady = false;
       dependencies.mongodb = {
         status: 'UNAVAILABLE',
-        error: err.message,
       };
     }
   } else {
@@ -68,7 +85,7 @@ router.get('/ready', async (req, res) => {
     };
   }
 
-  // 2. Check Redis & Background Queues
+  // 2. Check Redis & Background Queues (no lastError exposure on public endpoint)
   const redisHealth = getRedisStatus();
   if (redisHealth.ready) {
     dependencies.redis = {
@@ -79,7 +96,6 @@ router.get('/ready', async (req, res) => {
     dependencies.redis = {
       status: 'DEGRADED',
       configured: true,
-      lastError: redisHealth.lastError,
     };
   } else {
     dependencies.redis = {
@@ -104,30 +120,27 @@ router.get('/ready', async (req, res) => {
     environment: process.env.RAZORPAY_ENVIRONMENT || 'test',
   };
 
-  // 5. Transactional Email Configuration (Resend primary + SMTP fallback)
-  const { getMailConfigStatus, verifyMailConnection } = require('../utils/email');
+  // 5. Transactional Email Configuration (smtp.host & smtp.port redacted on public probe)
+  const { getMailConfigStatus } = require('../utils/email');
   const mailConfig = getMailConfigStatus();
   dependencies.email = {
     status: mailConfig.configured ? 'CONFIGURED' : 'CONFIGURATION_MISSING',
     configured: mailConfig.configured,
     primaryProvider: mailConfig.primaryProvider,
-    from: mailConfig.from,
     resend: {
       configured: mailConfig.resend.configured,
-      senderAddress: mailConfig.resend.senderAddress,
-      domain: mailConfig.resend.domain,
     },
     smtp: {
       configured: mailConfig.smtp.configured,
-      host: mailConfig.smtp.host,
-      port: mailConfig.smtp.port,
       secure: mailConfig.smtp.secure,
     },
   };
 
   const totalDurationMs = Date.now() - startTime;
   const overallStatus = isReady
-    ? (dependencies.redis.status === 'HEALTHY' ? 'OPERATIONAL' : 'DEGRADED')
+    ? dependencies.redis.status === 'HEALTHY'
+      ? 'OPERATIONAL'
+      : 'DEGRADED'
     : 'UNAVAILABLE';
 
   const statusCode = isReady ? 200 : 503;
@@ -143,22 +156,19 @@ router.get('/ready', async (req, res) => {
 });
 
 /**
- * Explicit Email Transport Diagnostic Probe (Controlled Verification)
- * Distinguishes:
- * - CONFIGURATION_MISSING
- * - RESEND_READY
- * - EMAIL_ACCEPTED_BY_SMTP
- * - TRANSPORT_CONNECTION_FAILED
- * - SMTP_AUTHENTICATION_FAILED
- * 
+ * Explicit Email Transport Diagnostic Probe (Super Admin ONLY)
  * Never returns passwords, secrets, or permanent credentials.
  */
-router.get('/email-diagnostic', async (req, res) => {
+router.get('/email-diagnostic', protect, requireSuperAdmin, async (req, res) => {
   const { getMailConfigStatus, verifyMailConnection } = require('../utils/email');
   const config = getMailConfigStatus();
   const verifyResult = await verifyMailConnection();
 
-  const statusCode = verifyResult.success ? 200 : (verifyResult.status === 'CONFIGURATION_MISSING' ? 503 : 502);
+  const statusCode = verifyResult.success
+    ? 200
+    : verifyResult.status === 'CONFIGURATION_MISSING'
+    ? 503
+    : 502;
 
   res.status(statusCode).json({
     success: verifyResult.success,

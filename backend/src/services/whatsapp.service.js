@@ -11,6 +11,30 @@
 
 const MessRequest = require('../models/MessRequest');
 
+const breaker = {
+  consecutiveFailures: 0,
+  openUntil: 0,
+  threshold: 5,
+  cooldownMs: 60000,
+};
+
+function isCircuitOpen() {
+  return breaker.openUntil > Date.now();
+}
+
+function recordBreakerSuccess() {
+  breaker.consecutiveFailures = 0;
+  breaker.openUntil = 0;
+}
+
+function recordBreakerFailure() {
+  breaker.consecutiveFailures++;
+  if (breaker.consecutiveFailures >= breaker.threshold) {
+    breaker.openUntil = Date.now() + breaker.cooldownMs;
+    console.warn(`[WhatsApp Service] Circuit breaker OPEN for ${breaker.cooldownMs / 1000}s after ${breaker.consecutiveFailures} failures.`);
+  }
+}
+
 function isWhatsAppConfigured() {
   const authKey = process.env.MSG91_AUTH_KEY;
   const templateId = process.env.MSG91_WHATSAPP_TEMPLATE_ID;
@@ -90,7 +114,20 @@ async function sendLeaveApprovalParentNotification({
     };
   }
 
-  // 4. Configured Provider Execution with Bounded Retry
+  // 4. Check circuit breaker before hitting external MSG91 API
+  if (isCircuitOpen()) {
+    await MessRequest.findByIdAndUpdate(leaveRequestId, {
+      parentNotificationStatus: 'FAILED',
+      parentNotificationError: 'WhatsApp provider circuit breaker temporarily open after repeated failures.',
+    });
+    return {
+      success: false,
+      status: 'CIRCUIT_OPEN',
+      message: 'WhatsApp provider temporarily unavailable (circuit open).',
+    };
+  }
+
+  // 5. Configured Provider Execution with Bounded Retry & Timeout
   const maxRetries = 3;
   let lastError = null;
 
@@ -133,6 +170,7 @@ async function sendLeaveApprovalParentNotification({
           authkey: authKey,
         },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(8000),
       });
 
       const resData = await response.json().catch(() => ({}));
@@ -142,6 +180,7 @@ async function sendLeaveApprovalParentNotification({
       }
 
       // Success
+      recordBreakerSuccess();
       await MessRequest.findByIdAndUpdate(leaveRequestId, {
         parentNotificationStatus: 'SENT',
         parentNotificationSentAt: new Date(),
@@ -155,7 +194,9 @@ async function sendLeaveApprovalParentNotification({
       };
     } catch (err) {
       lastError = err;
+      recordBreakerFailure();
       console.warn(`[WhatsApp Service] Attempt ${attempt}/${maxRetries} failed: ${err.message}`);
+      if (isCircuitOpen()) break;
       if (attempt < maxRetries) {
         // Exponential backoff delay (1s, 2s)
         await new Promise((res) => setTimeout(res, attempt * 1000));

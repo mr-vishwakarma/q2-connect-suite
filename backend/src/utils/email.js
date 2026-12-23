@@ -476,15 +476,17 @@ const sendEmail = async ({
     }
 
     try {
+      const plainText = text || String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
       const result = await sendViaResend({
         to: cleanTo,
         subject,
         html,
-        text,
+        text: plainText,
         from: fromOverride,
         correlationId: effectiveCid,
         replyTo: replyTo || getEffectiveSupportEmail(),
         listUnsubscribe,
+        skipSuppressionCheck: true,
         metadata: { purpose, targetUserId, targetStudentId, ...metadata },
       });
 

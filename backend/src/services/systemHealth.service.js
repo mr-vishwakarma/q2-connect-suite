@@ -1,21 +1,55 @@
 const mongoose = require('mongoose');
 const os = require('os');
+const { monitorEventLoopDelay } = require('perf_hooks');
 const { getRedisStatus } = require('../config/redis');
 const { getQueueMetrics } = require('../queues/queueManager');
 const { getMailConfigStatus } = require('../utils/email');
 const cacheService = require('./cache.service');
 
+const RSS_WARN_THRESHOLD_MB = Number(process.env.RSS_WARN_THRESHOLD_MB || 450);
+const MONGO_PING_TIMEOUT_MS = 2000;
+
+let eventLoopHistogram = null;
+try {
+  eventLoopHistogram = monitorEventLoopDelay({ resolution: 20 });
+  eventLoopHistogram.enable();
+} catch {
+  eventLoopHistogram = null;
+}
+
+let lastRssWarnAt = 0;
+
+function nsToMs(ns) {
+  if (!Number.isFinite(ns) || ns < 0) return 0;
+  return Math.round((ns / 1e6) * 100) / 100;
+}
+
+async function pingMongoWithTimeout(timeoutMs = MONGO_PING_TIMEOUT_MS) {
+  let timer = null;
+  try {
+    await Promise.race([
+      mongoose.connection.db.admin().ping(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('MongoDB ping timeout')), timeoutMs);
+        if (typeof timer.unref === 'function') timer.unref();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 const systemHealthService = {
   async getSystemHealth() {
-    // 1. Measure MongoDB Ping Latency
+    // 1. Measure MongoDB Ping Latency (bounded to 2000ms)
     const startTime = Date.now();
     let dbStatus = 'DISCONNECTED';
     let dbPingMs = 0;
-
     let collectionsCount = 0;
+
     try {
-      if (mongoose.connection.readyState === 1) {
-        await mongoose.connection.db.admin().ping();
+      if (mongoose.connection.readyState === 1 && mongoose.connection.db) {
+        await pingMongoWithTimeout(MONGO_PING_TIMEOUT_MS);
         dbPingMs = Date.now() - startTime;
         dbStatus = 'HEALTHY';
         const collections = await mongoose.connection.db.listCollections().toArray();
@@ -23,7 +57,7 @@ const systemHealthService = {
       } else {
         dbStatus = 'CONNECTING';
       }
-    } catch (err) {
+    } catch {
       dbStatus = 'DEGRADED';
       dbPingMs = -1;
     }
@@ -37,9 +71,34 @@ const systemHealthService = {
       queueMetrics = { status: 'DEGRADED', error: e.message };
     }
 
-    // 3. Node.js Memory & Process Metrics
+    // 3. Node.js Memory, Event Loop Delay & Process Metrics
     const memUsage = process.memoryUsage();
     const toMB = (bytes) => Math.round((bytes / 1024 / 1024) * 10) / 10;
+    const rssMB = toMB(memUsage.rss);
+    const rssWarning = rssMB >= RSS_WARN_THRESHOLD_MB;
+
+    if (rssWarning && Date.now() - lastRssWarnAt > 60000) {
+      lastRssWarnAt = Date.now();
+      console.warn(
+        JSON.stringify({
+          level: 'WARN',
+          event: 'HIGH_RSS_MEMORY',
+          timestamp: new Date().toISOString(),
+          rssMB,
+          thresholdMB: RSS_WARN_THRESHOLD_MB,
+          heapUsedMB: toMB(memUsage.heapUsed),
+        })
+      );
+    }
+
+    const eventLoop = eventLoopHistogram
+      ? {
+          meanMs: nsToMs(eventLoopHistogram.mean),
+          p95Ms: nsToMs(eventLoopHistogram.percentile(95)),
+          p99Ms: nsToMs(eventLoopHistogram.percentile(99)),
+          maxMs: nsToMs(eventLoopHistogram.max),
+        }
+      : { meanMs: 0, p95Ms: 0, p99Ms: 0, maxMs: 0 };
 
     // 4. Infrastructure Details
     const uptimeSeconds = process.uptime();
@@ -112,8 +171,10 @@ const systemHealthService = {
         collectionsCount,
       },
       memory: {
-        rssMB: toMB(memUsage.rss),
-        rssMb: toMB(memUsage.rss),
+        rssMB,
+        rssMb: rssMB,
+        rssWarning,
+        rssWarnThresholdMB: RSS_WARN_THRESHOLD_MB,
         heapUsedMB: toMB(memUsage.heapUsed),
         heapUsedMb: toMB(memUsage.heapUsed),
         heapTotalMB: toMB(memUsage.heapTotal),
@@ -123,6 +184,7 @@ const systemHealthService = {
         systemFreeMB: toMB(os.freemem()),
         systemTotalMB: toMB(os.totalmem()),
       },
+      eventLoop,
       environment: {
         nodeVersion: process.version,
         platform: process.platform,

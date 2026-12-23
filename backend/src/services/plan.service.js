@@ -143,6 +143,12 @@ function normalizeAllowedBillingCycles(cycles) {
   return normalized.length > 0 ? normalized : ['MONTHLY', 'YEARLY'];
 }
 
+async function invalidatePlanCaches() {
+  // Note: prefix invalidation clears in-process L1; explicit public catalog key clears Redis L2 without KEYS scan
+  cacheService.invalidatePrefix('plan:entitlements:');
+  await cacheService.invalidateKeys(cacheService.CACHE_KEYS.publicPlans());
+}
+
 const planService = {
   async getAllPlans() {
     let plans = await Plan.find().sort({ sortOrder: 1, priceMonthly: 1 });
@@ -175,6 +181,7 @@ const planService = {
       },
     }));
     await Plan.bulkWrite(operations);
+    await invalidatePlanCaches();
     return Plan.find().sort({ sortOrder: 1, priceMonthly: 1 });
   },
 
@@ -206,6 +213,7 @@ const planService = {
       sortOrder: Number(data.sortOrder) || 0,
       version: 1,
     });
+    await invalidatePlanCaches();
     return plan;
   },
 
@@ -262,8 +270,7 @@ const planService = {
     }
 
     const plan = await Plan.findByIdAndUpdate(id, updateOp, { new: true, runValidators: true });
-    cacheService.invalidatePrefix('plan:entitlements:');
-    await cacheService.invalidateKeys(cacheService.CACHE_KEYS.publicPlans());
+    await invalidatePlanCaches();
     return plan;
   },
 
@@ -279,10 +286,12 @@ const planService = {
         { status: 'ARCHIVED', isActive: false },
         { new: true }
       );
+      await invalidatePlanCaches();
       return archived;
     }
 
     const plan = await Plan.findByIdAndDelete(id);
+    await invalidatePlanCaches();
     return plan;
   },
 };

@@ -1,22 +1,26 @@
+const { getRequestId } = require('./requestId.middleware');
+
+const SLOW_REQUEST_THRESHOLD_MS = Number(process.env.SLOW_REQUEST_THRESHOLD_MS || 1000);
+
 const requestCounts = {
   total: 0,
   byMethod: {},
   byEndpoint: {},
-  errors: 0
+  errors: 0,
+  slowRequests: 0,
+  lastSlowRequest: null,
 };
 
-let startTime = Date.now();
+const startTime = Date.now();
 
 const requestLogger = (req, res, next) => {
-  // Count only api requests
-  if (!req.originalUrl.startsWith('/api')) {
+  // Count only API requests
+  if (!req.originalUrl || !req.originalUrl.startsWith('/api')) {
     return next();
   }
 
-  // Increment total
   requestCounts.total++;
 
-  // Increment method
   const method = req.method;
   requestCounts.byMethod[method] = (requestCounts.byMethod[method] || 0) + 1;
 
@@ -34,10 +38,23 @@ const requestLogger = (req, res, next) => {
     requestCounts.byEndpoint['/api/other'] = (requestCounts.byEndpoint['/api/other'] || 0) + 1;
   }
 
-  // Hook into response finish to track errors
+  const reqStart = process.hrtime.bigint();
+
   res.on('finish', () => {
+    const durationMs = Number(process.hrtime.bigint() - reqStart) / 1e6;
     if (res.statusCode >= 400) {
       requestCounts.errors++;
+    }
+    if (durationMs > SLOW_REQUEST_THRESHOLD_MS) {
+      requestCounts.slowRequests++;
+      requestCounts.lastSlowRequest = {
+        requestId: req.requestId || getRequestId(),
+        method,
+        endpoint,
+        statusCode: res.statusCode,
+        durationMs: Number(durationMs.toFixed(2)),
+        timestamp: new Date().toISOString(),
+      };
     }
   });
 
@@ -47,7 +64,7 @@ const requestLogger = (req, res, next) => {
 const getStats = () => {
   return {
     ...requestCounts,
-    uptimeSeconds: Math.floor((Date.now() - startTime) / 1000)
+    uptimeSeconds: Math.floor((Date.now() - startTime) / 1000),
   };
 };
 

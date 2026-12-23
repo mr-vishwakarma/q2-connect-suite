@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const Student = require('../models/Student');
 const { getStudentPolicyStatus } = require('../services/hostelPolicy.service');
 
 /**
@@ -18,6 +19,9 @@ const WHITELISTED_PATH_PATTERNS = [
  * Backend Policy Acceptance Gate Middleware
  * Strictly blocks authenticated student requests to protected features
  * until all applicable mandatory hostel policies are accepted.
+ *
+ * Freshness guarantee: ALWAYS bypasses L1/Redis policy metadata cache so
+ * newly published policies take effect immediately across all server instances.
  */
 const verifyPolicyGate = async (req, res, next) => {
   try {
@@ -48,7 +52,7 @@ const verifyPolicyGate = async (req, res, next) => {
             req._jwtDecoded = decoded;
             req._verifiedBearerToken = token;
           }
-        } catch (tokenErr) {
+        } catch {
           // Token is invalid/expired; pass through to downstream auth middleware (protect) to return 401
           return next();
         }
@@ -66,16 +70,33 @@ const verifyPolicyGate = async (req, res, next) => {
       return next();
     }
 
-    // 5. Authoritatively compute lightweight policy acceptance status
-    const status = await getStudentPolicyStatus(user, null, { light: true });
+    // 5. Resolve student once and cache on req._resolvedStudent for downstream middleware
+    let student = req._resolvedStudent;
+    if (student === undefined) {
+      student = await Student.findOne({ userId: user._id })
+        .select('_id userId organizationId hostelId hostel')
+        .lean();
+      req._resolvedStudent = student || null;
+    }
 
-    // 6. If not ready or bypass, allow access (prevents trapping students on unconfigured hostels)
+    if (!student) {
+      req._policyGateVerified = true;
+      return next();
+    }
+
+    // 6. Authoritatively check MongoDB published versions vs student acceptances (NO L1/Redis cache)
+    const status = await getStudentPolicyStatus(user, student, {
+      light: true,
+      bypassCache: true,
+    });
+
+    // 7. If not ready or all accepted, allow access (prevents trapping students on unconfigured hostels)
     if (status.notReadyBypass || status.allAccepted) {
       req._policyGateVerified = true;
       return next();
     }
 
-    // 7. Deny access to protected student resource with machine-readable code
+    // 8. Deny access to protected student resource with machine-readable code
     return res.status(403).json({
       success: false,
       code: 'POLICY_ACCEPTANCE_REQUIRED',

@@ -39,6 +39,11 @@ const SCHEDULED_TASKS = [
  * as well as legacy getRepeatableJobs/add mocks).
  */
 async function initDistributedScheduler() {
+  if (process.env.DISABLE_BULLMQ_IDLE_SCHEDULER === 'true' || process.env.USE_MONGO_CRON_LOCK === 'true') {
+    console.log('[DistributedScheduler] BullMQ repeatable scheduler disabled (DISABLE_BULLMQ_IDLE_SCHEDULER/USE_MONGO_CRON_LOCK).');
+    return { initialized: false, disabled: true };
+  }
+
   const status = getRedisStatus();
   if (status.degraded && status.status === 'UNCONFIGURED') {
     console.log('[DistributedScheduler] Redis is UNCONFIGURED. BullMQ distributed scheduler is in DEGRADED mode.');

@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Hostel = require('../models/Hostel');
 const Organization = require('../models/Organization');
+const cacheService = require('../services/cache.service');
 
 const rawSiteUrl = (process.env.PUBLIC_CANONICAL_SITE_URL || process.env.SITE_URL || '').trim();
 const CANONICAL_SITE_URL = (
@@ -63,10 +64,39 @@ function serializePublicHostel(doc) {
 }
 
 async function getEligibleOrganizationIds() {
-  return Organization.distinct('_id', {
-    status: { $in: ['ACTIVE', 'TRIAL'] },
-    isDeleted: { $ne: true },
-  });
+  return cacheService.getOrSet(
+    cacheService.CACHE_KEYS.publicDirectoryEligibleOrgs(),
+    120,
+    async () => {
+      const ids = await Organization.distinct('_id', {
+        status: { $in: ['ACTIVE', 'TRIAL'] },
+        isDeleted: { $ne: true },
+      });
+      return ids.map((id) => String(id));
+    }
+  );
+}
+
+async function getDirectoryFacets(eligibleOrgIds) {
+  return cacheService.getOrSet(
+    cacheService.CACHE_KEYS.publicDirectoryFacets(),
+    300,
+    async () => {
+      const baseFilter = {
+        organizationId: { $in: eligibleOrgIds },
+        status: 'ACTIVE',
+        isDeleted: { $ne: true },
+      };
+      const [availableCities, availableStates] = await Promise.all([
+        Hostel.distinct('city', { ...baseFilter, city: { $nin: ['', null] } }),
+        Hostel.distinct('state', { ...baseFilter, state: { $nin: ['', null] } }),
+      ]);
+      return {
+        cities: (availableCities || []).filter(Boolean).sort(),
+        states: (availableStates || []).filter(Boolean).sort(),
+      };
+    }
+  );
 }
 
 // @desc    List verified public hostels across India (strict non-sensitive public projection)
@@ -114,7 +144,7 @@ const listPublicHostels = async (req, res) => {
       ];
     }
 
-    const [hostels, total, availableCities, availableStates] = await Promise.all([
+    const [hostels, total, facets] = await Promise.all([
       Hostel.find(query)
         .select('name slug city state country pincode address genderType amenities tagline logo totalRooms capacity settings.hasMess settings.curfewTime updatedAt createdAt')
         .sort({ capacity: -1, createdAt: -1 })
@@ -122,8 +152,7 @@ const listPublicHostels = async (req, res) => {
         .limit(limit)
         .lean(),
       Hostel.countDocuments(query),
-      Hostel.distinct('city', { ...baseFilter, city: { $nin: ['', null] } }),
-      Hostel.distinct('state', { ...baseFilter, state: { $nin: ['', null] } }),
+      getDirectoryFacets(eligibleOrgIds),
     ]);
 
     res.setHeader('Cache-Control', 'public, max-age=120, s-maxage=300, stale-while-revalidate=600');
@@ -136,10 +165,7 @@ const listPublicHostels = async (req, res) => {
         total,
         totalPages: Math.max(1, Math.ceil(total / limit)),
       },
-      facets: {
-        cities: (availableCities || []).filter(Boolean).sort(),
-        states: (availableStates || []).filter(Boolean).sort(),
-      },
+      facets,
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: 'Unable to load hostels directory' });
@@ -209,58 +235,64 @@ const getPublicHostelDetail = async (req, res) => {
 // @access  Public
 const getDynamicSitemapXml = async (req, res) => {
   try {
-    const todayIso = new Date().toISOString().split('T')[0];
-    const urls = [
-      { loc: `${CANONICAL_SITE_URL}/`, lastmod: todayIso, changefreq: 'daily', priority: '1.0' },
-      { loc: `${CANONICAL_SITE_URL}/hostels`, lastmod: todayIso, changefreq: 'daily', priority: '0.95' },
-      { loc: `${CANONICAL_SITE_URL}/hostel-management-system`, lastmod: todayIso, changefreq: 'weekly', priority: '0.95' },
-      { loc: `${CANONICAL_SITE_URL}/connect`, lastmod: todayIso, changefreq: 'monthly', priority: '0.85' },
-      { loc: `${CANONICAL_SITE_URL}/about`, lastmod: todayIso, changefreq: 'monthly', priority: '0.80' },
-      { loc: `${CANONICAL_SITE_URL}/contact`, lastmod: todayIso, changefreq: 'monthly', priority: '0.75' },
-      { loc: `${CANONICAL_SITE_URL}/our-team`, lastmod: todayIso, changefreq: 'monthly', priority: '0.65' },
-      ...ALL_INDIA_CITY_SLUGS.map((citySlug) => ({
-        loc: `${CANONICAL_SITE_URL}/hostels/city/${citySlug}`,
-        lastmod: todayIso,
-        changefreq: 'weekly',
-        priority: '0.85',
-      })),
-    ];
+    const xml = await cacheService.getOrSet(
+      cacheService.CACHE_KEYS.publicSitemapXml(),
+      600,
+      async () => {
+        const todayIso = new Date().toISOString().split('T')[0];
+        const urls = [
+          { loc: `${CANONICAL_SITE_URL}/`, lastmod: todayIso, changefreq: 'daily', priority: '1.0' },
+          { loc: `${CANONICAL_SITE_URL}/hostels`, lastmod: todayIso, changefreq: 'daily', priority: '0.95' },
+          { loc: `${CANONICAL_SITE_URL}/hostel-management-system`, lastmod: todayIso, changefreq: 'weekly', priority: '0.95' },
+          { loc: `${CANONICAL_SITE_URL}/connect`, lastmod: todayIso, changefreq: 'monthly', priority: '0.85' },
+          { loc: `${CANONICAL_SITE_URL}/about`, lastmod: todayIso, changefreq: 'monthly', priority: '0.80' },
+          { loc: `${CANONICAL_SITE_URL}/contact`, lastmod: todayIso, changefreq: 'monthly', priority: '0.75' },
+          { loc: `${CANONICAL_SITE_URL}/our-team`, lastmod: todayIso, changefreq: 'monthly', priority: '0.65' },
+          ...ALL_INDIA_CITY_SLUGS.map((citySlug) => ({
+            loc: `${CANONICAL_SITE_URL}/hostels/city/${citySlug}`,
+            lastmod: todayIso,
+            changefreq: 'weekly',
+            priority: '0.85',
+          })),
+        ];
 
-    try {
-      const eligibleOrgIds = await getEligibleOrganizationIds();
-      const publicHostels = await Hostel.find({
-        organizationId: { $in: eligibleOrgIds },
-        status: 'ACTIVE',
-        isDeleted: { $ne: true },
-        slug: { $nin: ['', null] },
-      })
-        .select('slug updatedAt createdAt')
-        .sort({ updatedAt: -1 })
-        .limit(1000)
-        .lean();
+        try {
+          const eligibleOrgIds = await getEligibleOrganizationIds();
+          const publicHostels = await Hostel.find({
+            organizationId: { $in: eligibleOrgIds },
+            status: 'ACTIVE',
+            isDeleted: { $ne: true },
+            slug: { $nin: ['', null] },
+          })
+            .select('slug updatedAt createdAt')
+            .sort({ updatedAt: -1 })
+            .limit(1000)
+            .lean();
 
-      const seenSlugs = new Set();
-      for (const h of publicHostels) {
-        if (!h.slug || seenSlugs.has(h.slug)) continue;
-        seenSlugs.add(h.slug);
-        const modDate = h.updatedAt || h.createdAt;
-        urls.push({
-          loc: `${CANONICAL_SITE_URL}/hostels/${encodeURIComponent(h.slug)}`,
-          lastmod: modDate ? new Date(modDate).toISOString().split('T')[0] : todayIso,
-          changefreq: 'weekly',
-          priority: '0.80',
-        });
+          const seenSlugs = new Set();
+          for (const h of publicHostels) {
+            if (!h.slug || seenSlugs.has(h.slug)) continue;
+            seenSlugs.add(h.slug);
+            const modDate = h.updatedAt || h.createdAt;
+            urls.push({
+              loc: `${CANONICAL_SITE_URL}/hostels/${encodeURIComponent(h.slug)}`,
+              lastmod: modDate ? new Date(modDate).toISOString().split('T')[0] : todayIso,
+              changefreq: 'weekly',
+              priority: '0.80',
+            });
+          }
+        } catch {
+          // Fallback cleanly to core static & city URLs if DB query hiccups
+        }
+
+        return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
+          .map(
+            (u) =>
+              `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <lastmod>${escapeXml(u.lastmod)}</lastmod>\n    <changefreq>${escapeXml(u.changefreq)}</changefreq>\n    <priority>${escapeXml(u.priority)}</priority>\n  </url>`
+          )
+          .join('\n')}\n</urlset>`;
       }
-    } catch {
-      // Fallback cleanly to core static & city URLs if DB query hiccups
-    }
-
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
-      .map(
-        (u) =>
-          `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <lastmod>${escapeXml(u.lastmod)}</lastmod>\n    <changefreq>${escapeXml(u.changefreq)}</changefreq>\n    <priority>${escapeXml(u.priority)}</priority>\n  </url>`
-      )
-      .join('\n')}\n</urlset>`;
+    );
 
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=1800, s-maxage=3600');

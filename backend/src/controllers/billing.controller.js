@@ -29,6 +29,7 @@ const {
   isConfigured,
 } = require('../config/razorpay');
 const { planService } = require('../services/plan.service');
+const cacheService = require('../services/cache.service');
 const {
   getPublishedPlanOrFail,
   validatePlanAndCycle,
@@ -121,7 +122,14 @@ function computeAvailableActions(sub, planDoc) {
  */
 const getPlans = async (req, res) => {
   try {
-    const plans = await planService.getPublishedPlans();
+    const plans = await cacheService.getOrSet(
+      cacheService.CACHE_KEYS.publicPlans(),
+      300,
+      async () => {
+        const docs = await planService.getPublishedPlans();
+        return docs.map((p) => (p && typeof p.toObject === 'function' ? p.toObject() : p));
+      }
+    );
     return res.status(200).json({
       success: true,
       data: plans,
@@ -223,6 +231,12 @@ const getSubscriptionStatus = async (req, res) => {
       );
       await subscription.save();
       await Organization.findByIdAndUpdate(subscription.organizationId, { status: 'EXPIRED' });
+      await cacheService
+        .invalidateKeys(
+          cacheService.CACHE_KEYS.orgEntitlements(subscription.organizationId),
+          cacheService.CACHE_KEYS.registrationEntitlement(subscription.organizationId)
+        )
+        .catch(() => {});
     }
 
     const [usage, thresholdDays, lastPayment, orgFeatures] = await Promise.all([
@@ -1010,29 +1024,56 @@ const getBillingHistory = async (req, res) => {
       });
     }
 
-    const [invoices, payments, subscription] = await Promise.all([
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 25));
+    const skip = (page - 1) * limit;
+
+    const [invoices, totalInvoices, payments, totalPayments, subscription] = await Promise.all([
       Invoice.find({
         organizationId,
         invoiceType: 'SAAS_INVOICE',
       })
         .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
         .lean(),
+      Invoice.countDocuments({
+        organizationId,
+        invoiceType: 'SAAS_INVOICE',
+      }),
       Payment.find({
         organizationId,
         billingDomain: 'SAAS',
       })
-        .populate('planId', 'name code')
+        .populate('planId', 'name code priceMonthly priceYearly currency')
         .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
         .lean(),
+      Payment.countDocuments({
+        organizationId,
+        billingDomain: 'SAAS',
+      }),
       Subscription.findOne({ organizationId }).select('history').lean(),
     ]);
+
+    const fullHistory = [...(subscription?.history || [])].reverse();
+    const pagedHistory = fullHistory.slice(skip, skip + limit);
 
     return res.status(200).json({
       success: true,
       data: {
         invoices,
         payments,
-        subscriptionHistory: [...(subscription?.history || [])].reverse(),
+        subscriptionHistory: pagedHistory,
+        pagination: {
+          page,
+          limit,
+          totalInvoices,
+          totalPayments,
+          totalHistory: fullHistory.length,
+          totalPages: Math.max(1, Math.ceil(Math.max(totalInvoices, totalPayments, fullHistory.length) / limit)),
+        },
       },
       requestId: req.requestId,
     });

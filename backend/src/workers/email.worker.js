@@ -11,13 +11,14 @@
 
 const { Worker, UnrecoverableError } = require('bullmq');
 const { QUEUES } = require('../queues/queueManager');
-const { getRedisOptions, getRedisStatus, createIsolatedRedisConnection } = require('../config/redis');
+const { getRedisStatus, isRedisQuotaDegraded, createIsolatedRedisConnection } = require('../config/redis');
 const Fee = require('../models/Fee');
 const Student = require('../models/Student');
 const User = require('../models/User');
 const emailUtils = require('../utils/email');
 
 let emailWorker = null;
+let quotaResumeTimer = null;
 
 /**
  * Core business processor for individual email jobs.
@@ -214,7 +215,10 @@ async function processEmailJob(job) {
  */
 function initEmailWorker() {
   const status = getRedisStatus();
-  if (status.degraded && status.status === 'UNCONFIGURED') {
+const quotaDegraded =
+    (typeof isRedisQuotaDegraded === 'function' && isRedisQuotaDegraded()) ||
+    Boolean(status.quotaDegraded);
+  if ((status.degraded && status.status === 'UNCONFIGURED') || quotaDegraded) {
     return null;
   }
 
@@ -239,6 +243,11 @@ function initEmailWorker() {
         duration: 1000 // per second
       },
     });
+    const maxBlockSec = Math.max(10, Number(process.env.BULLMQ_EMAIL_MAX_BLOCK_SEC || 60));
+    Object.defineProperty(emailWorker, 'maximumBlockTimeout', {
+      get: () => maxBlockSec,
+      configurable: true,
+    });
 
     emailWorker.on('completed', (job, returnvalue) => {
       console.log(`[Worker:Email] Job ${job.id} completed.`);
@@ -249,9 +258,28 @@ function initEmailWorker() {
     });
 
     let lastWarnTime = 0;
+    const pauseForQuotaBackoff = (reason) => {
+      if (!emailWorker || quotaResumeTimer) return;
+      console.warn(`[Worker:Email] Redis quota degraded (${reason}); pausing worker for 5m backoff.`);
+      emailWorker.pause().catch(() => {});
+      quotaResumeTimer = setTimeout(() => {
+        quotaResumeTimer = null;
+        if (emailWorker && !isRedisQuotaDegraded() && getRedisStatus().ready) {
+          emailWorker.resume();
+          console.log('[Worker:Email] Resuming worker after Redis quota backoff.');
+        }
+      }, 5 * 60 * 1000);
+      if (typeof quotaResumeTimer.unref === 'function') quotaResumeTimer.unref();
+    };
+
     emailWorker.on('error', (err) => {
       const now = Date.now();
       const msg = String(err?.message || err?.code || err || '');
+      const lower = msg.toLowerCase();
+      if (lower.includes('limit exceeded') || lower.includes('max requests') || lower.includes('quota')) {
+        pauseForQuotaBackoff(msg);
+        return;
+      }
       // Throttle repetitive ECONNRESET / socket close warnings from serverless Redis proxies (e.g. Upstash)
       if (msg.includes('ECONNRESET') || msg.includes('closed') || msg.includes('ETIMEDOUT')) {
         if (now - lastWarnTime > 60000) {
@@ -263,7 +291,7 @@ function initEmailWorker() {
       console.warn(`[Worker:Email] Worker connection warning: ${msg}`);
     });
 
-    console.log('[Worker:Email] BullMQ Email Worker initialized with bounded concurrency (5) and rate limiter (10/s).');
+    console.log(`[Worker:Email] BullMQ Email Worker initialized (concurrency: 5, rate: 10/s, maxBlockTimeout: ${maxBlockSec}s).`);
     return emailWorker;
   } catch (err) {
     console.warn(`[Worker:Email] Failed to initialize worker: ${err.message}`);
@@ -275,6 +303,10 @@ function initEmailWorker() {
  * Closes the email worker gracefully.
  */
 async function closeEmailWorker() {
+  if (quotaResumeTimer) {
+    clearTimeout(quotaResumeTimer);
+    quotaResumeTimer = null;
+  }
   if (emailWorker) {
     await emailWorker.close();
     emailWorker = null;

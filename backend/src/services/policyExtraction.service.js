@@ -1,18 +1,29 @@
 const crypto = require('crypto');
 const pdfParse = require('pdf-parse');
 
+const MAX_PDF_BYTES = Math.max(1024 * 1024, Number(process.env.MAX_POLICY_PDF_BYTES || 15 * 1024 * 1024));
+const MAX_PDF_PAGES = Math.max(1, Number(process.env.MAX_POLICY_PDF_PAGES || 50));
+
 /**
- * Validates PDF buffer signature (%PDF-).
+ * Validates PDF buffer signature (%PDF-) and maximum byte size.
  */
-const validatePdfBuffer = (buffer) => {
+const validatePdfBuffer = (buffer, maxBytes = MAX_PDF_BYTES) => {
   if (!Buffer.isBuffer(buffer) || buffer.length < 5) {
-    return { valid: false, error: 'Invalid or empty file buffer' };
+    return { valid: false, statusCode: 400, error: 'Invalid or empty file buffer' };
+  }
+
+  if (buffer.length > maxBytes) {
+    return {
+      valid: false,
+      statusCode: 413,
+      error: `PDF exceeds maximum allowed size of ${Math.round(maxBytes / (1024 * 1024))}MB.`,
+    };
   }
 
   // Check magic bytes %PDF-
   const header = buffer.slice(0, 5).toString('ascii');
   if (header !== '%PDF-') {
-    return { valid: false, error: 'File signature invalid. Only valid PDF files are permitted.' };
+    return { valid: false, statusCode: 400, error: 'File signature invalid. Only valid PDF files are permitted.' };
   }
 
   return { valid: true };
@@ -179,21 +190,29 @@ const structureDocumentText = (rawText, defaultTitle = 'Hostel Document', catego
  * Performs validation, text extraction, scanned PDF detection, and safe structure generation.
  */
 const extractAndProcessPdf = async (buffer, options = {}) => {
-  const validation = validatePdfBuffer(buffer);
+  const maxBytes = options.maxBytes || MAX_PDF_BYTES;
+  const maxPages = Math.min(MAX_PDF_PAGES, Math.max(1, Number(options.maxPages) || MAX_PDF_PAGES));
+  const validation = validatePdfBuffer(buffer, maxBytes);
   if (!validation.valid) {
     const error = new Error(validation.error);
-    error.statusCode = 400;
+    error.statusCode = validation.statusCode || 400;
     throw error;
   }
 
   let pdfData;
   try {
     pdfData = await pdfParse(buffer, {
-      max: options.maxPages || 50,
+      max: maxPages,
     });
   } catch (parseErr) {
     const error = new Error(`Corrupted or unreadable PDF: ${parseErr.message}`);
     error.statusCode = 422;
+    throw error;
+  }
+
+  if ((pdfData.numpages || 0) > maxPages) {
+    const error = new Error(`PDF exceeds maximum allowed page count of ${maxPages} pages.`);
+    error.statusCode = 413;
     throw error;
   }
 

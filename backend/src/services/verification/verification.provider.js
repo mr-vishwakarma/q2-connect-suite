@@ -36,6 +36,40 @@ class TwilioVerifyProvider extends VerificationProvider {
     this.apiKeySecret = apiKeySecret;
     this.serviceSid = serviceSid;
     this.baseUrl = `https://verify.twilio.com/v2/Services/${serviceSid}`;
+    this.breaker = { consecutiveFailures: 0, openUntil: 0, threshold: 5, cooldownMs: 60000 };
+  }
+
+  async _fetchJson(url, options) {
+    if (this.breaker.openUntil > Date.now()) {
+      const err = new Error('Twilio Verify temporarily unavailable (circuit open)');
+      err.statusCode = 503;
+      err.code = 'CIRCUIT_OPEN';
+      throw err;
+    }
+
+    try {
+      const res = await fetch(url, {
+        ...options,
+        signal: AbortSignal.timeout(8000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status >= 500) {
+        this.breaker.consecutiveFailures++;
+        if (this.breaker.consecutiveFailures >= this.breaker.threshold) {
+          this.breaker.openUntil = Date.now() + this.breaker.cooldownMs;
+        }
+      } else {
+        this.breaker.consecutiveFailures = 0;
+        this.breaker.openUntil = 0;
+      }
+      return { res, data };
+    } catch (err) {
+      this.breaker.consecutiveFailures++;
+      if (this.breaker.consecutiveFailures >= this.breaker.threshold) {
+        this.breaker.openUntil = Date.now() + this.breaker.cooldownMs;
+      }
+      throw err;
+    }
   }
 
   getAuthHeader() {
@@ -49,7 +83,7 @@ class TwilioVerifyProvider extends VerificationProvider {
     const to = normalizeToE164(rawPhone);
     const body = new URLSearchParams({ To: to, Channel: 'sms' });
 
-    const res = await fetch(`${this.baseUrl}/Verifications`, {
+    const { res, data } = await this._fetchJson(`${this.baseUrl}/Verifications`, {
       method: 'POST',
       headers: {
         Authorization: this.getAuthHeader(),
@@ -57,8 +91,6 @@ class TwilioVerifyProvider extends VerificationProvider {
       },
       body: body.toString(),
     });
-
-    const data = await res.json();
     if (!res.ok) {
       throw new Error(data.message || `Twilio Verify error: ${res.status}`);
     }
@@ -75,7 +107,7 @@ class TwilioVerifyProvider extends VerificationProvider {
     const to = normalizeToE164(rawPhone);
     const body = new URLSearchParams({ To: to, Code: code.trim() });
 
-    const res = await fetch(`${this.baseUrl}/VerificationCheck`, {
+    const { res, data } = await this._fetchJson(`${this.baseUrl}/VerificationCheck`, {
       method: 'POST',
       headers: {
         Authorization: this.getAuthHeader(),
@@ -83,8 +115,6 @@ class TwilioVerifyProvider extends VerificationProvider {
       },
       body: body.toString(),
     });
-
-    const data = await res.json();
     if (!res.ok) {
       throw new Error(data.message || `Twilio VerificationCheck error: ${res.status}`);
     }
@@ -100,7 +130,7 @@ class TwilioVerifyProvider extends VerificationProvider {
     const to = email.toLowerCase().trim();
     const body = new URLSearchParams({ To: to, Channel: 'email' });
 
-    const res = await fetch(`${this.baseUrl}/Verifications`, {
+    const { res, data } = await this._fetchJson(`${this.baseUrl}/Verifications`, {
       method: 'POST',
       headers: {
         Authorization: this.getAuthHeader(),
@@ -108,8 +138,6 @@ class TwilioVerifyProvider extends VerificationProvider {
       },
       body: body.toString(),
     });
-
-    const data = await res.json();
     if (!res.ok) {
       throw new Error(data.message || `Twilio Verify error: ${res.status}`);
     }
@@ -126,7 +154,7 @@ class TwilioVerifyProvider extends VerificationProvider {
     const to = email.toLowerCase().trim();
     const body = new URLSearchParams({ To: to, Code: code.trim() });
 
-    const res = await fetch(`${this.baseUrl}/VerificationCheck`, {
+    const { res, data } = await this._fetchJson(`${this.baseUrl}/VerificationCheck`, {
       method: 'POST',
       headers: {
         Authorization: this.getAuthHeader(),
@@ -134,8 +162,6 @@ class TwilioVerifyProvider extends VerificationProvider {
       },
       body: body.toString(),
     });
-
-    const data = await res.json();
     if (!res.ok) {
       throw new Error(data.message || `Twilio VerificationCheck error: ${res.status}`);
     }

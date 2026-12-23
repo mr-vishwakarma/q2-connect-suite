@@ -263,9 +263,22 @@ function normalizeStructuredContent(input, { defaultTitle = 'Hostel Document', c
 /**
  * Deterministically serializes structuredContent into canonical plain/formatted text.
  */
+function isAlreadyNormalized(sc) {
+  return Boolean(
+    sc &&
+      typeof sc === 'object' &&
+      Array.isArray(sc.sections) &&
+      Array.isArray(sc.blocks) &&
+      sc.blocks.length > 0 &&
+      Array.isArray(sc.importantNotices)
+  );
+}
+
 function serializeStructuredContentToText(structuredContent) {
   if (!structuredContent) return '';
-  const sc = normalizeStructuredContent(structuredContent);
+  const sc = isAlreadyNormalized(structuredContent)
+    ? structuredContent
+    : normalizeStructuredContent(structuredContent);
   const lines = [];
 
   if (sc.title) {
@@ -369,6 +382,9 @@ function buildExtractionPrompt({ categoryLabel, expectedTitle, pageCount }) {
 }
 
 async function callGeminiOnce({ ai, model, parts }) {
+  const controller = new AbortController();
+  let timer = null;
+
   const generatePromise = ai.models.generateContent({
     model,
     contents: [{ role: 'user', parts }],
@@ -376,19 +392,26 @@ async function callGeminiOnce({ ai, model, parts }) {
       temperature: 0.1,
       responseMimeType: 'application/json',
       responseSchema: GEMINI_RESPONSE_SCHEMA,
+      abortSignal: controller.signal,
     },
   });
 
-  return await Promise.race([
-    generatePromise,
-    new Promise((_, reject) =>
-      setTimeout(() => {
-        const timeoutErr = new Error('Gemini document extraction timed out. Please try fewer or clearer images.');
-        timeoutErr.statusCode = 504;
-        reject(timeoutErr);
-      }, EXTRACTION_TIMEOUT_MS)
-    ),
-  ]);
+  try {
+    return await Promise.race([
+      generatePromise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          const timeoutErr = new Error('Gemini document extraction timed out. Please try fewer or clearer images.');
+          timeoutErr.statusCode = 504;
+          reject(timeoutErr);
+        }, EXTRACTION_TIMEOUT_MS);
+        if (typeof timer.unref === 'function') timer.unref();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /**

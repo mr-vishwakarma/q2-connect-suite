@@ -5,10 +5,15 @@
  * - NEVER caches per-student balances, individual complaints/suggestions, auth sessions, or large binaries
  * - ONLY caches high-reuse, low-churn shared metadata:
  *   1. Plan & organization feature entitlements (TTL: 180s)
- *   2. Published hostel policy metadata without raw blobs (TTL: 300s)
+ *   2. Published hostel policy metadata without raw blobs (TTL: 300s) — bypassed by policyGate!
  *   3. Organization/branch settings configuration (TTL: 300s)
+ *   4. Public directory facets & sitemap XML
  * - ZERO Redis KEYS scans (uses deterministic explicit keys)
  * - In-process L1 LRU map prevents redundant Redis GETs within the same Node process
+ * - Singleflight request coalescing prevents thundering-herd DB/Redis stampedes on cold misses
+ * - ±15% TTL jitter prevents synchronized expiry storms
+ * - Bounded 300ms L2 GET timeouts with guaranteed clearTimeout cleanup
+ * - Corrupt JSON entries deleted immediately from Redis L2
  * - Graceful fail-open fallback to MongoDB whenever Redis is unavailable or degraded
  */
 
@@ -16,10 +21,13 @@ const { getRedisClient, getRedisStatus } = require('../config/redis');
 
 const DEFAULT_MAX_L1_ENTRIES = 500;
 const L1_STORE = new Map();
+const IN_FLIGHT = new Map();
+let globalGeneration = 0;
 
 const telemetry = {
   l1Hits: 0,
   l2Hits: 0,
+  coalescedHits: 0,
   misses: 0,
   redisReads: 0,
   redisWrites: 0,
@@ -36,6 +44,11 @@ function isRedisCacheEnabled() {
   }
   const status = getRedisStatus();
   return status.ready && !status.degraded;
+}
+
+function applyTtlJitter(ttlSeconds) {
+  const base = Math.max(1, Number(ttlSeconds) || 1);
+  return Math.max(1, Math.round(base * (0.85 + Math.random() * 0.3)));
 }
 
 function getFromL1(key) {
@@ -58,7 +71,7 @@ function setInL1(key, value, ttlSeconds) {
   }
   L1_STORE.set(key, {
     value,
-    expiresAt: Date.now() + Math.max(1, ttlSeconds) * 1000,
+    expiresAt: Date.now() + applyTtlJitter(ttlSeconds) * 1000,
   });
 }
 
@@ -68,10 +81,31 @@ function deleteL1ByPrefix(prefix) {
       L1_STORE.delete(key);
     }
   }
+  for (const key of IN_FLIGHT.keys()) {
+    if (key.startsWith(prefix)) {
+      IN_FLIGHT.delete(key);
+    }
+  }
+}
+
+async function readL2WithTimeout(client, key, timeoutMs = 300) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      client.get(key),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+        if (typeof timer.unref === 'function') timer.unref();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /**
- * Retrieves cached JSON payload via L1 -> L2 (if enabled), else calls loader().
+ * Retrieves cached JSON payload via L1 -> singleflight -> L2 (if enabled) -> loader().
+ * Concurrent misses for the exact same key share a single loader() execution.
  */
 async function getOrSet(key, ttlSeconds, loader) {
   const l1Hit = getFromL1(key);
@@ -80,56 +114,87 @@ async function getOrSet(key, ttlSeconds, loader) {
     return l1Hit;
   }
 
-  const useRedis = isRedisCacheEnabled();
-  const client = useRedis ? getRedisClient() : null;
-
-  if (client && useRedis) {
-    try {
-      telemetry.redisReads++;
-      const raw = await Promise.race([
-        client.get(key),
-        new Promise((resolve) => setTimeout(() => resolve(null), 300)),
-      ]);
-      if (raw !== null && raw !== undefined) {
-        const parsed = JSON.parse(raw);
-        setInL1(key, parsed, Math.min(ttlSeconds, 60));
-        telemetry.l2Hits++;
-        return parsed;
-      }
-    } catch (err) {
-      telemetry.redisErrors++;
-    }
+  const existingFlight = IN_FLIGHT.get(key);
+  if (existingFlight) {
+    telemetry.coalescedHits++;
+    return existingFlight;
   }
 
-  telemetry.misses++;
-  const freshValue = await loader();
+  const flightGeneration = globalGeneration;
 
-  if (freshValue !== undefined && freshValue !== null) {
-    setInL1(key, freshValue, Math.min(ttlSeconds, 60));
+  const flightPromise = (async () => {
+    const useRedis = isRedisCacheEnabled();
+    const client = useRedis ? getRedisClient() : null;
+
     if (client && useRedis) {
-      // Non-blocking bounded cache write
       try {
-        telemetry.redisWrites++;
-        client.set(key, JSON.stringify(freshValue), 'EX', ttlSeconds).catch(() => {
-          telemetry.redisErrors++;
-        });
+        telemetry.redisReads++;
+        const raw = await readL2WithTimeout(client, key, 300);
+        if (raw !== null && raw !== undefined) {
+          let parsed;
+          try {
+            parsed = JSON.parse(raw);
+          } catch (parseErr) {
+            telemetry.redisErrors++;
+            telemetry.redisDeletes++;
+            client.unlink(key).catch(() => client.del(key)).catch(() => {});
+            parsed = undefined;
+          }
+
+          if (parsed !== undefined) {
+            if (flightGeneration === globalGeneration) {
+              setInL1(key, parsed, Math.min(ttlSeconds, 60));
+            }
+            telemetry.l2Hits++;
+            return parsed;
+          }
+        }
       } catch {
         telemetry.redisErrors++;
       }
     }
-  }
 
-  return freshValue;
+    telemetry.misses++;
+    const freshValue = await loader();
+
+    if (freshValue !== undefined && freshValue !== null && flightGeneration === globalGeneration) {
+      setInL1(key, freshValue, Math.min(ttlSeconds, 60));
+      if (client && useRedis) {
+        try {
+          telemetry.redisWrites++;
+          const jitteredTtl = applyTtlJitter(ttlSeconds);
+          client.set(key, JSON.stringify(freshValue), 'EX', jitteredTtl).catch(() => {
+            telemetry.redisErrors++;
+          });
+        } catch {
+          telemetry.redisErrors++;
+        }
+      }
+    }
+
+    return freshValue;
+  })().finally(() => {
+    if (IN_FLIGHT.get(key) === flightPromise) {
+      IN_FLIGHT.delete(key);
+    }
+  });
+
+  IN_FLIGHT.set(key, flightPromise);
+  return flightPromise;
 }
 
 /**
- * Deletes one or more explicit cache keys from L1 and L2 (never uses KEYS).
+ * Deletes one or more explicit cache keys from L1, in-flight map, and L2 (never uses KEYS).
  */
 async function invalidateKeys(...keys) {
   const flatKeys = keys.flat().filter(Boolean);
   if (flatKeys.length === 0) return;
 
-  flatKeys.forEach((k) => L1_STORE.delete(k));
+  globalGeneration++;
+  flatKeys.forEach((k) => {
+    L1_STORE.delete(k);
+    IN_FLIGHT.delete(k);
+  });
 
   const useRedis = isRedisCacheEnabled();
   const client = useRedis ? getRedisClient() : null;
@@ -144,16 +209,20 @@ async function invalidateKeys(...keys) {
 }
 
 function invalidatePrefix(prefix) {
+  globalGeneration++;
   deleteL1ByPrefix(prefix);
 }
 
 function clearAllLocalCache() {
+  globalGeneration++;
   L1_STORE.clear();
+  IN_FLIGHT.clear();
 }
 
 function getCacheTelemetry() {
   return {
     l1Entries: L1_STORE.size,
+    inFlightEntries: IN_FLIGHT.size,
     redisCacheActive: isRedisCacheEnabled(),
     ...telemetry,
   };
@@ -167,6 +236,9 @@ const CACHE_KEYS = {
   registrationForm: (orgId, hostelId = 'org') => `regform:effective:${String(orgId)}:${hostelId ? String(hostelId) : 'org'}`,
   branchSettings: (orgId, hostelId) => `org:branch:cfg:${String(orgId)}:${hostelId ? String(hostelId) : 'default'}`,
   publicPlans: () => 'plan:catalog:public:v1',
+  publicDirectoryEligibleOrgs: () => 'public:dir:eligible_orgs:v1',
+  publicDirectoryFacets: () => 'public:dir:facets:v1',
+  publicSitemapXml: () => 'public:dir:sitemap:xml:v1',
 };
 
 module.exports = {
@@ -176,5 +248,6 @@ module.exports = {
   clearAllLocalCache,
   getCacheTelemetry,
   isRedisCacheEnabled,
+  applyTtlJitter,
   CACHE_KEYS,
 };

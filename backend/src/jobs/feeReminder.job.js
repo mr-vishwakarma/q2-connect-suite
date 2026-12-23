@@ -11,7 +11,7 @@
  */
 
 const Fee = require('../models/Fee');
-const { addEmailJob } = require('../queues/queueManager');
+const { addEmailJobsBulk } = require('../queues/queueManager');
 
 /**
  * Scans unpaid fees and dispatches reminder jobs to the email queue.
@@ -52,6 +52,22 @@ async function runFeeReminderDispatcher(options = {}) {
     }
 
     const feeCursor = feeQuery.cursor({ batchSize: 250 });
+    const BULK_CHUNK_SIZE = 100;
+    let chunk = [];
+
+    const flushChunk = async () => {
+      if (chunk.length === 0) return;
+      const toFlush = chunk;
+      chunk = [];
+      try {
+        const res = await addEmailJobsBulk(toFlush, BULK_CHUNK_SIZE);
+        enqueuedCount += res?.enqueuedCount || 0;
+        skippedCount += res?.skippedCount || 0;
+      } catch (enqueueErr) {
+        console.warn(`[Job: FeeReminderDispatcher] Bulk enqueue failed:`, enqueueErr.message);
+        skippedCount += toFlush.length;
+      }
+    };
 
     for await (const fee of feeCursor) {
       scannedCount++;
@@ -70,21 +86,18 @@ async function runFeeReminderDispatcher(options = {}) {
         reminderDate: currentDateStr,
       };
 
-      try {
-        const enqueueResult = await addEmailJob('FEE_REMINDER', emailPayload, {
-          jobId: deterministicJobId,
-        });
+      chunk.push({
+        name: 'FEE_REMINDER',
+        data: emailPayload,
+        opts: { jobId: deterministicJobId },
+      });
 
-        if (enqueueResult && enqueueResult.success) {
-          enqueuedCount++;
-        } else {
-          skippedCount++;
-        }
-      } catch (enqueueErr) {
-        console.warn(`[Job: FeeReminderDispatcher] Failed to enqueue reminder for fee ${fee._id}:`, enqueueErr.message);
-        skippedCount++;
+      if (chunk.length >= BULK_CHUNK_SIZE) {
+        await flushChunk();
       }
     }
+
+    await flushChunk();
 
     const durationMs = Date.now() - startTime;
     console.log(`[Job: FeeReminderDispatcher] Scan finished in ${durationMs}ms. Scanned: ${scannedCount}, Enqueued: ${enqueuedCount}, Skipped: ${skippedCount}`);

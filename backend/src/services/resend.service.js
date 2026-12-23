@@ -15,9 +15,32 @@ const {
   DEFAULT_VERIFIED_SENDER,
 } = require('../config/domains');
 
-// Singleton client cache
+// Singleton client cache & lightweight circuit breaker
 let resendInstance = null;
 let lastApiKeyHash = '';
+const resendBreaker = {
+  consecutiveFailures: 0,
+  openUntil: 0,
+  threshold: 5,
+  cooldownMs: 60000,
+};
+
+function isResendCircuitOpen() {
+  return resendBreaker.openUntil > Date.now();
+}
+
+function recordResendSuccess() {
+  resendBreaker.consecutiveFailures = 0;
+  resendBreaker.openUntil = 0;
+}
+
+function recordResendFailure() {
+  resendBreaker.consecutiveFailures++;
+  if (resendBreaker.consecutiveFailures >= resendBreaker.threshold) {
+    resendBreaker.openUntil = Date.now() + resendBreaker.cooldownMs;
+    console.warn(`[resend] Circuit breaker OPEN for ${resendBreaker.cooldownMs / 1000}s after ${resendBreaker.consecutiveFailures} transient failures.`);
+  }
+}
 
 /**
  * Masks an email address for safe diagnostic logging (e.g. j***n@gmail.com)
@@ -305,33 +328,36 @@ async function sendViaResend({
   replyTo = null,
   listUnsubscribe = null,
   metadata = {},
+  skipSuppressionCheck = false,
 }) {
   const cleanTo = (to || '').trim().toLowerCase();
   const maskedTo = maskEmail(cleanTo);
   const effectiveCid = correlationId || `resend-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
   const logPrefix = `[resend][${effectiveCid}]`;
 
-  // Check EmailSuppression list (hard bounces / spam complaints) to protect sender reputation
-  try {
-    const mongoose = require('mongoose');
-    if (mongoose.connection && mongoose.connection.readyState === 1) {
-      const EmailSuppression = require('../models/EmailSuppression');
-      const suppression = await EmailSuppression.findOne({ email: cleanTo }).lean();
-      if (suppression) {
-        console.warn(`${logPrefix} 🛡️ Email delivery suppressed: ${maskedTo} is on the suppression list (Reason: ${suppression.reason}). Suppressing to protect domain reputation.`);
-        return {
-          success: true,
-          suppressed: true,
-          reason: suppression.reason,
-          provider: 'resend',
-          messageId: `suppressed-${Date.now()}`,
-          status: 'EMAIL_SUPPRESSED_BOUNCED',
-          correlationId: effectiveCid,
-        };
+  // Check EmailSuppression list unless caller already verified it
+  if (!skipSuppressionCheck) {
+    try {
+      const mongoose = require('mongoose');
+      if (mongoose.connection && mongoose.connection.readyState === 1) {
+        const EmailSuppression = require('../models/EmailSuppression');
+        const suppression = await EmailSuppression.findOne({ email: cleanTo }).lean();
+        if (suppression) {
+          console.warn(`${logPrefix} 🛡️ Email delivery suppressed: ${maskedTo} is on the suppression list (Reason: ${suppression.reason}). Suppressing to protect domain reputation.`);
+          return {
+            success: true,
+            suppressed: true,
+            reason: suppression.reason,
+            provider: 'resend',
+            messageId: `suppressed-${Date.now()}`,
+            status: 'EMAIL_SUPPRESSED_BOUNCED',
+            correlationId: effectiveCid,
+          };
+        }
       }
+    } catch (suppressErr) {
+      // Non-fatal suppression check
     }
-  } catch (suppressErr) {
-    // Non-fatal suppression check
   }
 
   // Simulation mode check for automated unit test runs
@@ -389,13 +415,31 @@ async function sendViaResend({
     ],
   };
 
+  if (isResendCircuitOpen()) {
+    const err = new Error('Resend provider temporarily unavailable (circuit open).');
+    err.statusCode = 503;
+    err.code = 'CIRCUIT_OPEN';
+    throw err;
+  }
+
   let result = null;
   let lastErr = null;
 
-  // Bounded retry loop: max 2 attempts for transient errors
+  // Bounded retry loop: max 2 attempts with 8s timeout per attempt for transient errors
   for (let attempt = 1; attempt <= 2; attempt++) {
+    let timer = null;
     try {
-      const response = await client.emails.send(payload);
+      const response = await Promise.race([
+        client.emails.send(payload),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            const timeoutErr = new Error('Resend API request timed out after 8000ms');
+            timeoutErr.statusCode = 504;
+            reject(timeoutErr);
+          }, 8000);
+          if (typeof timer.unref === 'function') timer.unref();
+        }),
+      ]);
 
       if (response.error) {
         const error = new Error(response.error.message || 'Resend delivery rejected by provider');
@@ -406,20 +450,27 @@ async function sendViaResend({
 
       result = response.data;
       lastErr = null;
+      recordResendSuccess();
       break;
     } catch (err) {
       lastErr = err;
-      const isTransient = 
-        err.statusCode === 429 || 
-        err.statusCode >= 500 || 
+      const isTransient =
+        err.statusCode === 429 ||
+        err.statusCode >= 500 ||
         /timeout|network|econnreset/i.test(err.message || '');
 
-      if (isTransient && attempt < 2) {
+      if (isTransient) {
+        recordResendFailure();
+      }
+
+      if (isTransient && !isResendCircuitOpen() && attempt < 2) {
         console.warn(`${logPrefix} ⚠️ Resend attempt ${attempt} encountered transient error (${err.message}). Retrying in 1000ms...`);
         await new Promise((resolve) => setTimeout(resolve, 1000));
       } else {
         break;
       }
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

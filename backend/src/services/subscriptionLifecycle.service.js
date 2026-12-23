@@ -239,7 +239,10 @@ async function syncOrganizationFeatures(
   }
   try {
     const cacheService = require('./cache.service');
-    await cacheService.invalidateKeys(cacheService.CACHE_KEYS.orgEntitlements(organizationId));
+    await cacheService.invalidateKeys(
+      cacheService.CACHE_KEYS.orgEntitlements(organizationId),
+      cacheService.CACHE_KEYS.registrationEntitlement(organizationId)
+    );
   } catch {}
 }
 

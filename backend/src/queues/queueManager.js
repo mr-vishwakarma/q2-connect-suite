@@ -9,7 +9,14 @@
  */
 
 const { Queue } = require('bullmq');
-const { getRedisClient, getRedisStatus, createIsolatedRedisConnection } = require('../config/redis');
+const { getRedisClient, getRedisStatus, isRedisQuotaDegraded } = require('../config/redis');
+
+function checkQuotaDegraded(status) {
+  if (typeof isRedisQuotaDegraded === 'function') {
+    return isRedisQuotaDegraded();
+  }
+  return Boolean(status?.quotaDegraded);
+}
 
 // Default queue names
 const QUEUES = {
@@ -213,19 +220,28 @@ async function executeDegradedEmailWithRetry(jobType, payload, fallbackJobId) {
  * @param {object} payload - Concise payload (IDs + minimal metadata only)
  * @param {object} options - Optional BullMQ JobOptions (e.g. deterministic jobId)
  */
+function resolveJobId(jobType, options = {}) {
+  if (options.jobId && options.allowDuplicate !== true) {
+    return String(options.jobId);
+  }
+  if (options.jobId && options.allowDuplicate === true) {
+    return `${options.jobId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  }
+  return `${jobType.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 async function addEmailJob(jobType, payload, options = {}) {
   initQueues();
 
-  if (emailQueue && getRedisStatus().ready) {
+  const status = getRedisStatus();
+  if (emailQueue && status.ready && !status.degraded && !checkQuotaDegraded(status)) {
     try {
-      // Suffix timestamp to jobId to avoid BullMQ deduplication suppression on legitimate retries
-      const deterministicJobId = options.jobId
-        ? (options.jobId.endsWith(Date.now().toString().slice(-4)) ? options.jobId : `${options.jobId}-${Date.now()}`)
-        : `${jobType.toLowerCase()}-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+      const deterministicJobId = resolveJobId(jobType, options);
+      const { allowDuplicate, ...bullOptions } = options;
 
       const job = await emailQueue.add(jobType, payload, {
         ...DEFAULT_JOB_OPTIONS,
-        ...options,
+        ...bullOptions,
         jobId: deterministicJobId,
       });
       return { success: true, jobId: job.id, queued: true };
@@ -236,7 +252,7 @@ async function addEmailJob(jobType, payload, options = {}) {
 
   // Degraded Mode Fallback:
   // Execute transactional emails in the background with bounded exponential retries
-  const fallbackJobId = `deg-email-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+  const fallbackJobId = `deg-email-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   setImmediate(() => {
     executeDegradedEmailWithRetry(jobType, payload, fallbackJobId).catch((err) => {
       console.error(`[QueueManager:Degraded] Critical unhandled error in fallback runner: ${err.message}`);
@@ -249,6 +265,65 @@ async function addEmailJob(jobType, payload, options = {}) {
     queued: false,
     degraded: true,
   };
+}
+
+/**
+ * Enqueues email jobs in bounded chunks using BullMQ queue.addBulk to slash Redis round-trips.
+ * Preserves caller-supplied deterministic options.jobId unless allowDuplicate === true.
+ *
+ * @param {Array<{ name: string, data: object, opts?: object }>} jobs
+ * @param {number} [chunkSize=100]
+ */
+async function addEmailJobsBulk(jobs = [], chunkSize = 100) {
+  if (!Array.isArray(jobs) || jobs.length === 0) {
+    return { success: true, enqueuedCount: 0, skippedCount: 0, queued: true };
+  }
+
+  initQueues();
+  const status = getRedisStatus();
+  const safeChunkSize = Math.max(1, Math.min(250, Number(chunkSize) || 100));
+
+  let enqueuedCount = 0;
+  let skippedCount = 0;
+
+  if (emailQueue && status.ready && !status.degraded && !checkQuotaDegraded(status) && typeof emailQueue.addBulk === 'function') {
+    for (let i = 0; i < jobs.length; i += safeChunkSize) {
+      const chunk = jobs.slice(i, i + safeChunkSize).map((item) => {
+        const opts = item.opts || {};
+        const { allowDuplicate, ...bullOptions } = opts;
+        return {
+          name: item.name,
+          data: item.data,
+          opts: {
+            ...DEFAULT_JOB_OPTIONS,
+            ...bullOptions,
+            jobId: resolveJobId(item.name, opts),
+          },
+        };
+      });
+
+      try {
+        await emailQueue.addBulk(chunk);
+        enqueuedCount += chunk.length;
+      } catch (err) {
+        console.warn(`[QueueManager] addBulk chunk failed (${err.message}); falling back to per-job enqueue.`);
+        for (const item of jobs.slice(i, i + safeChunkSize)) {
+          const res = await addEmailJob(item.name, item.data, item.opts || {});
+          if (res?.success) enqueuedCount++;
+          else skippedCount++;
+        }
+      }
+    }
+    return { success: true, enqueuedCount, skippedCount, queued: true };
+  }
+
+  // Degraded fallback when Redis is unavailable or quota-exhausted
+  for (const item of jobs) {
+    const res = await addEmailJob(item.name, item.data, item.opts || {});
+    if (res?.success) enqueuedCount++;
+    else skippedCount++;
+  }
+  return { success: true, enqueuedCount, skippedCount, queued: false, degraded: true };
 }
 
 /**
@@ -334,6 +409,7 @@ module.exports = {
   DEFAULT_JOB_OPTIONS,
   initQueues,
   addEmailJob,
+  addEmailJobsBulk,
   executeDegradedEmailWithRetry,
   addScheduledJob,
   getQueueMetrics,

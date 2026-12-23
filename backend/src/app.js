@@ -8,6 +8,7 @@ const express = require('express');
 const http = require('http');
 const cors = require('cors');
 const connectDB = require('./config/db');
+const { disconnectRedis } = require('./config/redis');
 const initSocket = require('./socket');
 const { initBackgroundSystem, shutdownBackgroundSystem } = require('./jobs');
 const compression = require('compression');
@@ -57,11 +58,12 @@ const { requestIdMiddleware } = require('./middleware/requestId.middleware');
 connectDB();
 
 const app = express();
+let io = null;
 
 // Trust proxy required for express-rate-limit behind a reverse proxy (like Render)
 app.set('trust proxy', 1);
 
-// Correlation ID middleware (Phase G observability & tracing)
+// Correlation ID middleware (Phase G observability & AsyncLocalStorage propagation)
 app.use(requestIdMiddleware);
 
 // Compress all responses
@@ -82,7 +84,7 @@ app.use(
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 1000,
-  message: { success: false, message: 'Too many requests from this IP, please try again after 15 minutes.' }
+  message: { success: false, message: 'Too many requests from this IP, please try again after 15 minutes.' },
 });
 app.use('/api', limiter);
 
@@ -94,16 +96,24 @@ app.options('*', cors(corsOptions));
 // Analytics Logger Middleware
 app.use(requestLogger);
 
-// Body parsing with rawBody capture for cryptographic signature verification (Razorpay webhooks)
+// Larger 10mb body limits strictly scoped to policy and registration-form routes
+const largeJsonParser = express.json({ limit: '10mb' });
+const largeUrlEncodedParser = express.urlencoded({ extended: true, limit: '10mb' });
+app.use('/api/policies', largeJsonParser, largeUrlEncodedParser);
+app.use('/api/registration-forms', largeJsonParser, largeUrlEncodedParser);
+
+// Global body parsing (2mb limit); capture rawBody ONLY for webhook cryptographic signature checks
 app.use(
   express.json({
-    limit: '10mb',
+    limit: '2mb',
     verify: (req, res, buf) => {
-      req.rawBody = buf;
+      if (req.originalUrl && req.originalUrl.startsWith('/api/webhooks')) {
+        req.rawBody = buf;
+      }
     },
   })
 );
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
 // Data sanitization against NoSQL query injection
 app.use(mongoSanitize());
@@ -119,11 +129,7 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-// Create HTTP server and initialize Socket.io
-const httpServer = http.createServer(app);
-const io = initSocket(httpServer);
-
-// Attach io to every request (available inside all controllers)
+// Attach io to every request (null in serverless mode where Socket.io server isn't started)
 app.use((req, res, next) => {
   req.io = io;
   next();
@@ -234,72 +240,145 @@ app.use((err, req, res, next) => {
   });
 });
 
-const PORT = process.env.PORT || 5000;
-httpServer.listen(PORT, async () => {
-  console.log(`\n🚀 Hosteliq Backend running on port ${PORT}`);
-  console.log(`📡 Socket.io enabled`);
-  console.log(`🌍 Environment: ${process.env.NODE_ENV || 'development'}\n`);
-
-  // Validate centralized email transport & verified sender on startup
-  try {
-    const { validateResendStartupConfig } = require('./services/resend.service');
-    validateResendStartupConfig();
-  } catch (mailStartupErr) {
-    console.warn('[mail:startup] Notice:', mailStartupErr.message);
+function validateStartupJwtConfig() {
+  if (process.env.NODE_ENV === 'test') return;
+  const secret = (process.env.JWT_SECRET || '').trim();
+  if (!secret || secret.length < 32) {
+    const msg =
+      'JWT_SECRET is missing or shorter than 32 characters. Configure a strong random JWT_SECRET before serving traffic.';
+    if (process.env.NODE_ENV === 'production') {
+      console.error(`[startup:security] FATAL: ${msg}`);
+      process.exit(1);
+    } else {
+      console.warn(`[startup:security] WARNING: ${msg}`);
+    }
   }
-  
-  // Initialize distributed background job system & repeatable schedules
-  initBackgroundSystem().catch(err => console.error('❌ Failed to initialize background system:', err));
+}
 
-  // Seed admin automatically on startup using environment variables
-  const User = require('./models/User');
-  const adminEmail = process.env.ADMIN_EMAIL;
-  const adminPassword = process.env.ADMIN_PASSWORD;
-  
-  if (adminEmail && adminPassword) {
-    User.findOne({ email: adminEmail }).then(admin => {
-      if (!admin) {
-        console.log('⏳ Seeding admin user automatically...');
-        new User({
-          name: 'Admin',
-          email: adminEmail,
-          username: adminEmail.split('@')[0],
-          password: adminPassword,
-          role: 'admin',
-          hostels: ['Q2', 'Q2.0', 'Q2.1']
-        }).save().then(() => console.log('✅ Admin user seeded successfully!'))
-        .catch(err => console.error('❌ Error seeding admin:', err));
-      } else {
-        console.log('✅ Admin user already exists.');
-      }
-    }).catch(err => console.error('❌ Error checking admin:', err));
-  }
-});
+if (require.main === module) {
+  validateStartupJwtConfig();
 
-// Graceful Shutdown Handling
-const gracefulShutdown = async (signal) => {
-  console.log(`\n🛑 Received ${signal}. Starting graceful shutdown...`);
-  httpServer.close(async () => {
-    console.log('🚪 HTTP server closed.');
+  const httpServer = http.createServer(app);
+  io = initSocket(httpServer);
+
+  let isShuttingDown = false;
+  const gracefulShutdown = async (signal) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    console.log(`\n🛑 Received ${signal}. Starting graceful shutdown...`);
+
+    const forceTimer = setTimeout(() => {
+      console.error('⏰ Forcefully shutting down due to timeout.');
+      process.exit(1);
+    }, 10000);
+    if (typeof forceTimer.unref === 'function') forceTimer.unref();
+
     try {
+      if (io && typeof io.close === 'function') {
+        io.close();
+      }
+      if (typeof httpServer.closeIdleConnections === 'function') {
+        httpServer.closeIdleConnections();
+      }
+
+      await new Promise((resolve) => {
+        httpServer.close(() => {
+          console.log('🚪 HTTP server closed.');
+          resolve();
+        });
+      });
+
       await shutdownBackgroundSystem();
+      await disconnectRedis();
+
       const mongoose = require('mongoose');
       await mongoose.connection.close(false);
       console.log('📦 MongoDB connection closed cleanly.');
+
+      clearTimeout(forceTimer);
       process.exit(0);
     } catch (err) {
       console.error('❌ Error during graceful shutdown:', err);
+      clearTimeout(forceTimer);
       process.exit(1);
     }
+  };
+
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+  process.on('unhandledRejection', (reason) => {
+    console.error(
+      JSON.stringify({
+        level: 'ERROR',
+        event: 'UNHANDLED_REJECTION',
+        timestamp: new Date().toISOString(),
+        message: reason instanceof Error ? reason.message : String(reason),
+        stack: process.env.NODE_ENV !== 'production' && reason instanceof Error ? reason.stack : undefined,
+      })
+    );
   });
 
-  setTimeout(() => {
-    console.error('⏰ Forcefully shutting down due to timeout.');
-    process.exit(1);
-  }, 10000);
-};
+  process.on('uncaughtException', (err) => {
+    console.error(
+      JSON.stringify({
+        level: 'FATAL',
+        event: 'UNCAUGHT_EXCEPTION',
+        timestamp: new Date().toISOString(),
+        message: err?.message || String(err),
+        stack: err?.stack,
+      })
+    );
+    gracefulShutdown('UNCAUGHT_EXCEPTION');
+  });
 
-process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  const PORT = process.env.PORT || 5000;
+  httpServer.listen(PORT, async () => {
+    console.log(`\n🚀 Hosteliq Backend running on port ${PORT}`);
+    console.log(`📡 Socket.io enabled`);
+    console.log(`🌍 Environment: ${process.env.NODE_ENV || 'development'}\n`);
+
+    // Validate centralized email transport & verified sender on startup
+    try {
+      const { validateResendStartupConfig } = require('./services/resend.service');
+      validateResendStartupConfig();
+    } catch (mailStartupErr) {
+      console.warn('[mail:startup] Notice:', mailStartupErr.message);
+    }
+
+    // Initialize distributed background job system & repeatable schedules
+    initBackgroundSystem().catch((err) =>
+      console.error('❌ Failed to initialize background system:', err)
+    );
+
+    // Seed admin automatically on startup using environment variables
+    const User = require('./models/User');
+    const adminEmail = process.env.ADMIN_EMAIL;
+    const adminPassword = process.env.ADMIN_PASSWORD;
+
+    if (adminEmail && adminPassword) {
+      User.findOne({ email: adminEmail })
+        .then((admin) => {
+          if (!admin) {
+            console.log('⏳ Seeding admin user automatically...');
+            new User({
+              name: 'Admin',
+              email: adminEmail,
+              username: adminEmail.split('@')[0],
+              password: adminPassword,
+              role: 'admin',
+              hostels: ['Q2', 'Q2.0', 'Q2.1'],
+            })
+              .save()
+              .then(() => console.log('✅ Admin user seeded successfully!'))
+              .catch((err) => console.error('❌ Error seeding admin:', err));
+          } else {
+            console.log('✅ Admin user already exists.');
+          }
+        })
+        .catch((err) => console.error('❌ Error checking admin:', err));
+    }
+  });
+}
 
 module.exports = app;
