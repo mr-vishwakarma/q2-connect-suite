@@ -30,7 +30,7 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\/.*/, /^\/auth\/.*/, /^\/sitemap\.xml$/, /^\/robots\.txt$/],
         // Exclude heavy isolated bundles from initial PWA precache so they load strictly on demand
-        globIgnores: ['**/vendor-three-*.js', '**/vendor-pdf-*.js', '**/vendor-sheets-*.js'],
+        globIgnores: ['**/vendor-pdf-*.js', '**/vendor-sheets-*.js'],
         runtimeCaching: [
           {
             // Strictly NEVER cache API responses in ServiceWorker CacheStorage
@@ -73,13 +73,8 @@ export default defineConfig({
               priority: 45,
             },
             {
-              name: 'vendor-three',
-              test: /[\\/]node_modules[\\/](?:three|@react-three)[\\/]/,
-              priority: 40,
-            },
-            {
               name: 'vendor-sheets',
-              test: /[\\/]node_modules[\\/]xlsx[\\/]/,
+              test: /[\\/]node_modules[\\/](?:write-excel-file|fflate)[\\/]/,
               priority: 40,
             },
             {

@@ -38,6 +38,13 @@ export const exportToPDF = async (
   doc.save(`${filename}.pdf`);
 };
 
+const sanitizeSpreadsheetValue = (val: unknown): string | number | boolean | Date | null => {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'number' || typeof val === 'boolean' || val instanceof Date) return val;
+  const str = String(val);
+  return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+};
+
 /**
  * Export table data to Excel (XLSX) using dynamic import to preserve bundle size
  * @param headers Array of column headers
@@ -49,15 +56,10 @@ export const exportToExcel = async (
   data: Record<string, unknown>[],
   filename: string = 'export'
 ) => {
-  const XLSX = await import('xlsx');
+  const { default: writeXlsxFile } = await import('write-excel-file/browser');
 
-  // Create worksheet
-  const ws = XLSX.utils.json_to_sheet(data, { header: headers });
-  
-  // Create workbook
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
-  
-  // Save file
-  XLSX.writeFile(wb, `${filename}.xlsx`);
+  const headerRow = headers.map((h) => ({ value: sanitizeSpreadsheetValue(h) ?? '', fontWeight: 'bold' as const }));
+  const dataRows = data.map((row) => headers.map((h) => ({ value: sanitizeSpreadsheetValue(row[h]) })));
+
+  await writeXlsxFile([headerRow, ...dataRows], { sheet: 'Sheet1' }).toFile(`${filename}.xlsx`);
 };

@@ -7,7 +7,6 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useHostel } from '@/contexts/HostelContext';
 import { useAuth } from '@/hooks/useAuth';
 import { feeService, settingsService } from '@/services/api';
-import type { FeeDashboardData } from '@/services/api/fee.service';
 import { Student, Fee, Payment, SecurityDeposit, Deposit } from '@/types';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -62,24 +61,6 @@ const MONTH_OPTIONS = generateMonthOptions();
 const genReceiptNo = () =>
   `RCPT-${format(new Date(), 'yyyyMMdd')}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
 
-interface FeeDashboardSummary {
-  totalStudents?: number;
-  totalExpected?: number;
-  totalCollected?: number;
-  totalPending?: number;
-  overdueAmount?: number;
-  upcomingAmount?: number;
-  collectionRate?: number;
-  paidCount?: number;
-  pendingCount?: number;
-  overdueCount?: number;
-  upcomingCount?: number;
-}
-
-type FeeDashboardResponseData = FeeDashboardData & {
-  summary?: FeeDashboardSummary;
-};
-
 export default function FeeManagement() {
   const { selectedHostel, selectedHostelId, isLoading: hostelLoading } = useHostel();
   const { profile } = useAuth();
@@ -89,7 +70,6 @@ export default function FeeManagement() {
   const [students, setStudents] = useState<Student[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [deposits, setDeposits] = useState<Deposit[]>([]);
-  const [serverSummary, setServerSummary] = useState<FeeDashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -107,7 +87,6 @@ export default function FeeManagement() {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
   const handleSort = (field: SortField) => {
-    setCurrentPage(1);
     if (sortField === field) {
       setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
@@ -179,41 +158,30 @@ export default function FeeManagement() {
     }
 
     try {
-      const dashboardParams = {
-        hostel: selectedHostel || undefined,
-        page: currentPage,
-        limit: 100,
-        sortBy: sortField === 'name' ? 'name' : 'roomNo',
-        sortOrder,
-        ...(debouncedSearch.trim() ? { search: debouncedSearch.trim() } : {}),
-        ...(filterStatus !== 'all' ? { status: filterStatus } : {}),
-        ...(selectedMonth ? { month: selectedMonth } : {}),
-      };
-
       const [response, settingsResponse] = await Promise.all([
-        feeService.getFeeDashboard(
-          dashboardParams as Parameters<typeof feeService.getFeeDashboard>[0]
-        ),
+        feeService.getFeeDashboard({
+          hostel: selectedHostel || undefined,
+          page: currentPage,
+          limit: 100,
+        }),
         targetBranch
           ? settingsService.getHostelSettings(targetBranch).catch((err) => {
-              console.warn('FeeManagement settings fallback:', err);
-              return { success: false, data: null };
-            })
+            console.warn('FeeManagement settings fallback:', err);
+            return { success: false, data: null };
+          })
           : Promise.resolve({ success: false, data: null }),
       ]);
 
       if (isMounted && !isMounted()) return;
 
       if (response.success && response.data) {
-        const data = response.data as FeeDashboardResponseData;
-        const { students, fees, payments, deposits, totalPages, total, summary } = data;
+        const { students, fees, payments, deposits, totalPages, total } = response.data;
         setStudents(students || []);
         setFees(fees || []);
         setPayments(payments || []);
         setDeposits(deposits || []);
-        setServerSummary(summary ?? null);
         setTotalPages(totalPages || 1);
-        setTotalStudents(summary?.totalStudents ?? total ?? (students || []).length);
+        setTotalStudents(total || (students || []).length);
       }
 
       if (settingsResponse.success && settingsResponse.data) {
@@ -231,7 +199,7 @@ export default function FeeManagement() {
         }
       }
     }
-  }, [selectedHostel, selectedHostelId, hostelLoading, currentPage, sortField, sortOrder, debouncedSearch, filterStatus, selectedMonth]);
+  }, [selectedHostel, selectedHostelId, hostelLoading, currentPage]);
 
   useEffect(() => {
     let active = true;
@@ -241,55 +209,24 @@ export default function FeeManagement() {
     };
   }, [fetchData]);
 
-  // O(1) pre-indexed Maps for fees, payments, and deposits
-  const feesByStudent = useMemo(() => {
-    const map = new Map<string, Fee[]>();
-    for (let i = 0; i < fees.length; i++) {
-      const f = fees[i];
-      const list = map.get(f.student_id);
-      if (list) list.push(f);
-      else map.set(f.student_id, [f]);
-    }
-    return map;
-  }, [fees]);
-
-  const paymentsByStudent = useMemo(() => {
-    const map = new Map<string, Payment[]>();
-    for (let i = 0; i < payments.length; i++) {
-      const p = payments[i];
-      const list = map.get(p.student_id);
-      if (list) list.push(p);
-      else map.set(p.student_id, [p]);
-    }
-    return map;
-  }, [payments]);
-
-  const { depositByStudent, collectedDepositByStudent } = useMemo(() => {
-    const firstMap = new Map<string, Deposit>();
-    const collectedMap = new Map<string, number>();
-    for (let i = 0; i < deposits.length; i++) {
-      const d = deposits[i];
-      if (!firstMap.has(d.student_id)) {
-        firstMap.set(d.student_id, d);
-      }
-      if (d.status === 'collected' || d.status === 'active' || d.status === 'held') {
-        const amt = d.paid_amount !== undefined ? d.paid_amount : (d.amount || 0);
-        collectedMap.set(d.student_id, (collectedMap.get(d.student_id) || 0) + amt);
-      }
-    }
-    return { depositByStudent: firstMap, collectedDepositByStudent: collectedMap };
-  }, [deposits]);
-
   // Build matrix records with enhanced status classification (O(N) with Hash Indexing)
   const records: MatrixStudentRecord[] = useMemo(() => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const next7Days = addDays(today, 7);
 
-    // O(1) Lookup Map for the selected month fee
+    // O(1) Lookup Maps
+    const feesByStudent = new Map<string, typeof fees>();
     const currentFeeByStudent = new Map<string, (typeof fees)[0]>();
+
     for (let i = 0; i < fees.length; i++) {
       const f = fees[i];
+      let list = feesByStudent.get(f.student_id);
+      if (!list) {
+        list = [];
+        feesByStudent.set(f.student_id, list);
+      }
+      list.push(f);
       if (f.month === selectedMonth) {
         currentFeeByStudent.set(f.student_id, f);
       }
@@ -306,7 +243,7 @@ export default function FeeManagement() {
         currentFee?.status === 'paid' ||
         (Boolean(currentFee) &&
           (currentFee?.paid_amount || 0) >=
-            monthlyFee + (currentFee?.late_fee || 0) - (currentFee?.discount || 0));
+          monthlyFee + (currentFee?.late_fee || 0) - (currentFee?.discount || 0));
 
       let dueDate: Date | null = null;
       if (currentFee?.due_date) {
@@ -357,8 +294,10 @@ export default function FeeManagement() {
         status = 'pending';
       }
 
-      // Compute deposit due via O(1) pre-indexed deposit map
-      const studentCollectedDeposit = collectedDepositByStudent.get(s.id) || 0;
+      // Compute deposit due: required deposit minus collected deposits
+      const studentCollectedDeposit = deposits
+        .filter((d) => d.student_id === s.id && (d.status === 'collected' || d.status === 'active' || d.status === 'held'))
+        .reduce((sum, d) => sum + (d.paid_amount !== undefined ? d.paid_amount : (d.amount || 0)), 0);
       const requiredDeposit = s.security_deposit || 0;
       const depositDue = Math.max(0, requiredDeposit - studentCollectedDeposit);
 
@@ -382,7 +321,7 @@ export default function FeeManagement() {
         dueDate: currentFee?.due_date || s.valid_date,
       };
     });
-  }, [students, fees, collectedDepositByStudent, selectedMonth, gracePeriodSetting, lateFeeSetting]);
+  }, [students, fees, deposits, selectedMonth, gracePeriodSetting, lateFeeSetting]);
 
   // Filtered records
   const filteredRecords = useMemo(() => {
@@ -448,10 +387,10 @@ export default function FeeManagement() {
     });
   }, [filteredRecords, sortField, sortOrder]);
 
-  // Top 6 KPI summary calculations (prefer authoritative server summary over paginated row slice)
-  const localTotalExpectedMonth = useMemo(() => students.reduce((s, x) => s + (x.fees || 0), 0), [students]);
+  // Top 6 KPI summary calculations
+  const totalExpectedMonth = useMemo(() => students.reduce((s, x) => s + (x.fees || 0), 0), [students]);
 
-  const localThisMonthCollection = useMemo(() => {
+  const thisMonthCollection = useMemo(() => {
     const mS = startOfMonth(new Date());
     const mE = endOfMonth(new Date());
     return payments
@@ -465,52 +404,30 @@ export default function FeeManagement() {
       .reduce((s, p) => s + Number(p.amount || 0) + Number(p.security_deposit || 0), 0);
   }, [payments]);
 
-  const localTotalPending = useMemo(() => records.reduce((s, r) => s + r.totalDue, 0), [records]);
+  const totalPending = useMemo(() => records.reduce((s, r) => s + r.totalDue, 0), [records]);
 
-  const localOverdueAmount = useMemo(() => {
+  const overdueAmount = useMemo(() => {
     return records
       .filter((r) => r.status === 'overdue')
       .reduce((s, r) => s + (r.totalDue || 0), 0);
   }, [records]);
 
-  const localUpcomingAmount = useMemo(() => {
+  const upcomingAmount = useMemo(() => {
     return records
       .filter((r) => r.status === 'upcoming')
       .reduce((s, r) => s + (r.totalDue || 0), 0);
   }, [records]);
 
-  const totalExpectedMonth = serverSummary?.totalExpected ?? localTotalExpectedMonth;
-  const thisMonthCollection = serverSummary?.totalCollected ?? localThisMonthCollection;
-  const totalPending = serverSummary?.totalPending ?? localTotalPending;
-  const overdueAmount = serverSummary?.overdueAmount ?? localOverdueAmount;
-  const upcomingAmount = serverSummary?.upcomingAmount ?? localUpcomingAmount;
-  const displayTotalStudents = serverSummary?.totalStudents ?? (totalStudents || students.length);
-
   const collectionRate = useMemo(() => {
-    if (serverSummary?.collectionRate !== undefined && serverSummary?.collectionRate !== null) {
-      return serverSummary.collectionRate;
-    }
     if (!totalExpectedMonth || totalExpectedMonth === 0) return 0;
     const rate = (thisMonthCollection / totalExpectedMonth) * 100;
     return Math.min(100, Math.round(rate * 10) / 10);
-  }, [serverSummary?.collectionRate, thisMonthCollection, totalExpectedMonth]);
+  }, [thisMonthCollection, totalExpectedMonth]);
 
-  const paidCount = useMemo(
-    () => serverSummary?.paidCount ?? records.filter((r) => r.status === 'paid').length,
-    [serverSummary?.paidCount, records]
-  );
-  const pendingCount = useMemo(
-    () => serverSummary?.pendingCount ?? records.filter((r) => r.status === 'pending').length,
-    [serverSummary?.pendingCount, records]
-  );
-  const overdueCount = useMemo(
-    () => serverSummary?.overdueCount ?? records.filter((r) => r.status === 'overdue').length,
-    [serverSummary?.overdueCount, records]
-  );
-  const upcomingCount = useMemo(
-    () => serverSummary?.upcomingCount ?? records.filter((r) => r.status === 'upcoming').length,
-    [serverSummary?.upcomingCount, records]
-  );
+  const paidCount = useMemo(() => records.filter((r) => r.status === 'paid').length, [records]);
+  const pendingCount = useMemo(() => records.filter((r) => r.status === 'pending').length, [records]);
+  const overdueCount = useMemo(() => records.filter((r) => r.status === 'overdue').length, [records]);
+  const upcomingCount = useMemo(() => records.filter((r) => r.status === 'upcoming').length, [records]);
 
   // Open Collect Payment dialog with authoritative dynamic calculation
   const openCollect = useCallback(async (s: Student, monthToSelect?: string) => {
@@ -536,7 +453,7 @@ export default function FeeManagement() {
       }
     } catch {
       let dDate: Date | null = null;
-      const cf = (feesByStudent.get(s.id) || []).find((f) => f.month === targetMonth);
+      const cf = fees.find((f) => f.student_id === s.id && f.month === targetMonth);
       if (cf?.due_date) {
         dDate = new Date(cf.due_date);
       } else if (s.start_date) {
@@ -572,7 +489,7 @@ export default function FeeManagement() {
       pNotes: '',
     });
     setShowPaymentDialog(true);
-  }, [selectedMonth, feesByStudent, gracePeriodSetting, lateFeeSetting]);
+  }, [selectedMonth, fees, gracePeriodSetting, lateFeeSetting]);
 
   // Deep-link integration from alerts & dashboard cards
   const alertStudentId = searchParams.get('studentId');
@@ -647,7 +564,7 @@ export default function FeeManagement() {
   };
 
   const downloadHistoryForStudent = async (s: Student) => {
-    const studentPayments = paymentsByStudent.get(s.id) || [];
+    const studentPayments = payments.filter((p) => p.student_id === s.id);
     if (studentPayments.length === 0) {
       toast.error(`No payment receipts found for ${s.name}`);
       return;
@@ -663,7 +580,13 @@ export default function FeeManagement() {
   };
 
   const exportXLS = async () => {
-    const XLSX = await import('xlsx');
+    const { default: writeXlsxFile } = await import('write-excel-file/browser');
+    const sanitizeCell = (v: unknown): string | number => {
+      if (typeof v === 'number' && Number.isFinite(v)) return v;
+      const str = String(v ?? '');
+      return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    };
+
     const uniqueMonths = Array.from(new Set(payments.map((p) => p.month))).filter(Boolean);
     uniqueMonths.sort((a, b) => new Date(`1 ${a}`).getTime() - new Date(`1 ${b}`).getTime());
 
@@ -681,14 +604,15 @@ export default function FeeManagement() {
       ...uniqueMonths,
     ];
 
+    const headerRow = headers.map((h) => ({ value: sanitizeCell(h), fontWeight: 'bold' as const }));
     const rows = filteredRecords.map((r) => {
-      const studentPayments = paymentsByStudent.get(r.student.id) || [];
+      const studentPayments = payments.filter((p) => p.student_id === r.student.id);
       const totalPaid = studentPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
-      const studentDeposit = depositByStudent.get(r.student.id);
+      const studentDeposit = deposits.find((d) => d.student_id === r.student.id);
       const depositAmount = studentDeposit ? Number(studentDeposit.amount) : 0;
 
-      const rowData = [
+      const rowData: Array<string | number> = [
         r.student.name,
         r.student.username,
         r.student.room_no || '',
@@ -708,14 +632,12 @@ export default function FeeManagement() {
         rowData.push(monthTotal || 0);
       });
 
-      return rowData;
+      return rowData.map((cell) => ({ value: sanitizeCell(cell) }));
     });
 
-    const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Fee Records');
-
-    XLSX.writeFile(workbook, `fee-report-${selectedHostel}-${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
+    await writeXlsxFile([headerRow, ...rows], { sheet: 'Fee Records' }).toFile(
+      `fee-report-${selectedHostel || 'all'}-${format(new Date(), 'yyyy-MM-dd')}.xlsx`
+    );
     toast.success('Report exported to Excel with monthly details');
   };
 
@@ -728,13 +650,13 @@ export default function FeeManagement() {
   }
 
   const selectedStudentPayments = selectedStudent
-    ? paymentsByStudent.get(selectedStudent.id) || []
+    ? payments.filter((p) => p.student_id === selectedStudent.id)
     : [];
   const selectedStudentFees = selectedStudent
-    ? feesByStudent.get(selectedStudent.id) || []
+    ? fees.filter((f) => f.student_id === selectedStudent.id)
     : [];
   const selectedStudentDeposit = selectedStudent
-    ? depositByStudent.get(selectedStudent.id)
+    ? deposits.find((d) => d.student_id === selectedStudent.id)
     : undefined;
 
   return (
@@ -742,31 +664,31 @@ export default function FeeManagement() {
       {/* 6 Top KPI Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
         {/* Card 1: Total Students */}
-        <div className="bg-card border border-border/80 rounded-2xl p-4 sm:p-5 flex flex-col justify-between shadow-sm hover:border-primary/40 transition-all duration-200">
+        <div className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-semibold text-muted-foreground">Total Students</span>
-            <div className="w-8 h-8 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400">
+            <div className="w-8 h-8 rounded-xl bg-primary/15 border border-primary/25 flex items-center justify-center text-primary">
               <Users className="w-4 h-4" />
             </div>
           </div>
           <div>
             <h3 className="text-xl sm:text-2xl font-extrabold text-foreground font-mono">
-              {displayTotalStudents}
+              {students.length}
             </h3>
             <p className="text-[11px] text-muted-foreground mt-0.5">100% Occupied</p>
           </div>
         </div>
 
         {/* Card 2: Fees Collected */}
-        <div className="bg-card border border-border/80 rounded-2xl p-4 sm:p-5 flex flex-col justify-between shadow-sm hover:border-primary/40 transition-all duration-200">
+        <div className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-semibold text-muted-foreground">Fees Collected</span>
-            <div className="w-8 h-8 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+            <div className="w-8 h-8 rounded-xl bg-[#74DCCB]/15 border border-[#74DCCB]/25 flex items-center justify-center text-[#74DCCB]">
               <Wallet className="w-4 h-4" />
             </div>
           </div>
           <div>
-            <h3 className="text-xl sm:text-2xl font-extrabold text-emerald-400 font-mono">
+            <h3 className="text-xl sm:text-2xl font-extrabold text-[#74DCCB] font-mono">
               ₹{thisMonthCollection.toLocaleString('en-IN')}
             </h3>
             <p className="text-[11px] text-muted-foreground mt-0.5">This Month</p>
@@ -774,10 +696,10 @@ export default function FeeManagement() {
         </div>
 
         {/* Card 3: Pending Amount */}
-        <div className="bg-card border border-border/80 rounded-2xl p-4 sm:p-5 flex flex-col justify-between shadow-sm hover:border-primary/40 transition-all duration-200">
+        <div className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-semibold text-muted-foreground">Pending Amount</span>
-            <div className="w-8 h-8 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">
+            <div className="w-8 h-8 rounded-xl bg-rose-500/15 border border-rose-500/25 flex items-center justify-center text-rose-400">
               <FileText className="w-4 h-4" />
             </div>
           </div>
@@ -790,10 +712,10 @@ export default function FeeManagement() {
         </div>
 
         {/* Card 4: Overdue Amount */}
-        <div className="bg-card border border-border/80 rounded-2xl p-4 sm:p-5 flex flex-col justify-between shadow-sm hover:border-primary/40 transition-all duration-200">
+        <div className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-semibold text-muted-foreground">Overdue Amount</span>
-            <div className="w-8 h-8 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
+            <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/25 flex items-center justify-center text-amber-400">
               <Clock className="w-4 h-4" />
             </div>
           </div>
@@ -806,10 +728,10 @@ export default function FeeManagement() {
         </div>
 
         {/* Card 5: Upcoming Amount */}
-        <div className="bg-card border border-border/80 rounded-2xl p-4 sm:p-5 flex flex-col justify-between shadow-sm hover:border-primary/40 transition-all duration-200">
+        <div className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-semibold text-muted-foreground">Upcoming Amount</span>
-            <div className="w-8 h-8 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
+            <div className="w-8 h-8 rounded-xl bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-400">
               <Calendar className="w-4 h-4" />
             </div>
           </div>
@@ -822,10 +744,10 @@ export default function FeeManagement() {
         </div>
 
         {/* Card 6: Collection Rate */}
-        <div className="bg-card border border-border/80 rounded-2xl p-4 sm:p-5 flex flex-col justify-between shadow-sm hover:border-primary/40 transition-all duration-200">
+        <div className="glass-card glass-card-hover rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-semibold text-muted-foreground">Collection Rate</span>
-            <div className="w-8 h-8 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400">
+            <div className="w-8 h-8 rounded-xl bg-[#ED91C1]/15 border border-[#ED91C1]/25 flex items-center justify-center text-[#ED91C1]">
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
@@ -839,7 +761,7 @@ export default function FeeManagement() {
       </div>
 
       {/* Status Legend & View Switcher Bar */}
-      <div className="bg-card/70 border border-border/70 rounded-2xl p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 backdrop-blur-sm shadow-sm">
+      <div className="glass-card rounded-2xl p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         {/* Left: Status Legend Indicators */}
         <div className="flex items-center gap-3 sm:gap-4 flex-wrap text-xs font-medium text-foreground">
           <div className="flex items-center gap-1.5 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-xl">
@@ -869,7 +791,7 @@ export default function FeeManagement() {
             Total: <strong className="text-foreground">{filteredRecords.length} Students</strong>
           </span>
 
-          <div className="bg-secondary/80 border border-border p-0.5 rounded-xl flex items-center shrink-0">
+          <div className="bg-white/[0.04] border border-white/[0.08] p-0.5 rounded-xl flex items-center shrink-0">
             <button
               onClick={() => setViewMode('grid')}
               className={cn(
@@ -900,7 +822,7 @@ export default function FeeManagement() {
       </div>
 
       {/* Filter & Action Controls Bar */}
-      <Card className="bg-card border-border shadow-sm">
+      <Card>
         <CardContent className="p-3 sm:p-4">
           <div className="flex flex-col sm:flex-row flex-wrap gap-3 items-stretch sm:items-center">
             {/* Search Input */}
@@ -910,19 +832,13 @@ export default function FeeManagement() {
                 placeholder="Search student by name, room, User ID..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-9 h-10 rounded-xl bg-background"
+                className="pl-9 h-10 rounded-xl"
               />
             </div>
 
             {/* Month Filter */}
-            <Select
-              value={selectedMonth}
-              onValueChange={(value) => {
-                setSelectedMonth(value);
-                setCurrentPage(1);
-              }}
-            >
-              <SelectTrigger className="w-[170px] h-10 rounded-xl bg-background">
+            <Select value={selectedMonth} onValueChange={setSelectedMonth}>
+              <SelectTrigger className="w-full sm:w-[170px] h-10 rounded-xl">
                 <Calendar className="w-4 h-4 mr-2 text-muted-foreground" />
                 <SelectValue />
               </SelectTrigger>
@@ -936,14 +852,8 @@ export default function FeeManagement() {
             </Select>
 
             {/* Status Filter */}
-            <Select
-              value={filterStatus}
-              onValueChange={(value) => {
-                setFilterStatus(value);
-                setCurrentPage(1);
-              }}
-            >
-              <SelectTrigger className="w-[150px] h-10 rounded-xl bg-background">
+            <Select value={filterStatus} onValueChange={setFilterStatus}>
+              <SelectTrigger className="w-full sm:w-[150px] h-10 rounded-xl">
                 <Filter className="w-4 h-4 mr-2 text-muted-foreground" />
                 <SelectValue />
               </SelectTrigger>
