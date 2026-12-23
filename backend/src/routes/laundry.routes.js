@@ -10,10 +10,10 @@ const {
   updateLaundryConfig,
 } = require('../controllers/laundry.controller');
 const { protect, authorize } = require('../middleware/auth.middleware');
-const { resolveTenantContext } = require('../middleware/tenant.middleware');
+const { resolveTenantContext, requireTenantContext } = require('../middleware/tenant.middleware');
 
-// All routes require authentication & tenant context
-router.use(protect, resolveTenantContext);
+// All routes require authentication & valid tenant context
+router.use(protect, resolveTenantContext, requireTenantContext);
 
 // Config routes
 router.get('/config', getLaundryConfig);

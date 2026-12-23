@@ -113,18 +113,14 @@ function getEffectiveSupportEmail() {
  * Resolves the trusted frontend base URL, strictly preventing localhost links from being emailed to users
  */
 function getTrustedFrontendUrl(req = null) {
-  if (req?.headers?.origin) {
-    const origin = req.headers.origin.trim().replace(/\/+$/, '');
+  if (process.env.NODE_ENV !== 'production' && req?.headers?.origin) {
+    const origin = String(req.headers.origin).trim().replace(/\/+$/, '');
+    const lower = origin.toLowerCase();
     if (
-      origin === CANONICAL_FRONTEND_URL ||
-      origin === CANONICAL_WWW_FRONTEND_URL ||
-      origin === APEX_FRONTEND_URL ||
-      origin === LEGACY_FRONTEND_URL ||
-      origin === LEGACY_WWW_FRONTEND_URL ||
-      origin.endsWith('.vercel.app') ||
-      origin.endsWith('.lovable.app') ||
-      origin.endsWith('.onrender.com') ||
-      (process.env.NODE_ENV === 'development' && (origin.startsWith('http://localhost') || origin.startsWith('http://127.0.0.1')))
+      lower === 'http://localhost' ||
+      lower.startsWith('http://localhost:') ||
+      lower === 'http://127.0.0.1' ||
+      lower.startsWith('http://127.0.0.1:')
     ) {
       return origin;
     }
@@ -1739,6 +1735,67 @@ const sendStudentCredentials = async ({ to, name, username, password, resetLink,
   });
 };
 
+/**
+ * Send login MFA one-time verification code via email
+ */
+const sendLoginMfaOtpEmail = async ({
+  to,
+  name = 'Administrator',
+  otp,
+  portal = 'ADMIN',
+  expiresInMinutes = 5,
+  correlationId,
+}) => {
+  const safeName = escapeHtml(name || 'Administrator');
+  const safePortal = escapeHtml(portal);
+  const safeOtp = escapeHtml(String(otp || ''));
+  const subject = `Hosteliq Sign-In Verification Code: ${otp}`;
+  const preheader = `Your login verification code is ${otp}. Valid for ${expiresInMinutes} minutes.`;
+
+  const text = `Hosteliq Sign-In Verification
+
+Hello ${name},
+
+A sign-in attempt to the ${portal} portal requires two-factor verification.
+
+Your One-Time Verification Code is:
+${otp}
+
+This code expires in ${expiresInMinutes} minutes and is single-use. If you did not attempt to sign in, reset your password immediately.`;
+
+  const contentHtml = `
+    <p style="margin: 0 0 16px 0; font-size: 15px; color: #334155;">
+      Hello <strong>${safeName}</strong>,
+    </p>
+    <p style="margin: 0 0 14px 0; font-size: 14px; color: #475569;">
+      A sign-in attempt to the <strong>${safePortal}</strong> portal requires verification. Enter the code below to continue:
+    </p>
+    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 22px; text-align: center; margin: 20px 0;">
+      <p style="margin: 0 0 8px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 1.2px; font-weight: 700; color: #64748b;">Sign-In Code</p>
+      <div style="font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #0f172a; font-family: monospace; margin: 6px 0;">
+        ${safeOtp}
+      </div>
+      <p style="margin: 8px 0 0 0; font-size: 12px; color: #64748b;">Valid for <strong>${expiresInMinutes} minutes</strong> (Single-use)</p>
+    </div>
+  `;
+
+  const html = renderBrandedLayout({
+    title: 'Two-Factor Sign-In Code',
+    subtitle: 'Security & Access Control',
+    preheader,
+    contentHtml,
+  });
+
+  return sendEmail({
+    to,
+    subject,
+    html,
+    text,
+    correlationId,
+    purpose: 'LOGIN_MFA_OTP',
+  });
+};
+
 module.exports = {
   escapeHtml,
   maskEmail,
@@ -1768,5 +1825,6 @@ module.exports = {
   sendWardenInvitationToAdminEmail,
   sendAdminActionOtpEmail,
   sendSecondaryAdminWelcomeEmail,
+  sendLoginMfaOtpEmail,
 };
 

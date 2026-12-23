@@ -3,6 +3,7 @@ const LaundrySlot = require('../models/LaundrySlot');
 const Student = require('../models/Student');
 const Hostel = require('../models/Hostel');
 const { logAuditAction } = require('../middleware/audit.middleware');
+const { assertHostelAccess } = require('../utils/assertHostelAccess');
 
 // Helper to resolve laundry settings with production defaults
 const resolveLaundryConfig = (hostelDoc) => {
@@ -124,8 +125,17 @@ exports.getAvailableSlots = async (req, res) => {
       query.organizationId = orgId;
     }
 
+    if (queryHostel && !isSuperAdmin && req.user?.role !== 'student') {
+      if (!assertHostelAccess(req, hostelDoc || targetHostel)) {
+        return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+      }
+    }
+
+    const isStaff = ['admin', 'super_admin', 'warden'].includes(req.user?.role);
+    const studentSelect = isStaff ? 'name roomNo phone email username' : 'name roomNo';
+
     const bookings = await LaundrySlot.find(query)
-      .populate('student', 'name roomNo phone email username')
+      .populate('student', studentSelect)
       .sort({ timeSlot: 1, machineNumber: 1, _id: 1 })
       .lean();
 
@@ -361,9 +371,13 @@ exports.cancelBooking = async (req, res) => {
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
+    if (!isSuperAdmin && !orgId) {
+      return res.status(403).json({ success: false, message: 'Organization context is required' });
+    }
+
     const filter = { _id: id };
     if (!isSuperAdmin) {
-      filter.organizationId = orgId || new mongoose.Types.ObjectId();
+      filter.organizationId = orgId;
     }
 
     const booking = await LaundrySlot.findOne(filter);
@@ -371,12 +385,15 @@ exports.cancelBooking = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Booking not found' });
     }
 
-    // Check if user is the student owner or an admin
+    // Check if user is the student owner or an authorized admin/warden
     const isOwner = req.user.studentId && booking.student.toString() === req.user.studentId.toString();
     const isAdmin = ['admin', 'super_admin', 'warden'].includes(req.user.role);
 
     if (!isOwner && !isAdmin) {
       return res.status(403).json({ success: false, message: 'Not authorized to cancel this booking' });
+    }
+    if (!isOwner && isAdmin && !isSuperAdmin && !assertHostelAccess(req, booking)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
 
     // If student is cancelling, verify cancellation cutoff window
@@ -459,6 +476,14 @@ exports.adminBlockSlot = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Organization context is required' });
     }
 
+    const hostelDoc = orgId
+      ? await Hostel.findOne({ organizationId: orgId, $or: [{ code: hostel }, { name: hostel }] })
+      : null;
+
+    if (!isSuperAdmin && !assertHostelAccess(req, hostelDoc || { hostel })) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
+
     const filter = {
       date,
       timeSlot,
@@ -477,8 +502,6 @@ exports.adminBlockSlot = async (req, res) => {
       }
       return res.status(400).json({ success: false, message: 'Slot has active bookings. Cancel them first or toggle maintenance on individual machines.' });
     }
-
-    const hostelDoc = orgId ? await Hostel.findOne({ organizationId: orgId, $or: [{ code: hostel }, { name: hostel }] }) : null;
 
     const blocked = await LaundrySlot.create({
       organizationId: orgId,
@@ -505,6 +528,9 @@ exports.getLaundryConfig = async (req, res) => {
   try {
     const { hostel: queryHostel } = req.query;
     const orgId = req.organizationId || req.tenant?.organizationId;
+    if (!req.tenant?.isSuperAdmin && !orgId) {
+      return res.status(403).json({ success: false, message: 'Organization context is required' });
+    }
 
     let hostelDoc = null;
     if (queryHostel) {
@@ -582,6 +608,10 @@ exports.updateLaundryConfig = async (req, res) => {
 
     if (!hostelDoc) {
       return res.status(404).json({ success: false, message: 'Hostel branch not found' });
+    }
+
+    if (!req.tenant?.isSuperAdmin && !assertHostelAccess(req, hostelDoc)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
 
     if (!hostelDoc.settings) hostelDoc.settings = {};

@@ -35,6 +35,7 @@ const userSchema = new mongoose.Schema(
     },
     mustChangePassword: { type: Boolean, default: false },
     temporaryPasswordIssuedAt: { type: Date },
+    tokenVersion: { type: Number, default: 0 },
     refreshTokens: [{ type: String }],
     resetPasswordToken: { type: String },
     resetPasswordExpires: { type: Date },

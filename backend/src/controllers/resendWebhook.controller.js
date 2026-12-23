@@ -60,10 +60,26 @@ const handleResendWebhook = async (req, res) => {
   const svixSignature = req.headers['svix-signature'];
   const webhookSecret = (process.env.RESEND_WEBHOOK_SECRET || process.env.RESEND_SIGNING_SECRET || '').trim();
 
-  const rawBody = req.rawBody || (typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
+  const rawBody = Buffer.isBuffer(req.rawBody)
+    ? req.rawBody.toString('utf8')
+    : req.rawBody || (typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
 
-  // If a secret is configured, enforce strict cryptographic signature verification
-  if (webhookSecret) {
+  // Fail closed when webhook secret is unconfigured in non-test environments (or test without explicit bypass)
+  if (!webhookSecret) {
+    if (process.env.NODE_ENV !== 'test') {
+      console.error('[Resend:Webhook] RESEND_WEBHOOK_SECRET is not configured. Rejecting webhook request.');
+      return res.status(503).json({
+        success: false,
+        message: 'Resend webhook verification is not configured on this server.',
+      });
+    }
+    if (process.env.RESEND_ALLOW_UNSIGNED_TEST !== 'true') {
+      return res.status(401).json({
+        success: false,
+        message: 'Resend webhook secret is not configured.',
+      });
+    }
+  } else {
     const isValid = verifySvixSignature({
       rawBody,
       svixId,
@@ -76,8 +92,6 @@ const handleResendWebhook = async (req, res) => {
       console.warn('[Resend:Webhook] ⚠️ Webhook signature verification failed');
       return res.status(401).json({ success: false, message: 'Invalid webhook signature' });
     }
-  } else if (process.env.NODE_ENV === 'production') {
-    console.warn('[Resend:Webhook] ⚠️ Warning: RESEND_WEBHOOK_SECRET is not configured on production');
   }
 
   const payload = req.body || {};

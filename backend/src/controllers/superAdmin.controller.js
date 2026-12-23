@@ -15,6 +15,7 @@ const voucherController = require('./voucher.controller');
 const AuditLog = require('../models/AuditLog');
 const Hostel = require('../models/Hostel');
 const { logAuditAction } = require('../middleware/audit.middleware');
+const { escapeRegex } = require('../utils/escapeRegex');
 
 function bindOrgTenantContext(req) {
   req.tenant = {
@@ -507,11 +508,14 @@ const superAdminController = {
       if (req.query.action) filter.action = req.query.action;
       if (req.query.entityType) filter.entityType = req.query.entityType;
       if (req.query.search) {
-        filter.$or = [
-          { actorName: { $regex: req.query.search, $options: 'i' } },
-          { action: { $regex: req.query.search, $options: 'i' } },
-          { entityType: { $regex: req.query.search, $options: 'i' } },
-        ];
+        const safeSearch = escapeRegex(req.query.search);
+        if (safeSearch) {
+          filter.$or = [
+            { actorName: { $regex: safeSearch, $options: 'i' } },
+            { action: { $regex: safeSearch, $options: 'i' } },
+            { entityType: { $regex: safeSearch, $options: 'i' } },
+          ];
+        }
       }
 
       const [logs, total] = await Promise.all([

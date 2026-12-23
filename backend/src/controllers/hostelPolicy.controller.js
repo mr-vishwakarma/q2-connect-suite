@@ -423,8 +423,7 @@ const viewPolicyVersion = async (req, res) => {
     if (
       !req.user.isSuperAdmin &&
       req.user.role !== 'super_admin' &&
-      userOrgId &&
-      String(version.organizationId) !== String(userOrgId)
+      (!userOrgId || String(version.organizationId) !== String(userOrgId))
     ) {
       try {
         await logAuditAction({
@@ -511,8 +510,7 @@ const viewPolicyAsset = async (req, res) => {
     if (
       !req.user.isSuperAdmin &&
       req.user.role !== 'super_admin' &&
-      userOrgId &&
-      String(version.organizationId) !== String(userOrgId)
+      (!userOrgId || String(version.organizationId) !== String(userOrgId))
     ) {
       return res.status(403).json({ success: false, message: 'Access denied to foreign policy asset' });
     }

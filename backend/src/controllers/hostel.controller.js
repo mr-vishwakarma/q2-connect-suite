@@ -5,6 +5,7 @@ const Student = require('../models/Student');
 const Subscription = require('../models/Subscription');
 const { assertTenantOwnership } = require('../middleware/tenant.middleware');
 const { logAuditAction } = require('../middleware/audit.middleware');
+const { escapeRegex } = require('../utils/escapeRegex');
 
 /**
  * Controller for tenant-scoped Hostel Branch Management
@@ -69,17 +70,20 @@ const hostelController = {
       }
 
       if (search) {
-        const searchRegex = { $regex: search.trim(), $options: 'i' };
-        filter.$and = filter.$and || [];
-        filter.$and.push({
-          $or: [
-            { name: searchRegex },
-            { code: searchRegex },
-            { address: searchRegex },
-            { wardenName: searchRegex },
-            { city: searchRegex },
-          ],
-        });
+        const safeSearch = escapeRegex(search);
+        if (safeSearch) {
+          const searchRegex = { $regex: safeSearch, $options: 'i' };
+          filter.$and = filter.$and || [];
+          filter.$and.push({
+            $or: [
+              { name: searchRegex },
+              { code: searchRegex },
+              { address: searchRegex },
+              { wardenName: searchRegex },
+              { city: searchRegex },
+            ],
+          });
+        }
       }
 
       const pageNum = Math.max(1, parseInt(page, 10) || 1);
@@ -513,8 +517,9 @@ const hostelController = {
         return res.status(403).json({ success: false, message: 'Access denied: Branch belongs to another organization' });
       }
 
-      // Safety check: Cannot delete a branch with active students!
+      // Safety check: Cannot delete a branch with active students (strictly org-scoped)!
       const activeStudents = await Student.countDocuments({
+        organizationId: hostel.organizationId,
         $or: [{ hostelId: hostel._id }, { hostel: hostel.code }, { hostel: hostel.name }],
         isActive: true,
       });
