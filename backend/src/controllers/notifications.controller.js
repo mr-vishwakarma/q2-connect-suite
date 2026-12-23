@@ -128,8 +128,16 @@ const broadcastNotification = async (req, res) => {
     await Notification.insertMany(notifications);
     
     if (req.io) {
-      targetUserIds.forEach(id => req.io.to(id.toString()).emit('notification', { title, message, type }));
-      req.io.emit('notifications-updated');
+      targetUserIds.forEach((id) =>
+        req.io.to(id.toString()).emit('notification', { title, message, type })
+      );
+      if (orgId) {
+        req.io.to(`org:${orgId.toString()}`).emit('notifications-updated');
+      } else {
+        targetUserIds.forEach((id) =>
+          req.io.to(id.toString()).emit('notifications-updated')
+        );
+      }
     }
 
     return res.status(201).json({ success: true, message: `Sent to ${targetUserIds.length} students` });
@@ -153,7 +161,14 @@ const deleteNotification = async (req, res) => {
     const notification = await Notification.findOneAndDelete(filter);
     if (!notification) return res.status(404).json({ success: false, message: 'Notification not found in your organization' });
     
-    if (req.io) req.io.emit('notifications-updated');
+    if (req.io) {
+      const notifOrgId = notification.organizationId || orgId;
+      if (notifOrgId) {
+        req.io.to(`org:${notifOrgId.toString()}`).emit('notifications-updated');
+      } else if (notification.userId) {
+        req.io.to(notification.userId.toString()).emit('notifications-updated');
+      }
+    }
     return res.status(200).json({ success: true, message: 'Deleted successfully' });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });

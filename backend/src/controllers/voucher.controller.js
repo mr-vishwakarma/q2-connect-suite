@@ -11,6 +11,7 @@
  */
 
 const mongoose = require('mongoose');
+const { escapeRegex } = require('../utils/escapeRegex');
 const Voucher = require('../models/Voucher');
 const VoucherRedemption = require('../models/VoucherRedemption');
 const VoucherReservation = require('../models/VoucherReservation');
@@ -680,11 +681,14 @@ const getVouchers = async (req, res) => {
       filter.eligiblePlans = planId;
     }
     if (search) {
-      filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { reference: { $regex: search, $options: 'i' } },
-        { codeMasked: { $regex: search, $options: 'i' } },
-      ];
+      const safeSearch = escapeRegex(search);
+      if (safeSearch) {
+        filter.$or = [
+          { name: { $regex: safeSearch, $options: 'i' } },
+          { reference: { $regex: safeSearch, $options: 'i' } },
+          { codeMasked: { $regex: safeSearch, $options: 'i' } },
+        ];
+      }
     }
 
     const [vouchers, total] = await Promise.all([

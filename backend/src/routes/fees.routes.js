@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { protect } = require('../middleware/auth.middleware');
-const { resolveTenantContext } = require('../middleware/tenant.middleware');
+const { resolveTenantContext, requireTenantContext } = require('../middleware/tenant.middleware');
 const { adminOnly } = require('../middleware/admin.middleware');
 
 const {
@@ -18,7 +18,7 @@ const {
   sendFeeReminderEmail,
 } = require('../controllers/fees.controller');
 
-router.use(protect, resolveTenantContext);
+router.use(protect, resolveTenantContext, requireTenantContext);
 
 // Dashboard & Calculations
 router.get('/dashboard', adminOnly, getFeeManagementDashboard);

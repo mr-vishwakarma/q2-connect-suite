@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { protect } = require('../middleware/auth.middleware');
-const { resolveTenantContext } = require('../middleware/tenant.middleware');
+const { resolveTenantContext, requireTenantContext } = require('../middleware/tenant.middleware');
 const { adminOnly, adminOrWarden } = require('../middleware/admin.middleware');
 const {
   getAllStudents,
@@ -23,7 +23,7 @@ const {
   forceResendUnconfirmedStudents,
 } = require('../controllers/students.controller');
 
-router.use(protect, resolveTenantContext);
+router.use(protect, resolveTenantContext, requireTenantContext);
 
 router.put('/profile', updateOwnProfile); // student updating own profile
 router.get('/profile-completion', getOwnProfileCompletion);

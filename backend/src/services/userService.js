@@ -1,6 +1,8 @@
 const User = require('../models/User');
 const Membership = require('../models/Membership');
 const Organization = require('../models/Organization');
+const { escapeRegex } = require('../utils/escapeRegex');
+const { revokeAllUserSessions } = require('./session.service');
 
 const userService = {
   async getAllUsers(query = {}) {
@@ -11,12 +13,15 @@ const userService = {
     const filter = {};
 
     if (query.search) {
-      const searchRegex = { $regex: query.search.trim(), $options: 'i' };
-      filter.$or = [
-        { name: searchRegex },
-        { email: searchRegex },
-        { username: searchRegex },
-      ];
+      const safeSearch = escapeRegex(query.search);
+      if (safeSearch) {
+        const searchRegex = { $regex: safeSearch, $options: 'i' };
+        filter.$or = [
+          { name: searchRegex },
+          { email: searchRegex },
+          { username: searchRegex },
+        ];
+      }
     }
 
     if (query.role && query.role !== 'all') {
@@ -141,9 +146,18 @@ const userService = {
     user.status = newStatus;
     user.isActive = isActive;
     if (!isActive) {
-      user.refreshTokens = []; // Revoke active sessions on deactivation or suspension
+      user.refreshTokens = [];
     }
     await user.save();
+
+    if (!isActive) {
+      await revokeAllUserSessions(
+        user._id,
+        newStatus === 'SUSPENDED' ? 'USER_SUSPENDED' : 'USER_DEACTIVATED'
+      );
+      const updated = await User.findById(user._id).select('-password -refreshTokens');
+      return updated ? updated.toJSON() : user.toJSON();
+    }
 
     return user.toJSON();
   },
@@ -152,7 +166,6 @@ const userService = {
     const user = await User.findById(id);
     if (!user) throw new Error('User not found');
 
-    const { revokeAllUserSessions } = require('./session.service');
     await revokeAllUserSessions(id, 'ADMIN_REVOKED');
 
     return { success: true, message: 'All active sessions have been revoked' };
@@ -182,6 +195,10 @@ const userService = {
     user.role = newRole;
     user.isSuperAdmin = newRole === 'super_admin';
     await user.save();
+
+    if (oldRole !== newRole) {
+      await revokeAllUserSessions(user._id, 'ROLE_CHANGED');
+    }
 
     return {
       user: user.toJSON(),

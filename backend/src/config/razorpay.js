@@ -1,44 +1,77 @@
 /**
  * Razorpay Configuration & Cryptographic Verification Utility (Phase F/G Reconciliation)
- * 
+ *
  * Provides:
  * - Razorpay SDK client initialization
  * - SaaS Subscription Plan & Subscription creation
- * - Cryptographic HMAC-SHA256 signature verification for Subscriptions & Webhooks
- * - Deterministic simulated test-mode fallback for automated test suites
+ * - Fail-closed HMAC-SHA256 signature verification for Orders, Subscriptions & Webhooks
+ * - Explicit test-mode mock fallback strictly isolated to test env
  */
 
 const crypto = require('crypto');
 const Razorpay = require('razorpay');
 
-const keyId = process.env.RAZORPAY_KEY_ID || 'rzp_test_dummy_key_id';
-const keySecret = process.env.RAZORPAY_KEY_SECRET || 'dummy_key_secret_123456';
-const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || 'dummy_webhook_secret_123456';
+const DISALLOWED_PLACEHOLDER_SECRETS = new Set([
+  'dummy_key_secret_123456',
+  'dummy_webhook_secret_123456',
+  'rzp_test_dummy_key_id',
+]);
 
 let razorpayInstance = null;
+let razorpayInstanceKey = '';
+
+function getKeyId() {
+  return (process.env.RAZORPAY_KEY_ID || '').trim();
+}
+
+function getKeySecret() {
+  return (process.env.RAZORPAY_KEY_SECRET || '').trim();
+}
+
+function getWebhookSecretEnv() {
+  return (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
+}
+
+function isUsableSecret(secret) {
+  if (!secret || typeof secret !== 'string') return false;
+  const trimmed = secret.trim();
+  if (!trimmed) return false;
+  return !DISALLOWED_PLACEHOLDER_SECRETS.has(trimmed);
+}
+
+function isExplicitMockMode() {
+  return process.env.NODE_ENV === 'test' && process.env.RAZORPAY_MOCK_MODE === 'true';
+}
 
 function isConfigured() {
+  const keyId = getKeyId();
+  const keySecret = getKeySecret();
   return Boolean(
-    process.env.RAZORPAY_KEY_ID &&
-    process.env.RAZORPAY_KEY_SECRET &&
-    process.env.RAZORPAY_KEY_ID !== 'rzp_test_dummy_key_id' &&
-    process.env.NODE_ENV !== 'test'
+    isUsableSecret(keyId) &&
+      isUsableSecret(keySecret) &&
+      process.env.NODE_ENV !== 'test'
   );
 }
 
 function getClient() {
-  if (!razorpayInstance) {
+  const keyId = getKeyId();
+  const keySecret = getKeySecret();
+  if (!isUsableSecret(keyId) || !isUsableSecret(keySecret)) {
+    throw new Error('Razorpay API credentials are not configured');
+  }
+  const cacheKey = `${keyId}:${keySecret.length}`;
+  if (!razorpayInstance || razorpayInstanceKey !== cacheKey) {
     razorpayInstance = new Razorpay({
       key_id: keyId,
       key_secret: keySecret,
     });
+    razorpayInstanceKey = cacheKey;
   }
   return razorpayInstance;
 }
 
 /**
  * Creates a Razorpay Subscription Plan.
- * In test mode or when unconfigured, returns deterministic mock plan.
  */
 async function createPlan({ period = 'monthly', interval = 1, item }) {
   if (isConfigured()) {
@@ -55,7 +88,10 @@ async function createPlan({ period = 'monthly', interval = 1, item }) {
     });
   }
 
-  // Simulated Test Mode / Mock Plan
+  if (process.env.NODE_ENV !== 'test') {
+    throw new Error('Razorpay payment gateway is not configured');
+  }
+
   const planId = `plan_test_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
   return {
     id: planId,
@@ -77,7 +113,6 @@ async function createPlan({ period = 'monthly', interval = 1, item }) {
 
 /**
  * Creates a Razorpay Subscription for an Organization.
- * In test mode or when unconfigured, returns deterministic mock subscription.
  */
 async function createSubscription({
   planId,
@@ -100,7 +135,10 @@ async function createSubscription({
     return await client.subscriptions.create(params);
   }
 
-  // Simulated Test Mode / Mock Subscription
+  if (process.env.NODE_ENV !== 'test') {
+    throw new Error('Razorpay payment gateway is not configured');
+  }
+
   const subscriptionId = `sub_test_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
   const nowSec = Math.floor(Date.now() / 1000);
   return {
@@ -134,7 +172,10 @@ async function fetchSubscription(subscriptionId) {
     return await client.subscriptions.fetch(subscriptionId);
   }
 
-  // Simulated Test Mode Response
+  if (process.env.NODE_ENV !== 'test') {
+    throw new Error('Razorpay payment gateway is not configured');
+  }
+
   const nowSec = Math.floor(Date.now() / 1000);
   return {
     id: subscriptionId,
@@ -156,6 +197,10 @@ async function cancelSubscription({ subscriptionId, cancelAtCycleEnd = false }) 
     return await client.subscriptions.cancel(subscriptionId, cancelAtCycleEnd);
   }
 
+  if (process.env.NODE_ENV !== 'test') {
+    throw new Error('Razorpay payment gateway is not configured');
+  }
+
   return {
     id: subscriptionId,
     status: 'cancelled',
@@ -165,34 +210,39 @@ async function cancelSubscription({ subscriptionId, cancelAtCycleEnd = false }) 
 
 /**
  * Generates an HMAC-SHA256 Subscription Checkout Signature.
- * Formula per Razorpay Subscriptions specification:
- * HMAC-SHA256(payment_id + "|" + subscription_id, secret)
+ * Formula: HMAC-SHA256(payment_id + "|" + subscription_id, secret)
  */
-function generateSubscriptionSignature(subscriptionId, paymentId, secret = keySecret) {
+function generateSubscriptionSignature(subscriptionId, paymentId, secret = getKeySecret()) {
+  if (!isUsableSecret(secret)) {
+    throw new Error('RAZORPAY_KEY_SECRET is not configured');
+  }
   const body = `${paymentId}|${subscriptionId}`;
   return crypto.createHmac('sha256', secret).update(body).digest('hex');
 }
 
 /**
  * Verifies Razorpay Subscriptions Checkout signature.
- * Formula: HMAC-SHA256(razorpay_payment_id + "|" + razorpay_subscription_id, secret) === razorpay_signature
+ * Fails closed whenever secret is unset or placeholder.
  */
 function verifySubscriptionSignature({
   subscriptionId,
   paymentId,
   signature,
-  secret = keySecret,
+  secret = getKeySecret(),
 }) {
-  if (!subscriptionId || !paymentId || !signature) {
-    return false;
+  if (!subscriptionId || !paymentId || !signature || !isUsableSecret(secret)) {
+    if (isExplicitMockMode() && isUsableSecret(secret)) {
+      // Fall through to HMAC verification with configured test secret
+    } else {
+      return false;
+    }
   }
 
   try {
     const expectedSignature = generateSubscriptionSignature(subscriptionId, paymentId, secret);
-    return crypto.timingSafeEqual(
-      Buffer.from(signature, 'utf8'),
-      Buffer.from(expectedSignature, 'utf8')
-    );
+    const sigBuf = Buffer.from(String(signature), 'utf8');
+    const expBuf = Buffer.from(expectedSignature, 'utf8');
+    return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
   } catch (err) {
     return false;
   }
@@ -212,7 +262,10 @@ async function createOrder({ amountPaise, currency = 'INR', receipt, notes = {} 
     });
   }
 
-  // Simulated Test Mode / Mock Order
+  if (process.env.NODE_ENV !== 'test') {
+    throw new Error('Razorpay payment gateway is not configured');
+  }
+
   const orderId = `order_test_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
   return {
     id: orderId,
@@ -233,25 +286,32 @@ async function createOrder({ amountPaise, currency = 'INR', receipt, notes = {} 
  * Generates an HMAC-SHA256 payment signature for one-time orders.
  * Formula: HMAC-SHA256(order_id + "|" + payment_id, secret)
  */
-function generatePaymentSignature(orderId, paymentId, secret = keySecret) {
+function generatePaymentSignature(orderId, paymentId, secret = getKeySecret()) {
+  if (!isUsableSecret(secret)) {
+    throw new Error('RAZORPAY_KEY_SECRET is not configured');
+  }
   const body = `${orderId}|${paymentId}`;
   return crypto.createHmac('sha256', secret).update(body).digest('hex');
 }
 
 /**
  * Verifies Razorpay Checkout payment response signature for one-time orders.
+ * Fails closed whenever secret is unset or placeholder.
  */
-function verifyPaymentSignature({ orderId, paymentId, signature, secret = keySecret }) {
-  if (!orderId || !paymentId || !signature) {
-    return false;
+function verifyPaymentSignature({ orderId, paymentId, signature, secret = getKeySecret() }) {
+  if (!orderId || !paymentId || !signature || !isUsableSecret(secret)) {
+    if (isExplicitMockMode() && isUsableSecret(secret)) {
+      // Proceed to verify with configured test secret
+    } else {
+      return false;
+    }
   }
 
   try {
     const expectedSignature = generatePaymentSignature(orderId, paymentId, secret);
-    return crypto.timingSafeEqual(
-      Buffer.from(signature, 'utf8'),
-      Buffer.from(expectedSignature, 'utf8')
-    );
+    const sigBuf = Buffer.from(String(signature), 'utf8');
+    const expBuf = Buffer.from(expectedSignature, 'utf8');
+    return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
   } catch (err) {
     return false;
   }
@@ -260,25 +320,32 @@ function verifyPaymentSignature({ orderId, paymentId, signature, secret = keySec
 /**
  * Generates an HMAC-SHA256 webhook signature against a raw payload buffer or string.
  */
-function generateWebhookSignature(rawBody, secret = webhookSecret) {
+function generateWebhookSignature(rawBody, secret = getWebhookSecretEnv()) {
+  if (!isUsableSecret(secret)) {
+    throw new Error('RAZORPAY_WEBHOOK_SECRET is not configured');
+  }
   const bodyBuffer = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(rawBody, 'utf8');
   return crypto.createHmac('sha256', secret).update(bodyBuffer).digest('hex');
 }
 
 /**
  * Verifies Razorpay Webhook signature against the raw request body.
+ * Fails closed whenever secret is unset or placeholder.
  */
-function verifyWebhookSignature({ rawBody, signature, secret = webhookSecret }) {
-  if (!rawBody || !signature) {
-    return false;
+function verifyWebhookSignature({ rawBody, signature, secret = getWebhookSecretEnv() }) {
+  if (!rawBody || !signature || !isUsableSecret(secret)) {
+    if (isExplicitMockMode() && isUsableSecret(secret)) {
+      // Proceed to verify with configured test secret
+    } else {
+      return false;
+    }
   }
 
   try {
     const expectedSignature = generateWebhookSignature(rawBody, secret);
-    return crypto.timingSafeEqual(
-      Buffer.from(signature, 'utf8'),
-      Buffer.from(expectedSignature, 'utf8')
-    );
+    const sigBuf = Buffer.from(String(signature), 'utf8');
+    const expBuf = Buffer.from(expectedSignature, 'utf8');
+    return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
   } catch (err) {
     return false;
   }
@@ -298,6 +365,6 @@ module.exports = {
   verifyPaymentSignature,
   generateWebhookSignature,
   verifyWebhookSignature,
-  getPublicKey: () => keyId,
-  getWebhookSecret: () => webhookSecret,
+  getPublicKey: () => getKeyId(),
+  getWebhookSecret: () => getWebhookSecretEnv(),
 };

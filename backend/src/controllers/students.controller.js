@@ -12,6 +12,9 @@ const courseCatalogService = require('../services/courseCatalog.service');
 const { parsePagination, getPaginationMeta } = require('../utils/pagination');
 const { startSafeTransaction } = require('../utils/transaction');
 const { logAuditAction } = require('../middleware/audit.middleware');
+const { assertHostelAccess, getScopedHostelFilter } = require('../utils/assertHostelAccess');
+const { escapeRegex } = require('../utils/escapeRegex');
+const { revokeAllUserSessions } = require('../services/session.service');
 const { ensureInitialPublishedForm } = require('../services/registrationTemplate.service');
 const {
   resolveAndValidateStudentCustomSubmission,
@@ -31,16 +34,45 @@ const getAllStudents = async (req, res) => {
     const { page, limit: limitAmount, skip: skipAmount } = parsePagination(req.query, 50);
 
     const studentMatch = { isActive: { $ne: false } };
-    
-    // Enforce Tenant Scoping
-    if (req.tenant && req.tenant.organizationId && !req.tenant.isSuperAdmin) {
-      studentMatch.organizationId = req.tenant.organizationId;
+    const orgId = req.organizationId || req.tenant?.organizationId;
+    const isSuperAdmin = req.tenant?.isSuperAdmin;
+
+    // Enforce Tenant Scoping (fail closed)
+    if (!isSuperAdmin) {
+      if (!orgId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Organization tenant context is required',
+        });
+      }
+      studentMatch.organizationId = orgId;
+    } else if (orgId) {
+      studentMatch.organizationId = orgId;
     }
 
     if (hostel && hostel !== 'All') {
+      if (!isSuperAdmin && !assertHostelAccess(req, hostel)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied for this hostel branch',
+        });
+      }
       studentMatch.hostel = hostel;
-    } else if (req.tenant && req.tenant.hostelAccess && !req.tenant.hostelAccess.includes('all') && !req.tenant.isSuperAdmin) {
-      studentMatch.hostel = { $in: req.tenant.hostelAccess };
+    } else if (!isSuperAdmin) {
+      const scope = getScopedHostelFilter(req);
+      if (scope) {
+        const conds = [];
+        if (scope.codes.length > 0) conds.push({ hostel: { $in: scope.codes } });
+        if (scope.objectIds.length > 0) conds.push({ hostelId: { $in: scope.objectIds } });
+        if (conds.length === 1) {
+          Object.assign(studentMatch, conds[0]);
+        } else if (conds.length > 1) {
+          studentMatch.$and = studentMatch.$and || [];
+          studentMatch.$and.push({ $or: conds });
+        } else {
+          studentMatch._id = { $in: [] };
+        }
+      }
     }
 
     if (profileStatus && profileStatus !== 'ALL') {
@@ -53,13 +85,16 @@ const getAllStudents = async (req, res) => {
     }
 
     if (search) {
-      studentMatch.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { username: { $regex: search, $options: 'i' } },
-        { phone: { $regex: search, $options: 'i' } },
-        { roomNo: { $regex: search, $options: 'i' } },
-        { studentCode: { $regex: search, $options: 'i' } },
-      ];
+      const safeSearch = escapeRegex(search);
+      if (safeSearch) {
+        studentMatch.$or = [
+          { name: { $regex: safeSearch, $options: 'i' } },
+          { username: { $regex: safeSearch, $options: 'i' } },
+          { phone: { $regex: safeSearch, $options: 'i' } },
+          { roomNo: { $regex: safeSearch, $options: 'i' } },
+          { studentCode: { $regex: safeSearch, $options: 'i' } },
+        ];
+      }
     }
 
     const pipeline = [
@@ -128,9 +163,12 @@ const getStudent = async (req, res) => {
     if (req.params.id === 'me') {
       student = await Student.findOne({ userId: req.user._id }).lean();
     } else {
+      if (!isSuperAdmin && !orgId) {
+        return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+      }
       const studentQuery = { _id: req.params.id };
       if (!isSuperAdmin) {
-        studentQuery.organizationId = orgId || new mongoose.Types.ObjectId();
+        studentQuery.organizationId = orgId;
       } else if (orgId) {
         studentQuery.organizationId = orgId;
       }
@@ -139,9 +177,13 @@ const getStudent = async (req, res) => {
     
     if (!student) return res.status(404).json({ success: false, message: 'Student not found' });
 
-    // Students can only see their own profile
-    if (req.user.role === 'student' && String(student.userId) !== String(req.user._id)) {
-      return res.status(403).json({ success: false, message: 'Access denied' });
+    // Students can only see their own profile; wardens/staff must have branch access
+    if (req.user.role === 'student') {
+      if (String(student.userId) !== String(req.user._id)) {
+        return res.status(403).json({ success: false, message: 'Access denied' });
+      }
+    } else if (!isSuperAdmin && !assertHostelAccess(req, student)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
 
     return res.status(200).json({ success: true, data: redactConfidentialStudentFields(student, req.user) });
@@ -169,15 +211,31 @@ const createStudent = async (req, res) => {
     }
 
     const finalUsername = username || (email ? email.toLowerCase().split('@')[0] + Math.floor(100 + Math.random() * 900) : `std_${Date.now()}`);
-    const finalPassword = password || phone || 'Student@123';
+    const finalPassword = password || `${crypto.randomBytes(18).toString('base64url')}A1!`;
 
-    const orgId = req.tenant?.organizationId || req.user.activeOrganizationId;
+    const orgId = req.organizationId || req.tenant?.organizationId || req.user?.activeOrganizationId;
+    if (!orgId) {
+      await tx.abort();
+      return res.status(403).json({
+        success: false,
+        code: 'TENANT_CONTEXT_REQUIRED',
+        message: 'Organization tenant context is required to register a student.',
+      });
+    }
 
-    // Resolve hostelDoc canonically (by hostelId or code/name)
+    // Resolve hostelDoc canonically (strictly scoped to organizationId)
     const Hostel = require('../models/Hostel');
     let hostelDoc = null;
     if (req.body.hostelId && mongoose.Types.ObjectId.isValid(req.body.hostelId)) {
-      hostelDoc = await withSession(Hostel.findById(req.body.hostelId));
+      hostelDoc = await withSession(Hostel.findOne({ _id: req.body.hostelId, organizationId: orgId }));
+      if (!hostelDoc) {
+        await tx.abort();
+        return res.status(403).json({
+          success: false,
+          code: 'HOSTEL_ACCESS_DENIED',
+          message: 'Requested hostel branch does not belong to your organization.',
+        });
+      }
     }
     if (!hostelDoc && hostel) {
       hostelDoc = await withSession(Hostel.findOne({ organizationId: orgId, code: hostel }));
@@ -189,7 +247,7 @@ const createStudent = async (req, res) => {
     if (!hostelDoc) {
       const defaultHostelId = req.tenant?.hostelId || req.user.activeHostelId;
       if (defaultHostelId && mongoose.Types.ObjectId.isValid(defaultHostelId)) {
-        hostelDoc = await withSession(Hostel.findById(defaultHostelId));
+        hostelDoc = await withSession(Hostel.findOne({ _id: defaultHostelId, organizationId: orgId }));
       } else if (Array.isArray(req.user.hostels) && req.user.hostels.length > 0) {
         hostelDoc = await withSession(Hostel.findOne({ organizationId: orgId, code: req.user.hostels[0] }));
       }
@@ -206,23 +264,13 @@ const createStudent = async (req, res) => {
 
     // Verify Admin has legitimate authority over this specific hostel branch in the database
     const isSuperAdmin = req.user.role === 'super_admin' || req.user.isSuperAdmin || req.tenant?.isSuperAdmin;
-    if (!isSuperAdmin && hostelDoc) {
-      const allowedHostels = req.tenant?.hostelAccess || req.user.hostels || [];
-      const hasAllAccess = allowedHostels.includes('all');
-      const hasBranchAccess =
-        hasAllAccess ||
-        allowedHostels.includes(hostelDoc.code) ||
-        allowedHostels.includes(hostelDoc._id.toString()) ||
-        (req.user.activeHostelId && req.user.activeHostelId.toString() === hostelDoc._id.toString());
-
-      if (!hasBranchAccess) {
-        await tx.abort();
-        return res.status(403).json({
-          success: false,
-          code: 'UNAUTHORIZED_BRANCH_ACCESS',
-          message: `You are not authorized to enroll students into '${hostelDoc.name}'. You can only register students for your assigned hostel branch.`,
-        });
-      }
+    if (!isSuperAdmin && (hostelDoc || hostel) && !assertHostelAccess(req, hostelDoc || hostel)) {
+      await tx.abort();
+      return res.status(403).json({
+        success: false,
+        code: 'UNAUTHORIZED_BRANCH_ACCESS',
+        message: `You are not authorized to enroll students into '${hostelDoc?.name || hostel}'. You can only register students for your assigned hostel branch.`,
+      });
     }
 
     // SaaS subscription limits on student capacity removed per policy (unlimited residents)
@@ -863,6 +911,10 @@ const deleteStudent = async (req, res) => {
     }
 
     await tx.commit();
+
+    if (student.userId) {
+      await revokeAllUserSessions(student.userId, 'STUDENT_DELETED').catch(() => {});
+    }
     return res.status(200).json({
       success: true,
       message: 'Student account deactivated, room bed released, and financial history preserved successfully'
@@ -920,8 +972,18 @@ const getAlertsCount = async (req, res) => {
     const { hostel } = req.query;
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
+
+    if (!isSuperAdmin && !orgId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
+    if (!isSuperAdmin && hostel && hostel !== 'All' && !assertHostelAccess(req, hostel)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
+
     const targetOrgId = isSuperAdmin ? (orgId || null) : orgId;
-    const count = await studentService.getAlertsCount(hostel, targetOrgId);
+    const students = await studentService.getAlertStudents(hostel, targetOrgId);
+    const scopedStudents = isSuperAdmin ? students : students.filter((s) => assertHostelAccess(req, s));
+    const count = scopedStudents.length;
     return res.status(200).json({ success: true, count, data: { count } });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -935,9 +997,18 @@ const getAlertStudents = async (req, res) => {
     const { hostel } = req.query;
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
+
+    if (!isSuperAdmin && !orgId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
+    if (!isSuperAdmin && hostel && hostel !== 'All' && !assertHostelAccess(req, hostel)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
+
     const targetOrgId = isSuperAdmin ? (orgId || null) : orgId;
     const students = await studentService.getAlertStudents(hostel, targetOrgId);
-    return res.status(200).json({ success: true, data: students });
+    const scopedStudents = isSuperAdmin ? students : students.filter((s) => assertHostelAccess(req, s));
+    return res.status(200).json({ success: true, data: scopedStudents });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -952,28 +1023,46 @@ const getPendingRegistrations = async (req, res) => {
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
+    if (!isSuperAdmin && !orgId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
+
     const query = {
       role: 'student',
       registrationStatus: 'pending_approval',
     };
 
     if (!isSuperAdmin) {
-      query.activeOrganizationId = orgId || new mongoose.Types.ObjectId();
+      query.activeOrganizationId = orgId;
     } else if (orgId) {
       query.activeOrganizationId = orgId;
     }
 
     if (hostel && hostel.toLowerCase() !== 'all') {
+      if (!isSuperAdmin && !assertHostelAccess(req, hostel)) {
+        return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+      }
       query.$or = [
         { 'registrationDetails.hostel': hostel },
         { hostels: hostel },
       ];
-    } else if (req.user && req.user.role === 'admin' && req.user.hostels && req.user.hostels.length > 0 && !req.user.isSuperAdmin) {
-      // If admin has restricted branch access, only show pending applicants for their branches
-      query.$or = [
-        { 'registrationDetails.hostel': { $in: req.user.hostels } },
-        { hostels: { $in: req.user.hostels } },
-      ];
+    } else if (!isSuperAdmin) {
+      const scope = getScopedHostelFilter(req);
+      if (scope) {
+        const conds = [];
+        if (scope.codes.length > 0) {
+          conds.push({ 'registrationDetails.hostel': { $in: scope.codes } });
+          conds.push({ hostels: { $in: scope.codes } });
+        }
+        if (scope.objectIds.length > 0) {
+          conds.push({ activeHostelId: { $in: scope.objectIds } });
+        }
+        if (conds.length > 0) {
+          query.$or = conds;
+        } else {
+          query._id = { $in: [] };
+        }
+      }
     }
 
     const pendingUsers = await User.find(query).sort({ 'registrationDetails.submittedAt': -1, createdAt: -1 });
@@ -1523,11 +1612,17 @@ const approveAndRegisterStudent = async (req, res) => {
 const resendStudentInvitation = async (req, res) => {
   try {
     const studentId = req.params.id;
-    const orgId = req.tenant?.organizationId || req.user.activeOrganizationId;
+    const orgId = req.organizationId || req.tenant?.organizationId || req.user.activeOrganizationId;
     const isSuperAdmin = req.user.role === 'super_admin' || req.user.isSuperAdmin || req.tenant?.isSuperAdmin;
 
+    if (!isSuperAdmin && !orgId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
+
     const studentQuery = { _id: studentId };
-    if (!isSuperAdmin && orgId) {
+    if (!isSuperAdmin) {
+      studentQuery.organizationId = orgId;
+    } else if (orgId) {
       studentQuery.organizationId = orgId;
     }
     const student = await Student.findOne(studentQuery);
@@ -1536,13 +1631,8 @@ const resendStudentInvitation = async (req, res) => {
     }
 
     // Branch authorization check
-    if (!isSuperAdmin) {
-      const allowedHostels = req.tenant?.hostelAccess || req.user.hostels || [];
-      const hasAllAccess = allowedHostels.includes('all');
-      const hasBranchAccess = hasAllAccess || allowedHostels.includes(student.hostel);
-      if (!hasBranchAccess) {
-        return res.status(403).json({ success: false, message: 'Not authorized for this hostel branch' });
-      }
+    if (!isSuperAdmin && !assertHostelAccess(req, student)) {
+      return res.status(403).json({ success: false, message: 'Not authorized for this hostel branch' });
     }
 
     const user = await User.findById(student.userId);
@@ -1579,22 +1669,41 @@ const resendStudentInvitation = async (req, res) => {
 // @access  Private (Admin / Super Admin)
 const forceResendUnconfirmedStudents = async (req, res) => {
   try {
-    const frontendUrl = getTrustedFrontendUrl(req);
+    const orgId = req.organizationId || req.tenant?.organizationId;
+    const isSuperAdmin = req.tenant?.isSuperAdmin || req.user?.isSuperAdmin || req.user?.role === 'super_admin';
 
-    const users = await User.find({
+    if (!isSuperAdmin && !orgId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Organization tenant context is required',
+      });
+    }
+
+    const frontendUrl = getTrustedFrontendUrl(req);
+    const userFilter = {
       role: 'student',
       $or: [
         { mustChangePassword: true },
-        { activationToken: { $exists: true, $ne: null } }
-      ]
-    });
+        { activationToken: { $exists: true, $ne: null } },
+      ],
+    };
+    if (orgId) {
+      userFilter.activeOrganizationId = orgId;
+    }
+
+    const MAX_BATCH_SIZE = 100;
+    const users = await User.find(userFilter).limit(MAX_BATCH_SIZE);
     const emailUtils = require('../utils/email');
     const results = [];
 
     for (const user of users) {
       if (!user.email || !user.email.includes('@')) continue;
 
-      const student = await Student.findOne({ userId: user._id });
+      const studentFilter = { userId: user._id };
+      if (orgId) {
+        studentFilter.organizationId = orgId;
+      }
+      const student = await Student.findOne(studentFilter);
       if (!student) continue;
 
       // Generate fresh activation token valid for 48 hours
@@ -1654,8 +1763,10 @@ const forceResendUnconfirmedStudents = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: `Processed ${results.length} unconfirmed students`,
-      dispatchedCount: results.filter(r => r.status === 'SENT').length,
-      failedCount: results.filter(r => r.status === 'FAILED').length,
+      batchLimit: MAX_BATCH_SIZE,
+      processedCount: results.length,
+      dispatchedCount: results.filter((r) => r.status === 'SENT').length,
+      failedCount: results.filter((r) => r.status === 'FAILED').length,
       results,
     });
   } catch (error) {

@@ -9,6 +9,26 @@ const InvoiceSequence = require('../models/InvoiceSequence');
 const feeService = require('../services/fee.service');
 const receiptService = require('../services/receipt.service');
 const { calculateCycleDueDate, getNextMonthlyDueDate, calculateBillingPeriod } = require('../utils/billingCycle');
+const { assertHostelAccess, getScopedHostelFilter } = require('../utils/assertHostelAccess');
+const { escapeRegex } = require('../utils/escapeRegex');
+
+const STAFF_FEE_ROLES = new Set(['admin', 'super_admin', 'warden', 'accountant', 'staff']);
+
+function applyScopedHostelQuery(query, req) {
+  const scope = getScopedHostelFilter(req);
+  if (!scope) return;
+  const conds = [];
+  if (scope.codes.length > 0) conds.push({ hostel: { $in: scope.codes } });
+  if (scope.objectIds.length > 0) conds.push({ hostelId: { $in: scope.objectIds } });
+  if (conds.length === 1) {
+    Object.assign(query, conds[0]);
+  } else if (conds.length > 1) {
+    query.$and = query.$and || [];
+    query.$and.push({ $or: conds });
+  } else {
+    query._id = { $in: [] };
+  }
+}
 
 // @desc    Get complete fee management data for admin
 // @route   GET /api/fees/dashboard
@@ -70,15 +90,25 @@ const getStudentFeeSummary = async (req, res) => {
   try {
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
+    const isStudentRole = req.user?.role === 'student';
 
-    const studentFilter = req.user.role === 'student'
+    if (!isSuperAdmin && !orgId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
+    if (!isStudentRole && !isSuperAdmin && !STAFF_FEE_ROLES.has(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to access fee summaries' });
+    }
+
+    const studentFilter = isStudentRole
       ? { userId: req.user._id }
       : { _id: req.query.studentId };
 
     if (!studentFilter.userId && !studentFilter._id) {
       return res.status(400).json({ success: false, message: 'studentId is required' });
     }
-    if (!isSuperAdmin && orgId) {
+    if (!isSuperAdmin) {
+      studentFilter.organizationId = orgId;
+    } else if (orgId) {
       studentFilter.organizationId = orgId;
     }
 
@@ -88,6 +118,16 @@ const getStudentFeeSummary = async (req, res) => {
 
     if (!student) {
       return res.status(404).json({ success: false, message: 'Student profile not found' });
+    }
+
+    if (isStudentRole && req.query.studentId) {
+      const requestedId = String(req.query.studentId);
+      if (requestedId !== String(student._id) && requestedId !== String(req.user._id)) {
+        return res.status(403).json({ success: false, message: 'Access denied to another student fee summary' });
+      }
+    }
+    if (!isStudentRole && !isSuperAdmin && !assertHostelAccess(req, student)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
 
     const scopedOrgId = !isSuperAdmin ? (orgId || student.organizationId) : (orgId || student.organizationId);
@@ -230,32 +270,58 @@ const getFees = async (req, res) => {
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
-    // Enforce Tenant Scoping
+    // Enforce Tenant Scoping (fail closed)
     if (!isSuperAdmin) {
-      query.organizationId = orgId || new mongoose.Types.ObjectId();
+      if (!orgId) {
+        return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+      }
+      query.organizationId = orgId;
     } else if (orgId) {
       query.organizationId = orgId;
     }
 
     const isStudentRole = req.user.role === 'student';
+    if (!isStudentRole && !isSuperAdmin && !STAFF_FEE_ROLES.has(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to list fee records' });
+    }
+
     if (isStudentRole) {
       const student = await Student.findOne({ userId: req.user._id }).select('_id').lean();
       if (!student) return res.status(404).json({ success: false, message: 'Student profile not found' });
       query.studentId = student._id;
     } else {
-      if (studentId) query.studentId = studentId;
+      if (studentId) {
+        if (!isSuperAdmin && getScopedHostelFilter(req)) {
+          const targetStudent = await Student.findOne({ _id: studentId, organizationId: orgId })
+            .select('_id hostel hostelId')
+            .lean();
+          if (!targetStudent) {
+            return res.status(404).json({ success: false, message: 'Student not found in your organization' });
+          }
+          if (!assertHostelAccess(req, targetStudent)) {
+            return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+          }
+        }
+        query.studentId = studentId;
+      }
       if (hostel && hostel !== 'All') {
+        if (!isSuperAdmin && !assertHostelAccess(req, hostel)) {
+          return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+        }
         query.hostel = hostel;
-      } else if (req.tenant && req.tenant.hostelAccess && !req.tenant.hostelAccess.includes('all') && !isSuperAdmin) {
-        query.hostel = { $in: req.tenant.hostelAccess };
+      } else if (!isSuperAdmin) {
+        applyScopedHostelQuery(query, req);
       }
     }
 
     if (month) query.month = month;
     if (status && status !== 'all') query.status = status;
     if (search && String(search).trim()) {
-      const safeRegex = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      query.$or = [{ month: safeRegex }, { receiptNo: safeRegex }];
+      const safeSearch = escapeRegex(search);
+      if (safeSearch) {
+        const safeRegex = new RegExp(safeSearch, 'i');
+        query.$or = [{ month: safeRegex }, { receiptNo: safeRegex }];
+      }
     }
 
     const pageNum = Math.max(parseInt(page) || 1, 1);
@@ -496,24 +562,47 @@ const getFeePayments = async (req, res) => {
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
-    // Enforce Tenant Scoping
+    // Enforce Tenant Scoping (fail closed)
     if (!isSuperAdmin) {
-      query.organizationId = orgId || new mongoose.Types.ObjectId();
+      if (!orgId) {
+        return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+      }
+      query.organizationId = orgId;
     } else if (orgId) {
       query.organizationId = orgId;
     }
 
     const isStudentRole = req.user.role === 'student';
+    if (!isStudentRole && !isSuperAdmin && !STAFF_FEE_ROLES.has(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to list fee payments' });
+    }
+
     if (isStudentRole) {
       const student = await Student.findOne({ userId: req.user._id }).select('_id').lean();
       if (!student) return res.status(404).json({ success: false, message: 'Student not found' });
       query.studentId = student._id;
     } else {
-      if (studentId) query.studentId = studentId;
+      if (studentId) {
+        if (!isSuperAdmin && getScopedHostelFilter(req)) {
+          const targetStudent = await Student.findOne({ _id: studentId, organizationId: orgId })
+            .select('_id hostel hostelId')
+            .lean();
+          if (!targetStudent) {
+            return res.status(404).json({ success: false, message: 'Student not found in your organization' });
+          }
+          if (!assertHostelAccess(req, targetStudent)) {
+            return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+          }
+        }
+        query.studentId = studentId;
+      }
       if (hostel && hostel !== 'All') {
+        if (!isSuperAdmin && !assertHostelAccess(req, hostel)) {
+          return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+        }
         query.hostel = hostel;
-      } else if (req.tenant && req.tenant.hostelAccess && !req.tenant.hostelAccess.includes('all') && !isSuperAdmin) {
-        query.hostel = { $in: req.tenant.hostelAccess };
+      } else if (!isSuperAdmin) {
+        applyScopedHostelQuery(query, req);
       }
     }
 
@@ -521,8 +610,11 @@ const getFeePayments = async (req, res) => {
       query.paymentMode = paymentMode;
     }
     if (search && String(search).trim()) {
-      const safeRegex = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      query.$or = [{ receiptNo: safeRegex }, { month: safeRegex }, { notes: safeRegex }];
+      const safeSearch = escapeRegex(search);
+      if (safeSearch) {
+        const safeRegex = new RegExp(safeSearch, 'i');
+        query.$or = [{ receiptNo: safeRegex }, { month: safeRegex }, { notes: safeRegex }];
+      }
     }
 
     const pageNum = Math.max(parseInt(page) || 1, 1);
@@ -569,24 +661,48 @@ const getSecurityDeposits = async (req, res) => {
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
-    // Enforce Tenant Scoping
+    // Enforce Tenant Scoping (fail closed)
     if (!isSuperAdmin) {
-      query.organizationId = orgId || new mongoose.Types.ObjectId();
+      if (!orgId) {
+        return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+      }
+      query.organizationId = orgId;
     } else if (orgId) {
       query.organizationId = orgId;
     }
 
-    if (req.user.role === 'student') {
+    const isStudentRole = req.user.role === 'student';
+    if (!isStudentRole && !isSuperAdmin && !STAFF_FEE_ROLES.has(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to list security deposits' });
+    }
+
+    if (isStudentRole) {
       const student = await Student.findOne({ userId: req.user._id }).lean();
       if (!student) return res.status(404).json({ success: false, message: 'Student not found' });
       query.studentId = student._id;
     } else {
-      if (studentId) query.studentId = studentId;
+      if (studentId) {
+        if (!isSuperAdmin && getScopedHostelFilter(req)) {
+          const targetStudent = await Student.findOne({ _id: studentId, organizationId: orgId })
+            .select('_id hostel hostelId')
+            .lean();
+          if (!targetStudent) {
+            return res.status(404).json({ success: false, message: 'Student not found in your organization' });
+          }
+          if (!assertHostelAccess(req, targetStudent)) {
+            return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+          }
+        }
+        query.studentId = studentId;
+      }
       if (status) query.status = status;
       if (hostel && hostel !== 'All') {
+        if (!isSuperAdmin && !assertHostelAccess(req, hostel)) {
+          return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+        }
         query.hostel = hostel;
-      } else if (req.tenant && req.tenant.hostelAccess && !req.tenant.hostelAccess.includes('all') && !isSuperAdmin) {
-        query.hostel = { $in: req.tenant.hostelAccess };
+      } else if (!isSuperAdmin) {
+        applyScopedHostelQuery(query, req);
       }
     }
 
@@ -1129,34 +1245,40 @@ const sendFeeReminderEmail = async (req, res) => {
     const feeStatus = fee ? (fee.status || (totalDue === 0 ? 'paid' : 'pending')) : (totalDue === 0 ? 'paid' : 'pending');
 
     const emailUtils = require('../utils/email');
+    const esc = emailUtils.escapeHtml;
+    const safeHostel = esc(student.hostel || '');
+    const safeStudentName = esc(student.name || 'Resident');
+    const safeTargetMonth = esc(targetMonth || '');
+    const safeStudentCode = esc(student.studentCode || student.username || '');
+    const safeRoomNo = esc(student.roomNo || 'N/A');
 
     const html = `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1e293b; background: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0;">
         <div style="text-align: center; border-bottom: 2px solid #f1f5f9; padding-bottom: 16px; margin-bottom: 20px;">
           <h2 style="color: #6366f1; margin: 0 0 6px 0;">Hostel Fee Statement & Notice</h2>
-          <p style="color: #64748b; font-size: 14px; margin: 0;">${student.hostel} Hostel — Resident Billing</p>
+          <p style="color: #64748b; font-size: 14px; margin: 0;">${safeHostel} Hostel — Resident Billing</p>
         </div>
 
         <p style="font-size: 15px; line-height: 1.5; margin: 0 0 16px 0;">
-          Dear <strong>${student.name}</strong>,
+          Dear <strong>${safeStudentName}</strong>,
         </p>
         <p style="font-size: 14px; line-height: 1.5; color: #475569; margin: 0 0 16px 0;">
-          Here is your official hostel fee status statement for the billing period of <strong>${targetMonth}</strong>.
+          Here is your official hostel fee status statement for the billing period of <strong>${safeTargetMonth}</strong>.
         </p>
 
         <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px; margin-bottom: 20px;">
           <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
             <tr>
               <td style="color: #64748b; padding: 6px 0;">Student Code:</td>
-              <td style="color: #0f172a; font-weight: 600; text-align: right; font-family: monospace;">${student.studentCode || student.username}</td>
+              <td style="color: #0f172a; font-weight: 600; text-align: right; font-family: monospace;">${safeStudentCode}</td>
             </tr>
             <tr>
               <td style="color: #64748b; padding: 6px 0;">Room No:</td>
-              <td style="color: #0f172a; font-weight: 600; text-align: right;">${student.roomNo || 'N/A'}</td>
+              <td style="color: #0f172a; font-weight: 600; text-align: right;">${safeRoomNo}</td>
             </tr>
             <tr>
               <td style="color: #64748b; padding: 6px 0;">Fee Month:</td>
-              <td style="color: #0f172a; font-weight: 600; text-align: right;">${targetMonth}</td>
+              <td style="color: #0f172a; font-weight: 600; text-align: right;">${safeTargetMonth}</td>
             </tr>
             <tr>
               <td style="color: #64748b; padding: 6px 0;">Monthly Rent:</td>
@@ -1186,7 +1308,7 @@ const sendFeeReminderEmail = async (req, res) => {
         </p>
 
         <div style="border-top: 1px solid #f1f5f9; padding-top: 14px; margin-top: 20px; font-size: 12px; color: #94a3b8;">
-          <p style="margin: 0;">Sent by ${student.hostel} Hostel Administration via Hosteliq.</p>
+          <p style="margin: 0;">Sent by ${safeHostel} Hostel Administration via Hosteliq.</p>
         </div>
       </div>
     `;

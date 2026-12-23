@@ -4,6 +4,7 @@ const Student = require('../models/Student');
 const Notification = require('../models/Notification');
 const { sendMessRequestUpdate } = require('../utils/email');
 const { startSafeTransaction } = require('../utils/transaction');
+const { assertHostelAccess, getScopedHostelFilter } = require('../utils/assertHostelAccess');
 
 const getMessRequests = async (req, res) => {
   try {
@@ -13,9 +14,12 @@ const getMessRequests = async (req, res) => {
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
-    // Enforce Tenant Scoping
+    // Enforce Tenant Scoping (fail closed)
     if (!isSuperAdmin) {
-      query.organizationId = orgId || new mongoose.Types.ObjectId();
+      if (!orgId) {
+        return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+      }
+      query.organizationId = orgId;
     } else if (orgId) {
       query.organizationId = orgId;
     }
@@ -24,9 +28,25 @@ const getMessRequests = async (req, res) => {
       query.userId = req.user._id;
     } else {
       if (hostel && hostel !== 'All') {
+        if (!isSuperAdmin && !assertHostelAccess(req, hostel)) {
+          return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+        }
         query.hostel = hostel;
-      } else if (req.tenant?.hostelAccess && !req.tenant.hostelAccess.includes('all') && !isSuperAdmin) {
-        query.hostel = { $in: req.tenant.hostelAccess };
+      } else if (!isSuperAdmin) {
+        const scope = getScopedHostelFilter(req);
+        if (scope) {
+          const conds = [];
+          if (scope.codes.length > 0) conds.push({ hostel: { $in: scope.codes } });
+          if (scope.objectIds.length > 0) conds.push({ hostelId: { $in: scope.objectIds } });
+          if (conds.length === 1) {
+            Object.assign(query, conds[0]);
+          } else if (conds.length > 1) {
+            query.$and = query.$and || [];
+            query.$and.push({ $or: conds });
+          } else {
+            query._id = { $in: [] };
+          }
+        }
       }
     }
     if (status) query.status = status;
@@ -69,6 +89,9 @@ const createMessRequest = async (req, res) => {
 
     const student = await Student.findOne({ userId: req.user._id }).lean();
     const orgId = req.organizationId || req.tenant?.organizationId || student?.organizationId || null;
+    if (!req.tenant?.isSuperAdmin && !orgId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
     const hostelId = student?.hostelId || null;
 
     const request = await MessRequest.create({
@@ -114,12 +137,27 @@ const updateMessRequest = async (req, res) => {
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
-    // Enforce Tenant Ownership in lookup
+    if (!isSuperAdmin && !orgId) {
+      await tx.abort();
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
+
+    // Enforce Tenant Ownership & branch authorization before mutating
     const filter = { _id: req.params.id };
     if (!isSuperAdmin) {
-      filter.organizationId = orgId || new mongoose.Types.ObjectId();
+      filter.organizationId = orgId;
     } else if (orgId) {
       filter.organizationId = orgId;
+    }
+
+    const existingReq = await (session ? MessRequest.findOne(filter).session(session) : MessRequest.findOne(filter));
+    if (!existingReq) {
+      await tx.abort();
+      return res.status(404).json({ success: false, message: 'Request not found' });
+    }
+    if (!isSuperAdmin && !assertHostelAccess(req, existingReq)) {
+      await tx.abort();
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
 
     const messReq = await MessRequest.findOneAndUpdate(

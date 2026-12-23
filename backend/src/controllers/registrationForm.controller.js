@@ -6,6 +6,7 @@ const AuditLog = require('../models/AuditLog');
 const MediaMetadata = require('../models/MediaMetadata');
 const cacheService = require('../services/cache.service');
 const { logAuditAction } = require('../middleware/audit.middleware');
+const { assertHostelAccess } = require('../utils/assertHostelAccess');
 const { getSignedPolicyAssetUrl } = require('../services/policyAssetStorage.service');
 const {
   PROTECTED_SYSTEM_FIELDS,
@@ -668,19 +669,28 @@ const viewStudentCustomFile = async (req, res) => {
     const isSuperAdmin = req.user.isSuperAdmin || req.user.role === 'super_admin' || req.tenant?.isSuperAdmin;
 
     const query = { _id: studentId };
-    if (!isSuperAdmin && orgId) {
+    if (!isSuperAdmin) {
+      if (!orgId) {
+        return res.status(403).json({ success: false, message: 'Organization tenant context required' });
+      }
+      query.organizationId = orgId;
+    } else if (orgId) {
       query.organizationId = orgId;
     }
 
     const student = await Student.findOne(query)
-      .select('userId organizationId customFieldFiles')
+      .select('userId organizationId hostel hostelId customFieldFiles')
       .lean();
     if (!student) {
       return res.status(404).json({ success: false, message: 'Student record not found' });
     }
 
-    if (req.user.role === 'student' && String(student.userId) !== String(req.user._id)) {
-      return res.status(403).json({ success: false, message: 'Access denied to another student file' });
+    if (req.user.role === 'student') {
+      if (String(student.userId) !== String(req.user._id)) {
+        return res.status(403).json({ success: false, message: 'Access denied to another student file' });
+      }
+    } else if (!isSuperAdmin && !assertHostelAccess(req, student)) {
+      return res.status(403).json({ success: false, message: 'Access denied to student file outside your hostel branch' });
     }
 
     const fileEntry = (student.customFieldFiles || []).find((f) => f.fileId === fileId);

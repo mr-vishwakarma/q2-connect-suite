@@ -3,11 +3,24 @@ const crypto = require('crypto');
 const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
 const Student = require('../models/Student');
-const { sendPasswordResetEmail, isRoutableEmail, getTrustedFrontendUrl } = require('../utils/email');
+const AuthSession = require('../models/AuthSession');
+const PlatformSetting = require('../models/PlatformSetting');
+const {
+  sendPasswordResetEmail,
+  sendLoginMfaOtpEmail,
+  isRoutableEmail,
+  maskEmail,
+  getTrustedFrontendUrl,
+} = require('../utils/email');
 const { getBackendBaseUrl } = require('../config/domains');
 const { PORTALS, normalizePortal, isRoleAllowedForPortal } = require('../utils/portalAccess');
+const { escapeRegex } = require('../utils/escapeRegex');
 const { logAuditAction } = require('../middleware/audit.middleware');
+const { impersonationService } = require('../services/impersonation.service');
 const {
+  getJwtSecret,
+  getJwtRefreshSecret,
+  hashToken,
   issueLoginSession,
   rotateRefreshSession,
   revokeSessionByToken,
@@ -20,12 +33,40 @@ const {
 } = require('../services/session.service');
 
 // Helper: generate tokens (backward-compatible wrapper preserving 15m / 7d defaults)
-const generateTokens = (userId) => {
-  const accessToken = signAccessToken(userId);
+const generateTokens = (userId, tokenVersion = 0) => {
+  const accessToken = signAccessToken(userId, tokenVersion);
   const sid = crypto.randomBytes(8).toString('hex');
   const refreshToken = signRefreshToken(userId, sid);
   return { accessToken, refreshToken };
 };
+
+function parseCookieValue(cookieHeader, targetName) {
+  if (!cookieHeader || typeof cookieHeader !== 'string') return null;
+  for (const pair of cookieHeader.split(';')) {
+    const idx = pair.indexOf('=');
+    if (idx <= 0) continue;
+    if (pair.slice(0, idx).trim() === targetName) {
+      try {
+        return decodeURIComponent(pair.slice(idx + 1).trim());
+      } catch {
+        return pair.slice(idx + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
+function getOAuthCookieOptions(req) {
+  const isProd = process.env.NODE_ENV === 'production';
+  const isHttps = isProd || req?.secure || req?.headers?.['x-forwarded-proto'] === 'https';
+  return {
+    httpOnly: true,
+    secure: Boolean(isHttps),
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 15 * 60 * 1000,
+  };
+}
 
 /**
  * Resolves active organization and enabled features for any user (including students without Membership rows).
@@ -144,10 +185,12 @@ const handleUnifiedLogin = async (req, res, defaultPortal) => {
 
     // Legacy fallback only for older accounts created before usernameLower existed
     if (!user) {
-      const escaped = rawIdentifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      user = await User.findOne({
-        username: new RegExp('^' + escaped + '$', 'i'),
-      });
+      const escaped = escapeRegex(rawIdentifier);
+      if (escaped) {
+        user = await User.findOne({
+          username: new RegExp('^' + escaped + '$', 'i'),
+        });
+      }
     }
 
     if (!user) {
@@ -165,7 +208,7 @@ const handleUnifiedLogin = async (req, res, defaultPortal) => {
       });
     }
 
-    if (!user.isActive) {
+    if (!user.isActive || user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
       return res.status(401).json({ success: false, message: 'Account is deactivated' });
     }
 
@@ -189,6 +232,15 @@ const handleUnifiedLogin = async (req, res, defaultPortal) => {
         success: false,
         remainingAttempts: remaining,
         message: `Invalid credentials. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining before temporary account lock.`
+      });
+    }
+
+    if (user.status === 'INVITED' && user.mustChangePassword) {
+      return res.status(403).json({
+        success: false,
+        code: 'ACCOUNT_ACTIVATION_REQUIRED',
+        mustChangePassword: true,
+        message: 'Account activation is required. Please set your password using the activation link sent to your email.',
       });
     }
 
@@ -267,6 +319,69 @@ const handleUnifiedLogin = async (req, res, defaultPortal) => {
       });
     }
 
+    // Email-OTP MFA enforcement for Admin / Super Admin ONLY when PlatformSetting enforce_mfa === true
+    if (requestedPortal === PORTALS.SUPER_ADMIN || requestedPortal === PORTALS.ADMIN) {
+      const mfaSetting = await PlatformSetting.findOne({ key: 'enforce_mfa' })
+        .select('value')
+        .lean()
+        .catch(() => null);
+      if (mfaSetting?.value === true) {
+        if (shouldSaveUser) {
+          await user.save({ validateBeforeSave: false });
+        }
+        const mfaSessionId = crypto.randomUUID
+          ? crypto.randomUUID()
+          : crypto.randomBytes(16).toString('hex');
+        const rawOtp = String(crypto.randomInt(100000, 1000000));
+        const otpHash = crypto
+          .createHash('sha256')
+          .update(`${mfaSessionId}:${rawOtp}`)
+          .digest('hex');
+        const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+        await AuthSession.create({
+          userId: user._id,
+          sessionFamilyId: `mfa:${mfaSessionId}`,
+          currentTokenHash: `mfa:${mfaSessionId}`,
+          previousTokenHash: otpHash,
+          rotatedTokenHashes: [],
+          absoluteExpiresAt: expiresAt,
+          expiresAt,
+          lastUsedAt: new Date(),
+          userAgentHint: requestedPortal,
+        });
+
+        await sendLoginMfaOtpEmail({
+          to: user.email,
+          name: user.name,
+          otp: rawOtp,
+          portal: requestedPortal,
+          expiresInMinutes: 5,
+          correlationId: req.requestId || `mfa-${user._id}-${Date.now()}`,
+        });
+
+        const mfaToken = jwt.sign(
+          {
+            purpose: 'login_mfa',
+            id: user._id,
+            portal: requestedPortal,
+            mfaSessionId,
+          },
+          getJwtSecret(),
+          { expiresIn: '5m' }
+        );
+
+        return res.status(200).json({
+          success: true,
+          requiresMfa: true,
+          code: 'MFA_REQUIRED',
+          mfaToken,
+          destinationMasked: maskEmail(user.email),
+          message: 'Two-factor verification code sent to your registered email address.',
+        });
+      }
+    }
+
     // Issue 15m access token + 7-day hashed AuthSession + HttpOnly cookie (plus persist lockout reset if needed)
     const [{ accessToken, refreshToken }, policyStatus] = await Promise.all([
       issueLoginSession({ user, req, res }),
@@ -291,12 +406,14 @@ const handleUnifiedLogin = async (req, res, defaultPortal) => {
     const userPayload = user.toJSON();
     userPayload.isPrimaryAdmin = isPrimary;
     userPayload.is_primary = isPrimary;
+    userPayload.mustChangePassword = Boolean(user.mustChangePassword);
 
     return res.status(200).json({
       success: true,
       portal: requestedPortal,
       accessToken,
       refreshToken,
+      mustChangePassword: Boolean(user.mustChangePassword),
       user: userPayload,
       student: studentProfile,
       organization: resolvedOrgFeatures.organization,
@@ -342,8 +459,7 @@ const sanitizeReturnTo = (returnTo) => {
  */
 const signOAuthState = (payloadObj) => {
   const payloadB64 = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
-  const secret = process.env.JWT_SECRET;
-  if (!secret) return payloadB64;
+  const secret = getJwtSecret();
   const sig = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
   return `${payloadB64}.${sig}`;
 };
@@ -356,21 +472,25 @@ const verifyOAuthState = (stateParam) => {
   const parts = stateParam.split('.');
   const payloadB64 = parts[0];
   const sig = parts[1] || null;
-  const secret = process.env.JWT_SECRET;
+  if (!payloadB64 || !sig) return { valid: false };
 
-  if (secret) {
-    if (!sig) return { valid: false };
-    const expectedSig = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
-    const a = Buffer.from(sig);
-    const b = Buffer.from(expectedSig);
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-      return { valid: false };
-    }
+  let secret;
+  try {
+    secret = getJwtSecret();
+  } catch {
+    return { valid: false };
+  }
+
+  const expectedSig = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
+  const a = Buffer.from(sig, 'utf8');
+  const b = Buffer.from(expectedSig, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { valid: false };
   }
 
   try {
     const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
-    if (parsed.ts && Date.now() - Number(parsed.ts) > 15 * 60 * 1000) {
+    if (!parsed.ts || Date.now() - Number(parsed.ts) > 15 * 60 * 1000) {
       return { valid: false, expired: true };
     }
     return { valid: true, payload: parsed };
@@ -414,6 +534,10 @@ const initiateGoogleOAuth = async (req, res) => {
     const returnTo = sanitizeReturnTo(req.query.returnTo);
     const nonce = crypto.randomBytes(16).toString('hex');
 
+    if (typeof res.cookie === 'function') {
+      res.cookie('oauth_state_nonce', nonce, getOAuthCookieOptions(req));
+    }
+
     const state = signOAuthState({
       portal: requestedPortal,
       returnTo,
@@ -442,9 +566,18 @@ const initiateGoogleOAuth = async (req, res) => {
 // @access  Public
 const handleGoogleOAuthCallback = async (req, res) => {
   const frontendUrl = getTrustedFrontendUrl(req);
+  const clearNonceCookie = () => {
+    if (typeof res.clearCookie === 'function') {
+      const opts = getOAuthCookieOptions(req);
+      delete opts.maxAge;
+      res.clearCookie('oauth_state_nonce', opts);
+    }
+  };
+
   try {
     // 1. Handle error returned by Google
     if (req.query.error) {
+      clearNonceCookie();
       const errorMsg = req.query.error_description || req.query.error;
       console.warn('[Google OAuth] Google returned error on callback:', errorMsg);
       return res.redirect(`${frontendUrl}/login?error=${encodeURIComponent(errorMsg)}`);
@@ -452,16 +585,34 @@ const handleGoogleOAuthCallback = async (req, res) => {
 
     const { code, state } = req.query;
     if (!code) {
+      clearNonceCookie();
       return res.redirect(`${frontendUrl}/login?error=missing_authorization_code`);
     }
 
-    // 2. Verify signed OAuth state parameter
+    // 2. Verify signed OAuth state parameter and HttpOnly nonce cookie binding
+    const cookieNonce = parseCookieValue(req?.headers?.cookie, 'oauth_state_nonce');
+    clearNonceCookie();
+
     const stateCheck = verifyOAuthState(state);
     if (!stateCheck.valid) {
       console.warn('[SECURITY AUDIT] Rejected Google OAuth callback with invalid or expired state');
       return res.redirect(`${frontendUrl}/login?error=invalid_oauth_state`);
     }
     const parsedState = stateCheck.payload || {};
+    const stateNonce = parsedState.nonce;
+    let nonceMatches = false;
+    if (cookieNonce && stateNonce && typeof cookieNonce === 'string' && typeof stateNonce === 'string') {
+      const a = Buffer.from(cookieNonce, 'utf8');
+      const b = Buffer.from(stateNonce, 'utf8');
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        nonceMatches = true;
+      }
+    }
+    if (!nonceMatches) {
+      console.warn('[SECURITY AUDIT] Rejected Google OAuth callback due to missing or mismatched state nonce cookie');
+      return res.redirect(`${frontendUrl}/login?error=invalid_oauth_state`);
+    }
+
     const requestedPortal = normalizePortal(parsedState.portal) || PORTALS.STUDENT;
     const returnTo = sanitizeReturnTo(parsedState.returnTo);
 
@@ -483,20 +634,19 @@ const handleGoogleOAuthCallback = async (req, res) => {
       return res.redirect(`${frontendUrl}/login?error=invalid_google_account`);
     }
 
-    const { sub: googleId, email, name, picture } = payload;
+    const { sub: googleId, email, picture } = payload;
     const normalizedEmail = email.toLowerCase().trim();
 
     // 4. Lookup user in database
     let user = await User.findOne({ email: normalizedEmail });
 
     if (!user) {
-      // User not in DB -> self registration disabled
       return res.redirect(
         `${frontendUrl}/login?error=${encodeURIComponent('Public registration disabled. Please contact hostel front desk.')}&unregistered=true`
       );
     }
 
-    if (!user.isActive) {
+    if (!user.isActive || user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
       return res.redirect(`${frontendUrl}/login?error=${encodeURIComponent('Account is deactivated. Please contact administration.')}`);
     }
 
@@ -512,14 +662,15 @@ const handleGoogleOAuthCallback = async (req, res) => {
     if (user.registrationStatus === 'approved') {
       const setupToken = jwt.sign(
         {
+          purpose: 'google_setup',
           userId: user._id,
           email: user.email,
           googleId: user.googleId || googleId,
           name: user.name,
           picture: picture || user.registrationDetails?.picture || '',
         },
-        process.env.JWT_SECRET,
-        { expiresIn: '7d' }
+        getJwtSecret(),
+        { expiresIn: '1h' }
       );
       return res.redirect(`${frontendUrl}/login?status=approved&setupToken=${setupToken}&email=${encodeURIComponent(user.email)}`);
     }
@@ -530,7 +681,7 @@ const handleGoogleOAuthCallback = async (req, res) => {
       return res.redirect(`${frontendUrl}/login?error=${encodeURIComponent('You are not authorized to access this portal.')}`);
     }
 
-    // Link Google ID & issue JWT tokens
+    // Link Google ID & issue short-lived one-time oauth_code (never put JWTs in URL)
     user.googleId = googleId;
     if (user.password) {
       user.authProvider = 'both';
@@ -540,15 +691,25 @@ const handleGoogleOAuthCallback = async (req, res) => {
     user.failedLoginAttempts = 0;
     user.lockUntil = null;
 
-    const [{ accessToken, refreshToken }] = await Promise.all([
-      issueLoginSession({ user, req, res }),
+    const oauthCode = crypto.randomBytes(32).toString('hex');
+    const codeExpiresAt = new Date(Date.now() + 2 * 60 * 1000);
+    await Promise.all([
       user.save({ validateBeforeSave: false }),
+      AuthSession.create({
+        userId: user._id,
+        sessionFamilyId: `oauth_code:${crypto.randomBytes(8).toString('hex')}`,
+        currentTokenHash: `oauth_code:${hashToken(oauthCode)}`,
+        previousTokenHash: null,
+        rotatedTokenHashes: [],
+        absoluteExpiresAt: codeExpiresAt,
+        expiresAt: codeExpiresAt,
+        lastUsedAt: new Date(),
+        userAgentHint: requestedPortal,
+      }),
     ]);
 
-    // Build safe redirect URL
     const params = new URLSearchParams({
-      accessToken,
-      refreshToken,
+      oauth_code: oauthCode,
       authMethod: 'google',
     });
     if (returnTo) {
@@ -557,8 +718,274 @@ const handleGoogleOAuthCallback = async (req, res) => {
 
     return res.redirect(`${frontendUrl}/login?${params.toString()}`);
   } catch (error) {
+    clearNonceCookie();
     console.error('[Google OAuth] Callback exchange error:', error);
     return res.redirect(`${frontendUrl}/login?error=${encodeURIComponent('Google authentication failed. Please try again.')}`);
+  }
+};
+
+// @desc    Exchange one-time OAuth code for session tokens
+// @route   POST /api/auth/oauth/exchange
+// @access  Public
+const exchangeOAuthCode = async (req, res) => {
+  try {
+    const rawCode = req.body?.code || req.body?.oauth_code;
+    if (!rawCode || typeof rawCode !== 'string' || !rawCode.trim()) {
+      return res.status(400).json({ success: false, message: 'OAuth authorization code is required' });
+    }
+
+    const now = new Date();
+    const codeRecord = await AuthSession.findOneAndUpdate(
+      {
+        currentTokenHash: `oauth_code:${hashToken(rawCode.trim())}`,
+        revokedAt: null,
+        expiresAt: { $gt: now },
+      },
+      {
+        $set: { revokedAt: now, revokedReason: 'OAUTH_CODE_EXCHANGED' },
+      },
+      { new: true }
+    );
+
+    if (!codeRecord) {
+      return res.status(401).json({
+        success: false,
+        code: 'INVALID_OAUTH_CODE',
+        message: 'Invalid or expired OAuth exchange code. Please sign in with Google again.',
+      });
+    }
+
+    const user = await User.findById(codeRecord.userId);
+    if (!user || !user.isActive || user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
+      return res.status(401).json({ success: false, message: 'Account is deactivated or unavailable' });
+    }
+
+    const requestedPortal = normalizePortal(codeRecord.userAgentHint) || PORTALS.STUDENT;
+    if (!isRoleAllowedForPortal(user, requestedPortal)) {
+      return res.status(403).json({
+        success: false,
+        code: 'PORTAL_ACCESS_DENIED',
+        message: 'You are not authorized to access this portal.',
+      });
+    }
+
+    const Organization = require('../models/Organization');
+    const Hostel = require('../models/Hostel');
+    const { isUserPrimaryAdmin } = require('./adminManagement.controller');
+
+    const [orgDoc, hostelDoc, resolvedOrgFeatures, studentProfile, isPrimary] = await Promise.all([
+      user.role !== 'super_admin' && !user.isSuperAdmin && user.activeOrganizationId
+        ? Organization.findById(user.activeOrganizationId).select('status name').lean()
+        : Promise.resolve(null),
+      user.role !== 'super_admin' && !user.isSuperAdmin && user.role !== 'admin' && user.activeHostelId
+        ? Hostel.findById(user.activeHostelId).select('status name').lean()
+        : Promise.resolve(null),
+      resolveUserFeaturesAndOrg(user._id, user.activeOrganizationId),
+      user.role === 'student' && user.studentId ? Student.findById(user.studentId).lean() : Promise.resolve(null),
+      isUserPrimaryAdmin(user, user.activeOrganizationId),
+    ]);
+
+    if (orgDoc && orgDoc.status === 'SUSPENDED') {
+      return res.status(403).json({
+        success: false,
+        code: 'TENANT_SUSPENDED',
+        message: 'This organization account has been suspended.',
+      });
+    }
+    if (hostelDoc && ['SUSPENDED', 'INACTIVE', 'ARCHIVED'].includes(hostelDoc.status)) {
+      return res.status(403).json({
+        success: false,
+        code: 'HOSTEL_SUSPENDED',
+        message: 'This hostel property has been suspended.',
+      });
+    }
+
+    const [{ accessToken, refreshToken }, policyStatus] = await Promise.all([
+      issueLoginSession({ user, req, res }),
+      user.role === 'student'
+        ? require('../services/hostelPolicy.service')
+            .getStudentPolicyStatus(user, studentProfile, { light: true })
+            .catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const userPayload = user.toJSON();
+    userPayload.isPrimaryAdmin = isPrimary;
+    userPayload.is_primary = isPrimary;
+    userPayload.mustChangePassword = Boolean(user.mustChangePassword);
+
+    return res.status(200).json({
+      success: true,
+      portal: requestedPortal,
+      accessToken,
+      refreshToken,
+      mustChangePassword: Boolean(user.mustChangePassword),
+      user: userPayload,
+      student: studentProfile,
+      organization: resolvedOrgFeatures.organization,
+      features: resolvedOrgFeatures.features,
+      policyStatus,
+    });
+  } catch (error) {
+    console.error('[Google OAuth] Code exchange error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to exchange OAuth code' });
+  }
+};
+
+// @desc    Verify email-OTP MFA challenge for Admin/SuperAdmin login
+// @route   POST /api/auth/verify-mfa (and /api/auth/verify-otp)
+// @access  Public (Requires signed mfaToken)
+const verifyMfa = async (req, res) => {
+  try {
+    const { mfaToken, otp } = req.body || {};
+    if (!mfaToken || !otp) {
+      return res.status(400).json({ success: false, message: 'mfaToken and verification OTP are required' });
+    }
+
+    let decoded;
+    try {
+      decoded = jwt.verify(mfaToken, getJwtSecret());
+    } catch {
+      return res.status(401).json({ success: false, message: 'MFA challenge expired or invalid. Please sign in again.' });
+    }
+
+    if (decoded?.purpose !== 'login_mfa' || !decoded.mfaSessionId || !decoded.id) {
+      return res.status(401).json({ success: false, message: 'Invalid MFA challenge token' });
+    }
+
+    const now = new Date();
+    const session = await AuthSession.findOne({
+      currentTokenHash: `mfa:${decoded.mfaSessionId}`,
+      userId: decoded.id,
+      revokedAt: null,
+      expiresAt: { $gt: now },
+    });
+
+    if (!session) {
+      return res.status(401).json({ success: false, message: 'Verification code expired or already used' });
+    }
+
+    const attempts = Array.isArray(session.rotatedTokenHashes) ? session.rotatedTokenHashes.length : 0;
+    if (attempts >= 5) {
+      session.revokedAt = now;
+      session.revokedReason = 'MFA_MAX_ATTEMPTS';
+      await session.save();
+      return res.status(429).json({ success: false, message: 'Too many invalid attempts. Please sign in again.' });
+    }
+
+    const submittedHash = crypto
+      .createHash('sha256')
+      .update(`${decoded.mfaSessionId}:${String(otp).trim()}`)
+      .digest('hex');
+
+    const a = Buffer.from(submittedHash, 'hex');
+    const b = Buffer.from(session.previousTokenHash || '', 'hex');
+    const isMatch = a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+
+    if (!isMatch) {
+      const nextAttempts = [...(session.rotatedTokenHashes || []), String(Date.now())];
+      session.rotatedTokenHashes = nextAttempts;
+      if (nextAttempts.length >= 5) {
+        session.revokedAt = now;
+        session.revokedReason = 'MFA_MAX_ATTEMPTS';
+      }
+      await session.save();
+      const remaining = Math.max(0, 5 - nextAttempts.length);
+      return res.status(400).json({
+        success: false,
+        message: `Invalid verification code. ${remaining} attempt(s) remaining.`,
+        attemptsRemaining: remaining,
+      });
+    }
+
+    const consumed = await AuthSession.findOneAndUpdate(
+      { _id: session._id, revokedAt: null },
+      { $set: { revokedAt: now, revokedReason: 'MFA_VERIFIED' } },
+      { new: true }
+    );
+    if (!consumed) {
+      return res.status(401).json({ success: false, message: 'Verification code already used' });
+    }
+
+    const user = await User.findById(decoded.id);
+    if (!user || !user.isActive || user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
+      return res.status(401).json({ success: false, message: 'Account is deactivated' });
+    }
+
+    const requestedPortal = normalizePortal(decoded.portal) || PORTALS.ADMIN;
+    if (!isRoleAllowedForPortal(user, requestedPortal)) {
+      return res.status(403).json({
+        success: false,
+        code: 'PORTAL_ACCESS_DENIED',
+        message: 'You are not authorized to access this portal.',
+      });
+    }
+
+    const { isUserPrimaryAdmin } = require('./adminManagement.controller');
+    const [{ accessToken, refreshToken }, resolvedOrgFeatures, isPrimary] = await Promise.all([
+      issueLoginSession({ user, req, res }),
+      resolveUserFeaturesAndOrg(user._id, user.activeOrganizationId),
+      isUserPrimaryAdmin(user, user.activeOrganizationId),
+    ]);
+
+    void logAuditAction({
+      req,
+      action: 'LOGIN_MFA_SUCCESS',
+      entityType: 'PORTAL',
+      entityId: requestedPortal,
+      actor: user,
+      newValue: { portal: requestedPortal, role: user.role },
+    }).catch(() => {});
+
+    const userPayload = user.toJSON();
+    userPayload.isPrimaryAdmin = isPrimary;
+    userPayload.is_primary = isPrimary;
+    userPayload.mustChangePassword = Boolean(user.mustChangePassword);
+
+    return res.status(200).json({
+      success: true,
+      portal: requestedPortal,
+      accessToken,
+      refreshToken,
+      mustChangePassword: Boolean(user.mustChangePassword),
+      user: userPayload,
+      student: null,
+      organization: resolvedOrgFeatures.organization,
+      features: resolvedOrgFeatures.features,
+      policyStatus: null,
+    });
+  } catch (error) {
+    console.error('[MFA] Verification error:', error);
+    return res.status(500).json({ success: false, message: 'MFA verification failed' });
+  }
+};
+
+// @desc    End active Super Admin impersonation session
+// @route   POST /api/auth/impersonation/exit
+// @access  Private
+const exitImpersonation = async (req, res) => {
+  try {
+    const decoded = req._jwtDecoded;
+    const sessionId =
+      (decoded?.isImpersonating && decoded?.sessionId) ||
+      ((req.user?.isSuperAdmin || req.user?.role === 'super_admin') ? req.body?.sessionId : null);
+
+    if (sessionId) {
+      await impersonationService.endImpersonationSession(sessionId);
+      await logAuditAction({
+        req,
+        action: 'END_IMPERSONATION',
+        entityType: 'ImpersonationSession',
+        entityId: String(sessionId),
+      }).catch(() => {});
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Impersonation session ended successfully',
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
   }
 };
 
@@ -618,14 +1045,15 @@ const googleLogin = async (req, res) => {
         // User was approved by admin! Now they can set their username & password!
         const setupToken = jwt.sign(
           {
+            purpose: 'google_setup',
             userId: user._id,
             email: user.email,
             googleId: user.googleId || googleId,
             name: user.name,
             picture: picture || user.registrationDetails?.picture || '',
           },
-          process.env.JWT_SECRET,
-          { expiresIn: '7d' }
+          getJwtSecret(),
+          { expiresIn: '1h' }
         );
 
         const suggestedUsername = (user.username || user.email.split('@')[0] || 'resident').replace(/[^a-zA-Z0-9_]/g, '');
@@ -747,7 +1175,10 @@ const completeGoogleSetup = async (req, res) => {
     // Verify setupToken
     let decoded;
     try {
-      decoded = jwt.verify(setupToken, process.env.JWT_SECRET);
+      decoded = jwt.verify(setupToken, getJwtSecret());
+      if (decoded.purpose && decoded.purpose !== 'google_setup') {
+        throw new Error('Invalid token purpose');
+      }
     } catch (err) {
       return res.status(401).json({ success: false, message: 'Setup session expired. Please sign in with Google again.' });
     }
@@ -891,9 +1322,14 @@ const registerAdmin = async (req, res) => {
     if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
       try {
         const token = req.headers.authorization.split(' ')[1];
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        const caller = await User.findById(decoded.id).select('role isActive');
-        if (caller && caller.isActive && (caller.role === 'admin' || caller.role === 'super_admin')) {
+        const decoded = jwt.verify(token, getJwtSecret());
+        const caller = await User.findById(decoded.id).select('role isActive tokenVersion');
+        if (
+          caller &&
+          caller.isActive &&
+          (decoded.tv ?? 0) === (caller.tokenVersion ?? 0) &&
+          (caller.role === 'admin' || caller.role === 'super_admin')
+        ) {
           isAuthorizedCaller = true;
         }
       } catch (authErr) {
@@ -912,8 +1348,12 @@ const registerAdmin = async (req, res) => {
         });
       }
 
-      // Mandatory adminSecret validation
-      if (!adminSecret || typeof adminSecret !== 'string' || adminSecret.trim() !== serverAdminSecret) {
+      // Mandatory constant-time adminSecret validation
+      const submittedSecret = typeof adminSecret === 'string' ? adminSecret.trim() : '';
+      const expectedSecret = serverAdminSecret.trim();
+      const submittedDigest = crypto.createHash('sha256').update(submittedSecret, 'utf8').digest();
+      const expectedDigest = crypto.createHash('sha256').update(expectedSecret, 'utf8').digest();
+      if (!submittedSecret || !crypto.timingSafeEqual(submittedDigest, expectedDigest)) {
         return res.status(403).json({
           success: false,
           message: 'Invalid administrator registration secret.',
@@ -1002,7 +1442,7 @@ const logout = async (req, res) => {
 
     if (!userId && req.headers.authorization?.startsWith('Bearer ')) {
       try {
-        const decoded = jwt.verify(req.headers.authorization.split(' ')[1], process.env.JWT_SECRET, {
+        const decoded = jwt.verify(req.headers.authorization.split(' ')[1], getJwtSecret(), {
           ignoreExpiration: true,
         });
         userId = decoded?.id || null;
@@ -1010,7 +1450,7 @@ const logout = async (req, res) => {
     }
     if (!userId && rawToken) {
       try {
-        const decoded = jwt.verify(rawToken, process.env.JWT_REFRESH_SECRET, { ignoreExpiration: true });
+        const decoded = jwt.verify(rawToken, getJwtRefreshSecret(), { ignoreExpiration: true });
         userId = decoded?.id || null;
       } catch {}
     }
@@ -1163,31 +1603,31 @@ const requestPasswordReset = async (req, res) => {
     const { email } = req.body;
     if (!email) return res.status(400).json({ success: false, message: 'Email or User ID is required' });
 
-    const searchKey = String(email).toLowerCase().trim();
+    const trimmedKey = String(email).trim();
+    const searchKey = trimmedKey.toLowerCase();
     // Generic public response to prevent account enumeration
     const genericResponse = 'If an account matches that email address, password-reset instructions will be sent.';
 
-    // Look for user by email or username (case-insensitive for both)
-    const escapedKey = searchKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const caseInsensitiveKey = new RegExp(`^${escapedKey}$`, 'i');
-
+    // Exact indexed lookup on email / usernameLower / username (prevents COLLSCAN & ReDoS)
     let user = await User.findOne({
       $or: [
-        { email: caseInsensitiveKey },
-        { username: caseInsensitiveKey }
-      ]
+        { email: searchKey },
+        { usernameLower: searchKey },
+        { username: trimmedKey },
+      ],
     });
 
     let studentDoc = null;
     if (!user) {
-      // Check if this is a student looking up by studentCode, email, or username
       const Student = require('../models/Student');
       studentDoc = await Student.findOne({
         $or: [
-          { studentCode: caseInsensitiveKey },
-          { email: caseInsensitiveKey },
-          { username: caseInsensitiveKey }
-        ]
+          { studentCode: trimmedKey.toUpperCase() },
+          { studentCode: trimmedKey },
+          { email: searchKey },
+          { username: searchKey },
+          { username: trimmedKey },
+        ],
       });
       if (studentDoc && studentDoc.userId) {
         user = await User.findById(studentDoc.userId);
@@ -1360,11 +1800,8 @@ const verifyPasswordToken = async (req, res) => {
       if (match) tokenExpiry = match.expires;
     }
 
-    if (!tokenExpiry) {
-      tokenExpiry = user.resetPasswordExpires || user.activationExpires;
-    }
-
-    const isExpired = tokenExpiry && new Date(tokenExpiry) < nowWithGrace;
+    const parsedExpiry = tokenExpiry ? new Date(tokenExpiry) : null;
+    const isExpired = !parsedExpiry || Number.isNaN(parsedExpiry.getTime()) || parsedExpiry < nowWithGrace;
     if (isExpired) {
       return res.status(400).json({
         success: false,
@@ -1451,7 +1888,7 @@ const resetPassword = async (req, res) => {
     const GRACE_BUFFER_MS = 15 * 60 * 1000;
     const nowWithGrace = new Date(now.getTime() - GRACE_BUFFER_MS);
 
-    // Determine specific expiry for the matched token
+    // Determine specific expiry for the matched token (null/missing expiry => expired)
     let tokenExpiry = null;
     let isActivation = false;
 
@@ -1469,11 +1906,8 @@ const resetPassword = async (req, res) => {
       }
     }
 
-    if (!tokenExpiry) {
-      tokenExpiry = user.resetPasswordExpires || user.activationExpires;
-    }
-
-    const isExpired = tokenExpiry && new Date(tokenExpiry) < nowWithGrace;
+    const parsedExpiry = tokenExpiry ? new Date(tokenExpiry) : null;
+    const isExpired = !parsedExpiry || Number.isNaN(parsedExpiry.getTime()) || parsedExpiry < nowWithGrace;
 
     if (user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
       return res.status(403).json({
@@ -1550,11 +1984,11 @@ const resetPassword = async (req, res) => {
       user.isActive = true;
     }
     
-    // Invalidate all active AuthSessions & legacy refresh tokens on password reset
-    await revokeAllUserSessions(user._id, 'PASSWORD_RESET');
     user.refreshTokens = [];
-
     await user.save();
+
+    // Invalidate all active AuthSessions and bump tokenVersion on password reset
+    await revokeAllUserSessions(user._id, 'PASSWORD_RESET');
 
     if (user.role === 'student') {
       const Student = require('../models/Student');
@@ -1598,10 +2032,10 @@ const resetPassword = async (req, res) => {
 };
 
 module.exports = { 
-  login, adminLogin, superAdminLogin, registerAdmin, refreshToken, logout, getMe,
+  login, adminLogin, superAdminLogin, verifyMfa, exitImpersonation, registerAdmin, refreshToken, logout, getMe,
   getActiveSessions, revokeActiveSession,
   checkAdminExists, getAdmins, deleteAdmin, requestPasswordReset, verifyPasswordToken, resetPassword,
-  googleLogin, initiateGoogleOAuth, handleGoogleOAuthCallback, registerStudent, completeGoogleSetup, requestGoogleRegistration,
+  googleLogin, initiateGoogleOAuth, handleGoogleOAuthCallback, exchangeOAuthCode, registerStudent, completeGoogleSetup, requestGoogleRegistration,
   sanitizeReturnTo, getGoogleCallbackUrl, signOAuthState, verifyOAuthState
 };
 

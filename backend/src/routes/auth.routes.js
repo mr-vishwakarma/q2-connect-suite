@@ -8,6 +8,8 @@ const {
   login,
   adminLogin,
   superAdminLogin,
+  verifyMfa,
+  exitImpersonation,
   registerAdmin,
   refreshToken,
   logout,
@@ -23,23 +25,39 @@ const {
   googleLogin,
   initiateGoogleOAuth,
   handleGoogleOAuthCallback,
+  exchangeOAuthCode,
   registerStudent,
   completeGoogleSetup,
   requestGoogleRegistration,
 } = require('../controllers/auth.controller');
-const User = require('../models/User');
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 60, // Limit each IP to 60 requests per 15 minutes
+  max: 60,
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'Too many authentication attempts, please try again after 15 minutes.' }
 });
 
+const superAdminLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many privileged login attempts, please try again after 15 minutes.' }
+});
+
+const sessionControlLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many session control requests, please try again shortly.' }
+});
+
 const passwordResetLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 30, // Dedicated quota for password recovery
+  max: 30,
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'Too many password reset requests. Please wait a few minutes before trying again.' }
@@ -47,12 +65,16 @@ const passwordResetLimiter = rateLimit({
 
 router.post('/login', authLimiter, login);
 router.post('/admin/login', authLimiter, adminLogin);
-router.post('/super-admin/login', authLimiter, superAdminLogin);
+router.post('/super-admin/login', superAdminLimiter, superAdminLogin);
+router.post('/verify-mfa', superAdminLimiter, verifyMfa);
+router.post('/verify-otp', superAdminLimiter, verifyMfa);
+router.post('/impersonation/exit', protect, exitImpersonation);
 
-// Google OAuth2 (Redirect code grant flow)
+// Google OAuth2 (Redirect code grant flow + one-time code exchange)
 router.get('/google', authLimiter, initiateGoogleOAuth);
 router.get('/google/callback', authLimiter, handleGoogleOAuthCallback);
 router.get('/auth/google/callback', authLimiter, handleGoogleOAuthCallback);
+router.post('/oauth/exchange', authLimiter, exchangeOAuthCode);
 
 // Google OAuth2 (GIS ID Token verification)
 router.post('/google', authLimiter, googleLogin);
@@ -60,8 +82,8 @@ router.post('/request-google-registration', authLimiter, requestGoogleRegistrati
 router.post('/complete-google-setup', authLimiter, completeGoogleSetup);
 router.post('/register', authLimiter, registerStudent);
 router.post('/register-admin', authLimiter, registerAdmin);
-router.post('/refresh', refreshToken);
-router.post('/logout', logout);
+router.post('/refresh', sessionControlLimiter, refreshToken);
+router.post('/logout', sessionControlLimiter, logout);
 router.get('/me', protect, getMe);
 router.get('/sessions', protect, getActiveSessions);
 router.delete('/sessions/:sessionId', protect, revokeActiveSession);
@@ -80,4 +102,3 @@ router.get('/admins', protect, adminOnly, resolveTenantContext, getAdmins);
 router.delete('/admins/:id', protect, adminOnly, resolveTenantContext, deleteAdmin);
 
 module.exports = router;
-

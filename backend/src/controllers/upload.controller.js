@@ -47,8 +47,8 @@ const UPLOAD_CATEGORIES = {
   },
   ORGANIZATION_LOGO: {
     maxSizeBytes: 2 * 1024 * 1024, // 2 MB
-    allowedMimes: ['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml'],
-    allowedExtensions: ['.jpg', '.jpeg', '.png', '.webp', '.svg'],
+    allowedMimes: ['image/jpeg', 'image/png', 'image/webp'],
+    allowedExtensions: ['.jpg', '.jpeg', '.png', '.webp'],
     folderPrefix: 'logos',
     ownerModel: 'Organization',
   },
@@ -94,18 +94,93 @@ const diskStorage = multer.diskStorage({
   },
 });
 
+const ALLOWED_UPLOAD_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+const ALLOWED_UPLOAD_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.pdf']);
+
+function detectFileMimeFromMagicBytes(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const header = Buffer.alloc(16);
+    const bytesRead = fs.readSync(fd, header, 0, 16, 0);
+    if (bytesRead >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) {
+      return 'image/jpeg';
+    }
+    if (
+      bytesRead >= 8 &&
+      header[0] === 0x89 &&
+      header[1] === 0x50 &&
+      header[2] === 0x4e &&
+      header[3] === 0x47 &&
+      header[4] === 0x0d &&
+      header[5] === 0x0a &&
+      header[6] === 0x1a &&
+      header[7] === 0x0a
+    ) {
+      return 'image/png';
+    }
+    if (
+      bytesRead >= 12 &&
+      header.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      header.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+      return 'image/webp';
+    }
+    if (bytesRead >= 5 && header.subarray(0, 5).toString('ascii') === '%PDF-') {
+      return 'application/pdf';
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+  }
+}
+
+function isAllowedImageKitUrl(rawUrl, organizationId) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl));
+  } catch {
+    return { valid: false, reason: 'Invalid media URL format' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { valid: false, reason: 'Media URL must use HTTPS' };
+  }
+  const configuredEndpoint = (process.env.IMAGEKIT_URL_ENDPOINT || '').trim();
+  const allowedHosts = new Set(['ik.imagekit.io']);
+  if (configuredEndpoint && !configuredEndpoint.includes('dummy_id')) {
+    try {
+      allowedHosts.add(new URL(configuredEndpoint).hostname.toLowerCase());
+    } catch {}
+  }
+  if (!allowedHosts.has(parsed.hostname.toLowerCase())) {
+    return { valid: false, reason: 'Media URL host is not an authorized ImageKit domain' };
+  }
+  if (parsed.pathname.includes('/q2-connect/orgs/')) {
+    const expectedSegment = `/q2-connect/orgs/${String(organizationId)}/`;
+    if (!parsed.pathname.includes(expectedSegment)) {
+      return { valid: false, reason: 'Media URL does not belong to your organization namespace', status: 403 };
+    }
+  }
+  return { valid: true };
+}
+
 const upload = multer({
   storage: diskStorage,
   limits: { fileSize: 10 * 1024 * 1024 }, // Max 10 MB hard limit
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
-    const allowedExtensions = ['.jpg', '.jpeg', '.png', '.webp', '.pdf', '.svg'];
-    const isAllowedMime = file.mimetype.startsWith('image/') || file.mimetype === 'application/pdf';
+    const mime = String(file.mimetype || '').toLowerCase().trim();
 
-    if (isAllowedMime && allowedExtensions.includes(ext)) {
+    if (ALLOWED_UPLOAD_MIMES.has(mime) && ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
       cb(null, true);
     } else {
-      cb(new Error('Invalid file type. Only JPEG, PNG, WebP, SVG images and PDF documents are allowed.'), false);
+      cb(new Error('Invalid file type. Only JPEG, PNG, WebP images and PDF documents are allowed.'), false);
     }
   },
 });
@@ -289,23 +364,81 @@ const confirmUpload = async (req, res) => {
       return res.status(400).json({ success: false, message: 'fileId and url are required to confirm upload' });
     }
 
+    if (typeof fileId !== 'string' || !/^[a-zA-Z0-9_.-]{4,128}$/.test(fileId.trim())) {
+      return res.status(400).json({ success: false, message: 'Invalid fileId format' });
+    }
+
     // 1. Resolve & Validate Tenant
     const organizationId = resolveUploadTenant(req);
     if (!organizationId && !req.tenant?.isSuperAdmin) {
       return res.status(403).json({ success: false, message: 'Active organization context is required' });
     }
 
-    const config = UPLOAD_CATEGORIES[category] || UPLOAD_CATEGORIES.GENERAL_MEDIA;
+    const urlCheck = isAllowedImageKitUrl(url, organizationId);
+    if (!urlCheck.valid) {
+      return res.status(urlCheck.status || 400).json({ success: false, message: urlCheck.reason });
+    }
+    if (thumbnailUrl) {
+      const thumbCheck = isAllowedImageKitUrl(thumbnailUrl, organizationId);
+      if (!thumbCheck.valid) {
+        return res.status(thumbCheck.status || 400).json({ success: false, message: thumbCheck.reason });
+      }
+    }
+
+    const config = UPLOAD_CATEGORIES[category];
+    if (!config) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid upload category. Allowed categories: ${Object.keys(UPLOAD_CATEGORIES).join(', ')}`,
+      });
+    }
+
+    if (mimeType && !config.allowedMimes.includes(String(mimeType).toLowerCase().trim())) {
+      return res.status(400).json({
+        success: false,
+        message: `MIME type '${mimeType}' is not allowed for category ${category}`,
+      });
+    }
+
+    if (fileName) {
+      const ext = getSafeExtension(fileName);
+      if (ext && !config.allowedExtensions.includes(ext)) {
+        return res.status(400).json({
+          success: false,
+          message: `File extension '${ext}' is not allowed for category ${category}`,
+        });
+      }
+    }
+
+    if (size && Number(size) > config.maxSizeBytes) {
+      return res.status(400).json({
+        success: false,
+        message: `File size exceeds maximum limit for category ${category}`,
+      });
+    }
+
+    // Prevent claiming an existing fileId from another tenant
+    const existingMeta = await MediaMetadata.findOne({ fileId: fileId.trim() }).select('organizationId').lean();
+    if (
+      existingMeta &&
+      !req.tenant?.isSuperAdmin &&
+      String(existingMeta.organizationId) !== String(organizationId)
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Tenant boundary violation: fileId is already registered to another organization',
+      });
+    }
 
     // 2. Persist MediaMetadata
     const mediaDoc = await MediaMetadata.create({
       organizationId,
       hostelId: req.user?.hostelId || null,
       uploadedBy: req.user._id,
-      fileId,
+      fileId: fileId.trim(),
       url,
       thumbnailUrl: thumbnailUrl || url,
-      fileName: fileName || `${fileId}.jpg`,
+      fileName: path.basename(String(fileName || `${fileId.trim()}.jpg`)),
       size,
       mimeType,
       category,
@@ -405,9 +538,43 @@ const uploadFile = async (req, res) => {
       return res.status(400).json({ success: false, message: 'No file provided' });
     }
 
-    const organizationId = resolveUploadTenant(req) || 'global';
-    const folder = req.body.folder || `/q2-connect/orgs/${organizationId}/uploads`;
-    const fileName = req.body.fileName || `${Date.now()}_${path.basename(req.file.originalname)}`;
+    const organizationId = resolveUploadTenant(req);
+    if (!organizationId && !req.tenant?.isSuperAdmin) {
+      return res.status(403).json({ success: false, message: 'Active organization context is required' });
+    }
+
+    // Validate extension, declared MIME, and actual magic bytes against MIME
+    const ext = getSafeExtension(req.file.originalname);
+    const declaredMime = String(req.file.mimetype || '').toLowerCase().trim();
+    if (!ALLOWED_UPLOAD_EXTENSIONS.has(ext) || !ALLOWED_UPLOAD_MIMES.has(declaredMime)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid file type. Only JPEG, PNG, WebP images and PDF documents are allowed.',
+      });
+    }
+
+    const detectedMime = detectFileMimeFromMagicBytes(tempPath);
+    if (!detectedMime) {
+      return res.status(415).json({
+        success: false,
+        message: 'Unsupported or corrupted file content (magic bytes validation failed).',
+      });
+    }
+    if (detectedMime !== declaredMime) {
+      return res.status(400).json({
+        success: false,
+        message: 'File content does not match declared MIME type.',
+      });
+    }
+
+    // Strictly derive folder from authoritative tenant context (ignore req.body.folder)
+    const safeOrgId = String(organizationId || 'global').replace(/[^a-zA-Z0-9_-]/g, '');
+    const categoryConfig = UPLOAD_CATEGORIES[req.body?.category];
+    const safeFolderPrefix = categoryConfig ? categoryConfig.folderPrefix : 'uploads';
+    const folder = `/q2-connect/orgs/${safeOrgId}/${safeFolderPrefix}`;
+    const rawBaseName = path.basename(String(req.body?.fileName || req.file.originalname || `upload${ext}`));
+    const cleanBaseName = rawBaseName.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const fileName = `${Date.now()}_${cleanBaseName}`;
 
     if (process.env.IMAGEKIT_PUBLIC_KEY === 'dummy_public_key' || process.env.NODE_ENV === 'test') {
       const mockResult = {
@@ -418,15 +585,16 @@ const uploadFile = async (req, res) => {
         size: req.file.size,
       };
 
-      if (organizationId && organizationId !== 'global') {
+      if (organizationId) {
         await MediaMetadata.create({
-          organizationId: req.tenant?.organizationId || new (require('mongoose').Types.ObjectId)(),
+          organizationId: req.tenant?.organizationId || organizationId,
           uploadedBy: req.user._id,
           fileId: mockResult.fileId,
           url: mockResult.url,
           fileName,
+          mimeType: detectedMime,
           size: req.file.size,
-          category: 'GENERAL_MEDIA',
+          category: categoryConfig ? req.body.category : 'GENERAL_MEDIA',
           status: 'CONFIRMED',
           confirmedAt: new Date(),
         }).catch(() => {});
@@ -439,21 +607,22 @@ const uploadFile = async (req, res) => {
     const fileStream = fs.createReadStream(tempPath);
 
     const result = await uploadToImageKit({
-      file: fileStream, // Passes stream directly; no large buffer or Base64 string in heap!
+      file: fileStream,
       fileName,
       folder,
       useUniqueFileName: true,
     });
 
-    if (organizationId && organizationId !== 'global') {
+    if (organizationId) {
       await MediaMetadata.create({
-        organizationId: req.tenant?.organizationId || req.user?.activeOrganizationId,
+        organizationId: req.tenant?.organizationId || organizationId,
         uploadedBy: req.user._id,
         fileId: result.fileId,
         url: result.url,
         fileName: result.name,
+        mimeType: detectedMime,
         size: result.size,
-        category: 'GENERAL_MEDIA',
+        category: categoryConfig ? req.body.category : 'GENERAL_MEDIA',
         status: 'CONFIRMED',
         confirmedAt: new Date(),
       }).catch(() => {});
@@ -489,37 +658,41 @@ const deleteFile = async (req, res) => {
     const { fileId } = req.params;
     const organizationId = resolveUploadTenant(req);
 
-    // 1. Verify Tenant Ownership of the File
+    if (!organizationId && !req.tenant?.isSuperAdmin) {
+      return res.status(403).json({ success: false, message: 'Active organization context is required' });
+    }
+
+    // 1. Fail closed when MediaMetadata record is absent or belongs to another tenant
     const mediaRecord = await MediaMetadata.findOne({ fileId });
-    if (mediaRecord) {
-      if (
-        !req.tenant?.isSuperAdmin &&
-        organizationId &&
-        mediaRecord.organizationId.toString() !== organizationId.toString()
-      ) {
-        return res.status(403).json({
-          success: false,
-          message: 'Tenant boundary violation: you do not own this media resource',
-        });
-      }
+    if (!mediaRecord) {
+      return res.status(404).json({
+        success: false,
+        message: 'Media resource not found',
+      });
+    }
+
+    if (
+      !req.tenant?.isSuperAdmin &&
+      (!organizationId || mediaRecord.organizationId.toString() !== organizationId.toString())
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Tenant boundary violation: you do not own this media resource',
+      });
     }
 
     if (process.env.IMAGEKIT_PUBLIC_KEY === 'dummy_public_key' || process.env.NODE_ENV === 'test') {
-      if (mediaRecord) {
-        mediaRecord.status = 'DELETED';
-        mediaRecord.deletedAt = new Date();
-        await mediaRecord.save();
-      }
+      mediaRecord.status = 'DELETED';
+      mediaRecord.deletedAt = new Date();
+      await mediaRecord.save();
       return res.status(200).json({ success: true, message: 'File deleted from ImageKit' });
     }
 
     await deleteImageKitFile(fileId);
 
-    if (mediaRecord) {
-      mediaRecord.status = 'DELETED';
-      mediaRecord.deletedAt = new Date();
-      await mediaRecord.save();
-    }
+    mediaRecord.status = 'DELETED';
+    mediaRecord.deletedAt = new Date();
+    await mediaRecord.save();
 
     return res.status(200).json({ success: true, message: 'File deleted from ImageKit' });
   } catch (error) {

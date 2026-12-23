@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Attendance = require('../models/Attendance');
 const Student = require('../models/Student');
+const { assertHostelAccess, getScopedHostelFilter } = require('../utils/assertHostelAccess');
 
 const getAttendance = async (req, res) => {
   try {
@@ -10,9 +11,12 @@ const getAttendance = async (req, res) => {
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
-    // Enforce Tenant Scoping
+    // Enforce Tenant Scoping (fail closed)
     if (!isSuperAdmin) {
-      query.organizationId = orgId || new mongoose.Types.ObjectId();
+      if (!orgId) {
+        return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+      }
+      query.organizationId = orgId;
     } else if (orgId) {
       query.organizationId = orgId;
     }
@@ -22,9 +26,25 @@ const getAttendance = async (req, res) => {
     } else {
       if (userId) query.userId = userId;
       if (hostel && hostel !== 'All') {
+        if (!isSuperAdmin && !assertHostelAccess(req, hostel)) {
+          return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+        }
         query.hostel = hostel;
-      } else if (req.tenant?.hostelAccess && !req.tenant.hostelAccess.includes('all') && !isSuperAdmin) {
-        query.hostel = { $in: req.tenant.hostelAccess };
+      } else if (!isSuperAdmin) {
+        const scope = getScopedHostelFilter(req);
+        if (scope) {
+          const conds = [];
+          if (scope.codes.length > 0) conds.push({ hostel: { $in: scope.codes } });
+          if (scope.objectIds.length > 0) conds.push({ hostelId: { $in: scope.objectIds } });
+          if (conds.length === 1) {
+            Object.assign(query, conds[0]);
+          } else if (conds.length > 1) {
+            query.$and = query.$and || [];
+            query.$and.push({ $or: conds });
+          } else {
+            query._id = { $in: [] };
+          }
+        }
       }
     }
 
@@ -74,10 +94,13 @@ const markAttendance = async (req, res) => {
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
-    // Verify student belongs to this organization
+    // Verify student belongs to this organization (fail closed)
+    if (!isSuperAdmin && !orgId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
     const studentQuery = { userId };
     if (!isSuperAdmin) {
-      studentQuery.organizationId = orgId || new mongoose.Types.ObjectId();
+      studentQuery.organizationId = orgId;
     } else if (orgId) {
       studentQuery.organizationId = orgId;
     }
@@ -87,13 +110,7 @@ const markAttendance = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Student not found in your organization' });
     }
 
-    const assignedHostelForScope = student?.hostel || hostel || '';
-    if (
-      req.tenant?.hostelAccess &&
-      !req.tenant.hostelAccess.includes('all') &&
-      !isSuperAdmin &&
-      !req.tenant.hostelAccess.includes(assignedHostelForScope)
-    ) {
+    if (!isSuperAdmin && !assertHostelAccess(req, student || { hostel })) {
       return res.status(403).json({ success: false, message: 'Access denied for this branch student' });
     }
 
@@ -132,16 +149,28 @@ const updateAttendance = async (req, res) => {
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
+    if (!isSuperAdmin && !orgId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
+
     const filter = { _id: req.params.id };
     if (!isSuperAdmin) {
-      filter.organizationId = orgId || new mongoose.Types.ObjectId();
+      filter.organizationId = orgId;
     } else if (orgId) {
       filter.organizationId = orgId;
     }
 
-    const record = await Attendance.findOneAndUpdate(filter, { $set: { status } }, { new: true });
-    if (!record) return res.status(404).json({ success: false, message: 'Attendance record not found in your organization' });
-    return res.status(200).json({ success: true, data: record });
+    const existingRecord = await Attendance.findOne(filter);
+    if (!existingRecord) {
+      return res.status(404).json({ success: false, message: 'Attendance record not found in your organization' });
+    }
+    if (!isSuperAdmin && !assertHostelAccess(req, existingRecord)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
+
+    existingRecord.status = status;
+    await existingRecord.save();
+    return res.status(200).json({ success: true, data: existingRecord });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }

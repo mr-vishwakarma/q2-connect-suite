@@ -221,9 +221,12 @@ const verifyPayment = async (req, res) => {
 
     // 3. Tenant Boundary Verification
     const organizationId = resolveTenantId(req);
+    if (!req.tenant?.isSuperAdmin && !organizationId) {
+      await tx.abort();
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
     if (
       !req.tenant?.isSuperAdmin &&
-      organizationId &&
       payment.organizationId.toString() !== organizationId.toString()
     ) {
       await tx.abort();
@@ -428,8 +431,14 @@ const getPaymentById = async (req, res) => {
     const { id } = req.params;
     const organizationId = resolveTenantId(req);
 
+    if (!req.tenant?.isSuperAdmin && !organizationId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
+
     const query = { _id: id };
-    if (!req.tenant?.isSuperAdmin && organizationId) {
+    if (!req.tenant?.isSuperAdmin) {
+      query.organizationId = organizationId;
+    } else if (organizationId) {
       query.organizationId = organizationId;
     }
 
@@ -482,8 +491,12 @@ const getPayments = async (req, res) => {
     const { status, studentId, page = 1, limit = 50 } = req.query;
     const organizationId = resolveTenantId(req);
 
+    if (!req.tenant?.isSuperAdmin && !organizationId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
+
     const query = {};
-    if (!req.tenant?.isSuperAdmin && organizationId) {
+    if (!req.tenant?.isSuperAdmin) {
       query.organizationId = organizationId;
     } else if (req.query.organizationId) {
       query.organizationId = req.query.organizationId;
@@ -537,8 +550,15 @@ const refundPayment = async (req, res) => {
     const { amountRupees, reason } = req.body;
 
     const organizationId = resolveTenantId(req);
+    if (!req.tenant?.isSuperAdmin && !organizationId) {
+      await tx.abort();
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
+
     const query = { _id: id };
-    if (!req.tenant?.isSuperAdmin && organizationId) {
+    if (!req.tenant?.isSuperAdmin) {
+      query.organizationId = organizationId;
+    } else if (organizationId) {
       query.organizationId = organizationId;
     }
 

@@ -115,32 +115,88 @@ const resolveTenantContext = async (req, res, next) => {
     }
 
     // Resolve active hostel branch
-    let activeHostelId =
+    const explicitHeaderHostelId =
       req.headers['x-hostel-id'] ||
       req.headers['x-hostel-context'] ||
-      req.user.activeHostelId ||
       null;
+    let activeHostelId = explicitHeaderHostelId || req.user.activeHostelId || null;
+
+    if (activeHostelId && String(activeHostelId).trim().toLowerCase() === 'all') {
+      activeHostelId = null;
+    }
 
     if (!activeHostelId && membership && membership.hostelAccess && membership.hostelAccess.length > 0 && membership.hostelAccess[0] !== 'all') {
       activeHostelId = membership.hostelAccess[0];
     }
 
-    // Check active hostel status if an explicit hostel is scoped (allow Admins / Super Admins to manage/reactivate)
-    const isAdminOrSuper = req.user.role === 'super_admin' || req.user.isSuperAdmin || req.user.role === 'admin' || (membership && ['OWNER', 'ADMIN', 'ORGANIZATION_OWNER'].includes(membership.role));
-    if (activeHostelId && !isAdminOrSuper) {
+    // Validate hostel belongs to resolved organization & enforce suspension / branch access
+    const isAdminOrSuper =
+      req.user.role === 'super_admin' ||
+      req.user.isSuperAdmin ||
+      req.user.role === 'admin' ||
+      (membership && ['OWNER', 'ADMIN', 'ORGANIZATION_OWNER'].includes(membership.role));
+
+    if (activeHostelId && organization) {
       let hostelDoc = null;
       if (mongoose.Types.ObjectId.isValid(activeHostelId)) {
-        hostelDoc = await Hostel.findById(activeHostelId).select('status').lean();
+        hostelDoc = await Hostel.findOne({
+          _id: activeHostelId,
+          organizationId: organization._id,
+          isDeleted: { $ne: true },
+        })
+          .select('_id code name status')
+          .lean();
+        if (!hostelDoc) {
+          return res.status(403).json({
+            success: false,
+            code: 'HOSTEL_ACCESS_DENIED',
+            message: 'Access denied: Requested hostel branch does not belong to your organization.',
+          });
+        }
       } else {
-        const orgQuery = organization ? { organizationId: organization._id } : {};
-        hostelDoc = await Hostel.findOne({ ...orgQuery, code: String(activeHostelId).toUpperCase() }).select('status').lean();
+        const cleanCode = String(activeHostelId).trim();
+        hostelDoc = await Hostel.findOne({
+          organizationId: organization._id,
+          $or: [{ code: cleanCode.toUpperCase() }, { code: cleanCode }],
+          isDeleted: { $ne: true },
+        })
+          .select('_id code name status')
+          .lean();
+        if (!hostelDoc && explicitHeaderHostelId) {
+          return res.status(403).json({
+            success: false,
+            code: 'HOSTEL_ACCESS_DENIED',
+            message: 'Access denied: Requested hostel branch does not belong to your organization.',
+          });
+        }
       }
-      if (hostelDoc && (hostelDoc.status === 'SUSPENDED' || hostelDoc.status === 'INACTIVE' || hostelDoc.status === 'ARCHIVED')) {
-        return res.status(403).json({
-          success: false,
-          code: 'HOSTEL_SUSPENDED',
-          message: 'This hostel property has been suspended or deactivated.',
-        });
+
+      if (hostelDoc && !isAdminOrSuper) {
+        if (['SUSPENDED', 'INACTIVE', 'ARCHIVED'].includes(hostelDoc.status)) {
+          return res.status(403).json({
+            success: false,
+            code: 'HOSTEL_SUSPENDED',
+            message: 'This hostel property has been suspended or deactivated.',
+          });
+        }
+        if (
+          membership &&
+          Array.isArray(membership.hostelAccess) &&
+          membership.hostelAccess.length > 0 &&
+          !membership.hostelAccess.includes('all')
+        ) {
+          const allowedSet = new Set(membership.hostelAccess.map((h) => String(h).trim().toLowerCase()));
+          const hasBranch =
+            allowedSet.has(String(hostelDoc._id).toLowerCase()) ||
+            allowedSet.has(String(hostelDoc.code || '').toLowerCase());
+          if (!hasBranch) {
+            return res.status(403).json({
+              success: false,
+              code: 'HOSTEL_ACCESS_DENIED',
+              message: 'Access denied: You do not have access to this hostel branch.',
+            });
+          }
+        }
       }
     }
 
@@ -153,6 +209,20 @@ const resolveTenantContext = async (req, res, next) => {
 
     const orgId = organization ? organization._id : null;
 
+    const resolvedHostelAccess = membership
+      ? (Array.isArray(membership.hostelAccess) && membership.hostelAccess.length > 0
+          ? membership.hostelAccess
+          : isAdminOrSuper
+          ? ['all']
+          : [])
+      : Array.isArray(req.user.hostels) && req.user.hostels.length > 0
+      ? req.user.hostels
+      : isAdminOrSuper
+      ? ['all']
+      : req.user.activeHostelId
+      ? [String(req.user.activeHostelId)]
+      : [];
+
     // Attach immutable tenant context
     req.tenant = {
       isSuperAdmin: false,
@@ -161,7 +231,7 @@ const resolveTenantContext = async (req, res, next) => {
       organizationSlug: organization ? organization.slug : 'standalone',
       hostelId: activeHostelId || null,
       role: membership ? membership.role : (req.user.role || 'student'),
-      hostelAccess: membership ? (membership.hostelAccess || ['all']) : (req.user.hostels || ['all']),
+      hostelAccess: resolvedHostelAccess,
       permissions: membership ? (membership.permissions || []) : [],
       features: featuresMap,
     };

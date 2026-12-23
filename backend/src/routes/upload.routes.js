@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
 const { protect } = require('../middleware/auth.middleware');
-const { resolveTenantContext } = require('../middleware/tenant.middleware');
+const { resolveTenantContext, requireTenantContext } = require('../middleware/tenant.middleware');
 const { adminOnly } = require('../middleware/admin.middleware');
 const {
   upload,
@@ -16,7 +16,7 @@ const {
 // Rate limiter for upload authorization initiation to protect against signature spam
 const uploadAuthLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // Max 100 upload authorization requests per 15 minutes per IP
+  max: 100,
   message: {
     success: false,
     message: 'Too many upload authorization requests. Please wait a few minutes before trying again.',
@@ -25,17 +25,28 @@ const uploadAuthLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-// All upload routes require authentication and tenant context
-router.use(protect);
-router.use(resolveTenantContext);
+// Rate limiter for upload file proxy & confirmation endpoints
+const uploadFileLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 60,
+  message: {
+    success: false,
+    message: 'Too many file upload requests. Please wait a few minutes before trying again.',
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// All upload routes require authentication and valid tenant context
+router.use(protect, resolveTenantContext, requireTenantContext);
 
 // Direct ImageKit Upload Lifecycle Endpoints
 router.post('/authorize', uploadAuthLimiter, authorizeUpload);
-router.post('/confirm', confirmUpload);
+router.post('/confirm', uploadFileLimiter, confirmUpload);
 
-// Backward Compatible Endpoints
-router.get('/auth', uploadAuthLimiter, getUploadAuth);
-router.post('/file', upload.single('file'), uploadFile);
+// Legacy endpoint restricted to admins + rate-limited
+router.get('/auth', adminOnly, uploadAuthLimiter, getUploadAuth);
+router.post('/file', uploadFileLimiter, upload.single('file'), uploadFile);
 router.delete('/file/:fileId', adminOnly, deleteFile);
 
 module.exports = router;

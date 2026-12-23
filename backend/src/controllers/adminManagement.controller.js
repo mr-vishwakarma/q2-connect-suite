@@ -6,6 +6,7 @@ const Hostel = require('../models/Hostel');
 const AdminOtp = require('../models/AdminOtp');
 const AuditLog = require('../models/AuditLog');
 const { sendAdminActionOtpEmail, sendSecondaryAdminWelcomeEmail, getTrustedFrontendUrl } = require('../utils/email');
+const { revokeAllUserSessions } = require('../services/session.service');
 
 /**
  * Helper: Check if user is Primary Admin for the given organization
@@ -816,11 +817,25 @@ const verifyDeleteAdmin = async (req, res) => {
       });
     }
 
-    // Perform deactivation (soft-delete with session revocation)
+    // Tenant ownership verification (cannot deactivate another organization's admin)
+    if (!req.tenant?.isSuperAdmin) {
+      if (!orgId) {
+        return res.status(403).json({ success: false, message: 'Organization tenant context required.' });
+      }
+      const isTargetInOrg =
+        (target.activeOrganizationId && target.activeOrganizationId.toString() === orgId.toString()) ||
+        (await Membership.exists({ userId: target._id, organizationId: orgId }));
+      if (!isTargetInOrg) {
+        return res.status(404).json({ success: false, message: 'Admin not found.' });
+      }
+    }
+
+    // Perform deactivation (soft-delete with session revocation + tokenVersion increment)
     target.status = 'DEACTIVATED';
     target.isActive = false;
-    target.refreshTokens = []; // Revoke active sessions
+    target.refreshTokens = [];
     await target.save();
+    await revokeAllUserSessions(target._id, 'ADMIN_DEACTIVATED');
 
     // Suspend organization membership
     await Membership.updateMany(
@@ -866,6 +881,19 @@ const resendAdminInvitation = async (req, res) => {
     const target = await User.findById(req.params.id);
     if (!target || target.role !== 'admin') {
       return res.status(404).json({ success: false, message: 'Admin not found.' });
+    }
+
+    // Verify target belongs to caller's organization
+    if (!req.tenant?.isSuperAdmin) {
+      if (!orgId) {
+        return res.status(403).json({ success: false, message: 'Organization tenant context required.' });
+      }
+      const isTargetInOrg =
+        (target.activeOrganizationId && target.activeOrganizationId.toString() === orgId.toString()) ||
+        (await Membership.exists({ userId: target._id, organizationId: orgId }));
+      if (!isTargetInOrg) {
+        return res.status(404).json({ success: false, message: 'Admin not found.' });
+      }
     }
 
     if (!target.isActive || target.status === 'DEACTIVATED') {

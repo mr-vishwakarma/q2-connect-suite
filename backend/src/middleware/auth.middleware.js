@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { getJwtSecret } = require('../services/session.service');
 
 const protect = async (req, res, next) => {
   try {
@@ -16,10 +17,11 @@ const protect = async (req, res, next) => {
 
     // Reuse pre-verified user from upstream verifyPolicyGate if same Bearer token
     let user = null;
-    if (req.user && req._verifiedBearerToken === token) {
+    let decoded = req._jwtDecoded || null;
+    if (req.user && req._verifiedBearerToken === token && decoded) {
       user = req.user;
     } else {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      decoded = jwt.verify(token, getJwtSecret());
       user = await User.findById(decoded.id).select('-password -refreshTokens').lean();
       if (!user) {
         return res.status(401).json({ success: false, message: 'User not found' });
@@ -28,8 +30,35 @@ const protect = async (req, res, next) => {
       req._verifiedBearerToken = token;
     }
 
-    if (!user.isActive) {
+    if (!user.isActive || user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
       return res.status(401).json({ success: false, message: 'Account is deactivated' });
+    }
+
+    // Enforce tokenVersion revocation across access tokens
+    if ((decoded?.tv ?? 0) !== (user.tokenVersion ?? 0)) {
+      return res.status(401).json({
+        success: false,
+        code: 'TOKEN_REVOKED',
+        message: 'Session has been invalidated. Please sign in again.',
+      });
+    }
+
+    // Verify active ImpersonationSession when impersonation claim is present
+    if (decoded?.isImpersonating) {
+      if (!decoded.sessionId) {
+        return res.status(401).json({ success: false, message: 'Invalid impersonation session' });
+      }
+      const ImpersonationSession = require('../models/ImpersonationSession');
+      const impSession = await ImpersonationSession.findById(decoded.sessionId)
+        .select('isActive')
+        .lean();
+      if (!impSession || !impSession.isActive) {
+        return res.status(401).json({
+          success: false,
+          code: 'IMPERSONATION_ENDED',
+          message: 'Impersonation session has ended or been revoked.',
+        });
+      }
     }
 
     if (user.role !== 'super_admin' && !user.isSuperAdmin && user.activeOrganizationId) {

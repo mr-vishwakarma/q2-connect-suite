@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
 const { protect } = require('../middleware/auth.middleware');
-const { resolveTenantContext } = require('../middleware/tenant.middleware');
+const { resolveTenantContext, requireTenantContext } = require('../middleware/tenant.middleware');
 const { adminOnly } = require('../middleware/admin.middleware');
 const {
   getPaymentById,
@@ -19,9 +19,8 @@ const paymentRateLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-// All payment routes require authentication and tenant resolution
-router.use(protect);
-router.use(resolveTenantContext);
+// All payment routes require authentication and valid tenant resolution
+router.use(protect, resolveTenantContext, requireTenantContext);
 
 /**
  * STRICT BUSINESS BARRIER:
@@ -52,6 +51,6 @@ router.get('/student', blockStudentOnlinePayment);
 router.get('/', adminOnly, getPayments);
 router.post('/:id/refund', adminOnly, refundPayment);
 router.post('/:id/refunds', adminOnly, refundPayment);
-router.get('/:id', getPaymentById);
+router.get('/:id', adminOnly, getPaymentById);
 
 module.exports = router;

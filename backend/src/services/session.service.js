@@ -109,8 +109,36 @@ function clearRefreshCookie(req, res) {
   res.clearCookie(REFRESH_COOKIE_NAME, opts);
 }
 
-function signAccessToken(userId) {
-  return jwt.sign({ id: userId }, process.env.JWT_SECRET, {
+function getJwtSecret() {
+  const secret = (process.env.JWT_SECRET || '').trim();
+  if (!secret) {
+    throw new Error('JWT_SECRET is not configured');
+  }
+  if (process.env.NODE_ENV === 'production' && secret.length < 32) {
+    throw new Error('JWT_SECRET must be at least 32 characters in production');
+  }
+  return secret;
+}
+
+function getJwtRefreshSecret() {
+  const secret = (process.env.JWT_REFRESH_SECRET || '').trim();
+  if (!secret) {
+    throw new Error('JWT_REFRESH_SECRET is not configured');
+  }
+  if (process.env.NODE_ENV === 'production' && secret.length < 32) {
+    throw new Error('JWT_REFRESH_SECRET must be at least 32 characters in production');
+  }
+  return secret;
+}
+
+function signAccessToken(userOrId, tokenVersion = 0) {
+  let userId = userOrId;
+  let tv = Number(tokenVersion ?? 0);
+  if (userOrId && typeof userOrId === 'object' && userOrId._id && (userOrId.role !== undefined || userOrId.tokenVersion !== undefined)) {
+    userId = userOrId._id;
+    tv = Number(userOrId.tokenVersion ?? 0);
+  }
+  return jwt.sign({ id: userId, tv }, getJwtSecret(), {
     expiresIn: getAccessExpiresIn(),
   });
 }
@@ -119,7 +147,7 @@ function signRefreshToken(userId, sessionFamilyId, expiresInOverride = null) {
   const jti = crypto.randomBytes(12).toString('hex');
   return jwt.sign(
     { id: userId, sid: sessionFamilyId, jti },
-    process.env.JWT_REFRESH_SECRET,
+    getJwtRefreshSecret(),
     { expiresIn: expiresInOverride || getRefreshExpiresIn() }
   );
 }
@@ -133,7 +161,7 @@ async function issueLoginSession({ user, req = null, res = null }) {
   const now = new Date();
   const absoluteExpiresAt = new Date(now.getTime() + ttlMs);
 
-  const accessToken = signAccessToken(user._id);
+  const accessToken = signAccessToken(user._id, user.tokenVersion ?? 0);
   const refreshToken = signRefreshToken(user._id, sessionFamilyId);
   const tokenHash = hashToken(refreshToken);
 
@@ -181,8 +209,11 @@ async function rotateRefreshSession({ rawToken, req = null, res = null }) {
 
   let decoded;
   try {
-    decoded = jwt.verify(rawToken, process.env.JWT_REFRESH_SECRET);
-  } catch {
+    decoded = jwt.verify(rawToken, getJwtRefreshSecret());
+  } catch (verifyErr) {
+    if (verifyErr?.message?.includes('not configured') || verifyErr?.message?.includes('32 characters')) {
+      throw verifyErr;
+    }
     clearRefreshCookie(req, res);
     const err = new Error('Invalid or expired refresh token');
     err.statusCode = 401;
@@ -292,7 +323,7 @@ async function rotateRefreshSession({ rawToken, req = null, res = null }) {
 
   // Rotate one-time refresh token while preserving absolute 7-day ceiling
   const remainingSeconds = Math.max(1, Math.floor(remainingMs / 1000));
-  const accessToken = signAccessToken(user._id);
+  const accessToken = signAccessToken(user._id, user.tokenVersion ?? 0);
   const newRefreshToken = signRefreshToken(user._id, session.sessionFamilyId, remainingSeconds);
   const newTokenHash = hashToken(newRefreshToken);
 
@@ -367,7 +398,10 @@ async function revokeAllUserSessions(userId, reason = 'USER_REVOKED') {
       { userId, revokedAt: null },
       { $set: { revokedAt: now, revokedReason: reason } }
     ),
-    User.updateOne({ _id: userId }, { $set: { refreshTokens: [] } }),
+    User.updateOne(
+      { _id: userId },
+      { $set: { refreshTokens: [] }, $inc: { tokenVersion: 1 } }
+    ),
   ]);
 }
 
@@ -404,6 +438,8 @@ async function revokeSpecificUserSession(userId, sessionId, req = null) {
 module.exports = {
   REFRESH_COOKIE_NAME,
   parseDurationMs,
+  getJwtSecret,
+  getJwtRefreshSecret,
   getAccessExpiresIn,
   getRefreshExpiresIn,
   getRefreshTtlMs,
