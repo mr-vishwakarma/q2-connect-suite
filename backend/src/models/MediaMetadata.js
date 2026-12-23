@@ -6,7 +6,6 @@ const mediaMetadataSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
       required: true,
-      index: true,
     },
     hostelId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -24,7 +23,6 @@ const mediaMetadataSchema = new mongoose.Schema(
       required: true,
       unique: true,
       trim: true,
-      index: true,
     },
     url: {
       type: String,
@@ -77,7 +75,6 @@ const mediaMetadataSchema = new mongoose.Schema(
     },
     ownerId: {
       type: mongoose.Schema.Types.ObjectId,
-      index: true,
     },
     ownerModel: {
       type: String,
@@ -87,7 +84,6 @@ const mediaMetadataSchema = new mongoose.Schema(
       type: String,
       enum: ['INITIALIZED', 'CONFIRMED', 'REPLACED', 'DELETED'],
       default: 'INITIALIZED',
-      index: true,
     },
     confirmedAt: {
       type: Date,

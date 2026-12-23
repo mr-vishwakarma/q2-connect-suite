@@ -10,7 +10,7 @@ const expenseSchema = new mongoose.Schema(
       enum: ['ELECTRICITY', 'WATER', 'FOOD', 'MAINTENANCE', 'SALARY', 'INTERNET', 'CLEANING', 'OTHER'],
       required: true,
     },
-    amount: { type: Number, required: true },
+    amount: { type: Number, required: true, min: 0 },
     date: { type: Date, default: Date.now },
     vendor: { type: String, trim: true },
     description: { type: String, required: true, trim: true },
@@ -26,8 +26,8 @@ const expenseSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-expenseSchema.index({ organizationId: 1, date: -1 });
-expenseSchema.index({ organizationId: 1, hostelId: 1, date: -1 });
-expenseSchema.index({ organizationId: 1, category: 1 });
+expenseSchema.index({ organizationId: 1, date: -1, _id: -1 });
+expenseSchema.index({ organizationId: 1, hostelId: 1, date: -1, _id: -1 });
+expenseSchema.index({ organizationId: 1, category: 1, date: -1 });
 
 module.exports = mongoose.model('Expense', expenseSchema);

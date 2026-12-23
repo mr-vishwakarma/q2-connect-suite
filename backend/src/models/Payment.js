@@ -13,20 +13,17 @@ const paymentSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
       required: true,
-      index: true,
     },
     // Domain separation: SAAS billing vs legacy resident records
     billingDomain: {
       type: String,
       enum: ['SAAS', 'STUDENT_LEGACY'],
       default: 'SAAS',
-      index: true,
     },
     // SaaS Subscription References
     subscriptionId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Subscription',
-      index: true,
     },
     planId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -46,12 +43,10 @@ const paymentSchema = new mongoose.Schema(
     studentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Student',
-      index: true,
     },
     feeId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Fee',
-      index: true,
     },
     // Exact monetary representation in integer minor-unit (paise) to prevent floating point inaccuracies
     amountPaise: {
@@ -73,7 +68,6 @@ const paymentSchema = new mongoose.Schema(
       type: String,
       enum: ['RAZORPAY', 'MANUAL', 'VOUCHER'],
       default: 'RAZORPAY',
-      index: true,
     },
     voucherRedemptionId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -96,7 +90,6 @@ const paymentSchema = new mongoose.Schema(
       sparse: true,
       unique: true,
       trim: true,
-      index: true,
     },
     signature: {
       type: String,
@@ -175,11 +168,11 @@ const paymentSchema = new mongoose.Schema(
 );
 
 // Compound indexes for tenant isolation, reporting, and reconciliation
-paymentSchema.index({ organizationId: 1, createdAt: -1 });
-paymentSchema.index({ organizationId: 1, billingDomain: 1, createdAt: -1 });
-paymentSchema.index({ organizationId: 1, status: 1, createdAt: -1 });
+paymentSchema.index({ organizationId: 1, createdAt: -1, _id: -1 });
+paymentSchema.index({ organizationId: 1, billingDomain: 1, createdAt: -1, _id: -1 });
+paymentSchema.index({ organizationId: 1, status: 1, createdAt: -1, _id: -1 });
 paymentSchema.index({ subscriptionId: 1, status: 1 });
-paymentSchema.index({ studentId: 1, status: 1, createdAt: -1 });
+paymentSchema.index({ studentId: 1, status: 1, createdAt: -1, _id: -1 });
 paymentSchema.index({ feeId: 1, status: 1 });
 paymentSchema.index({ provider: 1, orderId: 1 });
 paymentSchema.index({ provider: 1, paymentId: 1 });

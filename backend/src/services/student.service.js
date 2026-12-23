@@ -24,15 +24,19 @@ const studentService = {
 
     const candidateIds = candidateStudents.map((s) => s._id);
 
-    // 2. Query authoritative fee records for these students
+    // 2. Query only unpaid/partial fee records plus distinct IDs of students with any fee history
     const feeFilter = {
       studentId: { $in: candidateIds },
     };
     if (organizationId) feeFilter.organizationId = organizationId;
 
-    const fees = await Fee.find(feeFilter).lean();
+    const [fees, studentIdsWithAnyFee] = await Promise.all([
+      Fee.find({ ...feeFilter, status: { $in: ['unpaid', 'partial'] } }).lean(),
+      Fee.distinct('studentId', feeFilter),
+    ]);
+    const studentsWithFeesSet = new Set((studentIdsWithAnyFee || []).map((id) => id.toString()));
 
-    // Group fees by studentId
+    // Group unpaid/partial fees by studentId
     const feesByStudent = new Map();
     for (const f of fees) {
       const sId = f.studentId.toString();
@@ -49,15 +53,17 @@ const studentService = {
     const alertStudents = [];
 
     for (const student of candidateStudents) {
-      const studentFees = feesByStudent.get(student._id.toString()) || [];
+      const sKey = student._id.toString();
+      const studentFees = feesByStudent.get(sKey) || [];
+      const hasAnyFeeHistory = studentsWithFeesSet.has(sKey);
 
-      // Calculate total outstanding balance across all fee records
+      // Calculate total outstanding balance across unpaid/partial fee records
       let totalOutstanding = 0;
       let hasUnpaidFeeRecord = false;
 
       for (const fee of studentFees) {
         const netDue = Math.max(0, (fee.amount || 0) + (fee.lateFee || 0) - (fee.discount || 0) - (fee.paidAmount || 0));
-        if (fee.status !== 'paid' && netDue > 0) {
+        if (netDue > 0) {
           hasUnpaidFeeRecord = true;
           totalOutstanding += netDue;
         }
@@ -67,16 +73,15 @@ const studentService = {
       const isDateExpired = !student.validDate || new Date(student.validDate) <= fiveDaysFromNow;
 
       // Authoritative alert determination:
-      // A student is an active fee alert IF AND ONLY IF they have an unpaid balance.
-      // If all invoices are paid and balance is 0, they are never shown in fee alerts.
+      // A student is an active fee alert IF AND ONLY IF they have an unpaid balance,
+      // or they are a new resident with no generated fee records yet whose validDate expired.
       if (hasUnpaidFeeRecord && totalOutstanding > 0) {
         alertStudents.push({
           ...student,
           outstandingBalance: totalOutstanding,
           feeStatus: totalOutstanding < (student.fees || 0) ? 'partial' : 'unpaid',
         });
-      } else if (isDateExpired && studentFees.length === 0) {
-        // New resident without generated fee record yet
+      } else if (isDateExpired && !hasAnyFeeHistory) {
         alertStudents.push({
           ...student,
           outstandingBalance: student.fees || 0,

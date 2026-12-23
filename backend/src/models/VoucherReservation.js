@@ -12,7 +12,6 @@ const voucherReservationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Voucher',
       required: true,
-      index: true,
     },
     organizationId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -24,7 +23,6 @@ const voucherReservationSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
-      index: true,
     },
     planId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -52,7 +50,6 @@ const voucherReservationSchema = new mongoose.Schema(
       type: String,
       enum: ['HELD', 'COMMITTED', 'RELEASED', 'EXPIRED'],
       default: 'HELD',
-      index: true,
     },
     expiresAt: {
       type: Date,

@@ -94,7 +94,7 @@ async function notifySuperAdmins(redemptionData, io = null) {
       notifications.forEach((notif) => {
         io.to(notif.userId.toString()).emit('notification', notif);
       });
-      io.emit('super-admin:voucher-redeemed', {
+      io.to('super-admin').emit('super-admin:voucher-redeemed', {
         voucherReference: redemptionData.voucherReference,
         orgName: redemptionData.orgName,
         planName: redemptionData.planName,
@@ -290,14 +290,20 @@ async function validateVoucherEligibility({ voucher, pin, planId, billingCycle, 
     };
   }
 
-  // 2. Validate PIN with constant-time comparison
-  const isPinValid = verifyPin(pin, voucher.pinSalt, voucher.pinVerifier);
+  // 2. Validate PIN asynchronously with constant-time comparison
+  const isPinValid = await verifyPin(pin, voucher.pinSalt, voucher.pinVerifier);
   if (!isPinValid) {
-    voucher.failedPinAttempts = (voucher.failedPinAttempts || 0) + 1;
-    if (voucher.failedPinAttempts >= 5) {
-      voucher.pinLockedUntil = new Date(Date.now() + 15 * 60 * 1000); // 15-minute lockout
+    const updatedFail = await Voucher.findOneAndUpdate(
+      { _id: voucher._id },
+      { $inc: { failedPinAttempts: 1 } },
+      { new: true }
+    );
+    if ((updatedFail?.failedPinAttempts || 0) >= 5) {
+      await Voucher.updateOne(
+        { _id: voucher._id, failedPinAttempts: { $gte: 5 } },
+        { $set: { pinLockedUntil: new Date(Date.now() + 15 * 60 * 1000) } }
+      );
     }
-    await voucher.save();
     return {
       valid: false,
       userMessage: 'Voucher could not be applied. Verify the details or contact support.',
@@ -305,11 +311,12 @@ async function validateVoucherEligibility({ voucher, pin, planId, billingCycle, 
     };
   }
 
-  // Reset failed PIN attempts upon success
-  if (voucher.failedPinAttempts > 0) {
-    voucher.failedPinAttempts = 0;
-    voucher.pinLockedUntil = null;
-    await voucher.save();
+  // Reset failed PIN attempts upon success atomically
+  if (voucher.failedPinAttempts > 0 || voucher.pinLockedUntil) {
+    await Voucher.updateOne(
+      { _id: voucher._id },
+      { $set: { failedPinAttempts: 0, pinLockedUntil: null } }
+    );
   }
 
   // 3. Status lifecycle & effective validity
@@ -551,10 +558,10 @@ const createVoucher = async (req, res) => {
       });
     }
 
-    // 3. Cryptographic PIN generation and salted verifier
+    // 3. Cryptographic PIN generation and salted verifier (non-blocking async scrypt)
     const rawPin = generateVoucherPin();
     const pinSalt = generatePinSalt();
-    const pinVerifier = computePinVerifier(rawPin, pinSalt);
+    const pinVerifier = await computePinVerifier(rawPin, pinSalt);
     const codeMasked = maskVoucherCode(rawCode);
 
     // 4. Persist Voucher document
@@ -1149,39 +1156,39 @@ const redeemVoucherZeroPayable = async (req, res) => {
       });
     }
 
-    // 4. Atomic conditional increment to enforce global limit under concurrency
     const now = new Date();
-    const updatedVoucher = await Voucher.findOneAndUpdate(
-      {
-        _id: voucher._id,
-        status: 'ACTIVE',
-        currentRedemptionCount: { $lt: voucher.globalRedemptionLimit },
-        expiresAt: { $gte: now },
-      },
-      {
-        $inc: { currentRedemptionCount: 1 },
-      },
-      { new: true }
-    );
-
-    if (!updatedVoucher) {
-      return res.status(400).json({
-        success: false,
-        message: 'Voucher redemption limit has been reached or voucher expired during checkout.',
-      });
-    }
-
-    // If global limit reached, set status to EXHAUSTED
-    if (updatedVoucher.currentRedemptionCount >= updatedVoucher.globalRedemptionLimit) {
-      await Voucher.findByIdAndUpdate(updatedVoucher._id, { status: 'EXHAUSTED' });
-    }
-
     const isYearly = calculation.isYearly;
     const normCycle = calculation.normCycle;
 
-    // 5. Execute Subscription Activation or Trial Grant cleanly inside transaction when supported
+    // 4. Execute atomic redemption increment + subscription activation inside transaction
     const txResult = await runInTransaction(async (session) => {
       const findOpts = session ? { session } : {};
+
+      const updatedVoucher = await Voucher.findOneAndUpdate(
+        {
+          _id: voucher._id,
+          status: 'ACTIVE',
+          currentRedemptionCount: { $lt: voucher.globalRedemptionLimit },
+          expiresAt: { $gte: now },
+        },
+        {
+          $inc: { currentRedemptionCount: 1 },
+        },
+        { new: true, ...findOpts }
+      );
+
+      if (!updatedVoucher) {
+        const limitErr = new Error(
+          'Voucher redemption limit has been reached or voucher expired during checkout.'
+        );
+        limitErr.statusCode = 400;
+        throw limitErr;
+      }
+
+      if (updatedVoucher.currentRedemptionCount >= updatedVoucher.globalRedemptionLimit) {
+        await Voucher.findByIdAndUpdate(updatedVoucher._id, { status: 'EXHAUSTED' }, findOpts);
+      }
+
       const existingSubscription = await Subscription.findOne({ organizationId }, null, findOpts);
       const prevStatus = existingSubscription?.status || null;
       const prevPlanId = existingSubscription?.planId || null;
@@ -1279,6 +1286,7 @@ const redeemVoucherZeroPayable = async (req, res) => {
         );
 
         return {
+          updatedVoucher,
           subscription,
           invoiceNumber: null,
           periodEnd: trialEndsAt,
@@ -1376,125 +1384,129 @@ const redeemVoucherZeroPayable = async (req, res) => {
         { enabled: true, session }
       );
 
-      const createdPayments = await Payment.create(
-        [
-          {
-            organizationId,
-            billingDomain: 'SAAS',
-            subscriptionId: subscription._id,
-            planId: calculation.plan._id,
-            amountPaise: 0,
-            amountRupees: 0,
-            discountRupees: calculation.discountAmount,
-            currency: (calculation.plan.currency || 'INR').toUpperCase(),
-            provider: 'VOUCHER',
-            paymentMethod:
-              calculation.voucherType === 'ACTIVATION'
-                ? 'voucher_activation'
-                : 'voucher_zero_balance',
-            orderId: `order_vch_${updatedVoucher.reference}_${Date.now()}`,
-            status: 'CAPTURED',
-            intent: existingSubscription?.status === 'ACTIVE' ? 'RENEWAL' : 'ACTIVATION',
-            billingCycle: normCycle,
-            planSnapshot: snapshot,
-            capturedAt: now,
-            idempotencyKey: safeIdempotencyKey,
-            notes: `Voucher ${updatedVoucher.reference} (${calculation.voucherType}) activation`,
-          },
-        ],
-        findOpts
-      );
-      const payment = createdPayments[0];
+      // Pre-generate ObjectIds so Payment, Invoice, and VoucherRedemption are each written once
+      const paymentId = new mongoose.Types.ObjectId();
+      const invoiceId = new mongoose.Types.ObjectId();
+      const redemptionId = new mongoose.Types.ObjectId();
 
-      const createdInvoices = await Invoice.create(
-        [
-          {
-            organizationId,
-            paymentId: payment._id,
-            subscriptionId: subscription._id,
-            invoiceNumber,
-            invoiceType: 'SAAS_INVOICE',
-            subtotalRupees: calculation.originalAmount,
-            taxRupees: 0,
-            discountRupees: calculation.discountAmount,
-            originalAmountRupees: calculation.originalAmount,
-            totalRupees: 0,
-            currency: (calculation.plan.currency || 'INR').toUpperCase(),
-            status: 'PAID',
-            issuedAt: now,
-            paidAt: now,
-            notes:
-              calculation.voucherType === 'ACTIVATION'
-                ? `Activated via entitlement voucher [${updatedVoucher.reference}]`
-                : `Settled via 100% voucher discount [${updatedVoucher.reference}]`,
-          },
-        ],
-        findOpts
-      );
-      const invoice = createdInvoices[0];
-
-      payment.invoiceId = invoice._id;
-      await payment.save(findOpts);
-
-      await LedgerEntry.create(
-        [
-          {
-            organizationId,
-            subscriptionId: subscription._id,
-            paymentId: payment._id,
-            invoiceId: invoice._id,
-            amountPaise: 0,
-            amountRupees: 0,
-            currency: (calculation.plan.currency || 'INR').toUpperCase(),
-            type: 'CREDIT',
-            source: 'SAAS_VOUCHER',
-            externalReference: updatedVoucher.reference,
-            description: `Zero-balance voucher settlement - ${calculation.plan.name} (${normCycle})`,
-          },
-        ],
-        findOpts
-      );
-
-      const createdRedemptions = await VoucherRedemption.create(
-        [
-          {
-            voucherId: updatedVoucher._id,
-            organizationId,
-            subscriptionId: subscription._id,
-            paymentId: payment._id,
-            invoiceId: invoice._id,
-            planId: calculation.plan._id,
-            billingCycle: normCycle,
-            benefitType: calculation.voucherType === 'ACTIVATION' ? 'ACTIVATION' : 'DISCOUNT',
-            originalAmountRupees: calculation.originalAmount,
-            discountAmountRupees: calculation.discountAmount,
-            finalPayableRupees: 0,
-            isZeroPayable: true,
-            status: 'COMPLETED',
-            idempotencyKey: safeIdempotencyKey,
-            redeemedBy: req.user._id,
-            redeemedAt: now,
-            discountCyclesGranted: durationCycles,
-            activationDurationDays: calculation.activationDurationDays || undefined,
-          },
-        ],
-        findOpts
-      );
-      const redemption = createdRedemptions[0];
-
-      payment.voucherRedemptionId = redemption._id;
-      await payment.save(findOpts);
-      invoice.voucherRedemptionId = redemption._id;
-      await invoice.save(findOpts);
+      const [createdPayments, createdInvoices, , createdRedemptions] = await Promise.all([
+        Payment.create(
+          [
+            {
+              _id: paymentId,
+              organizationId,
+              billingDomain: 'SAAS',
+              subscriptionId: subscription._id,
+              planId: calculation.plan._id,
+              invoiceId,
+              voucherRedemptionId: redemptionId,
+              amountPaise: 0,
+              amountRupees: 0,
+              discountRupees: calculation.discountAmount,
+              currency: (calculation.plan.currency || 'INR').toUpperCase(),
+              provider: 'VOUCHER',
+              paymentMethod:
+                calculation.voucherType === 'ACTIVATION'
+                  ? 'voucher_activation'
+                  : 'voucher_zero_balance',
+              orderId: `order_vch_${updatedVoucher.reference}_${Date.now()}`,
+              status: 'CAPTURED',
+              intent: existingSubscription?.status === 'ACTIVE' ? 'RENEWAL' : 'ACTIVATION',
+              billingCycle: normCycle,
+              planSnapshot: snapshot,
+              capturedAt: now,
+              idempotencyKey: safeIdempotencyKey,
+              notes: `Voucher ${updatedVoucher.reference} (${calculation.voucherType}) activation`,
+            },
+          ],
+          findOpts
+        ),
+        Invoice.create(
+          [
+            {
+              _id: invoiceId,
+              organizationId,
+              paymentId,
+              subscriptionId: subscription._id,
+              voucherRedemptionId: redemptionId,
+              invoiceNumber,
+              invoiceType: 'SAAS_INVOICE',
+              subtotalRupees: calculation.originalAmount,
+              taxRupees: 0,
+              discountRupees: calculation.discountAmount,
+              originalAmountRupees: calculation.originalAmount,
+              totalRupees: 0,
+              currency: (calculation.plan.currency || 'INR').toUpperCase(),
+              status: 'PAID',
+              issuedAt: now,
+              paidAt: now,
+              notes:
+                calculation.voucherType === 'ACTIVATION'
+                  ? `Activated via entitlement voucher [${updatedVoucher.reference}]`
+                  : `Settled via 100% voucher discount [${updatedVoucher.reference}]`,
+            },
+          ],
+          findOpts
+        ),
+        LedgerEntry.create(
+          [
+            {
+              organizationId,
+              subscriptionId: subscription._id,
+              paymentId,
+              invoiceId,
+              amountPaise: 0,
+              amountRupees: 0,
+              currency: (calculation.plan.currency || 'INR').toUpperCase(),
+              type: 'CREDIT',
+              source: 'SAAS_VOUCHER',
+              externalReference: updatedVoucher.reference,
+              description: `Zero-balance voucher settlement - ${calculation.plan.name} (${normCycle})`,
+            },
+          ],
+          findOpts
+        ),
+        VoucherRedemption.create(
+          [
+            {
+              _id: redemptionId,
+              voucherId: updatedVoucher._id,
+              organizationId,
+              subscriptionId: subscription._id,
+              paymentId,
+              invoiceId,
+              planId: calculation.plan._id,
+              billingCycle: normCycle,
+              benefitType: calculation.voucherType === 'ACTIVATION' ? 'ACTIVATION' : 'DISCOUNT',
+              originalAmountRupees: calculation.originalAmount,
+              discountAmountRupees: calculation.discountAmount,
+              finalPayableRupees: 0,
+              isZeroPayable: true,
+              status: 'COMPLETED',
+              idempotencyKey: safeIdempotencyKey,
+              redeemedBy: req.user._id,
+              redeemedAt: now,
+              discountCyclesGranted: durationCycles,
+              activationDurationDays: calculation.activationDurationDays || undefined,
+            },
+          ],
+          findOpts
+        ),
+      ]);
 
       return {
+        updatedVoucher,
         subscription,
         invoiceNumber,
         periodEnd: period.periodEnd,
-        redemption,
+        redemption: createdRedemptions[0],
+        payment: createdPayments[0],
+        invoice: createdInvoices[0],
         trialDaysGranted: null,
       };
     });
+
+    const updatedVoucher = txResult.updatedVoucher;
 
     // 10. Audit Log
     await logVoucherAudit({
@@ -1562,7 +1574,7 @@ const redeemVoucherZeroPayable = async (req, res) => {
     });
   } catch (err) {
     console.error('[VoucherController:redeemVoucherZeroPayable] Error:', err);
-    return res.status(500).json({
+    return res.status(err.statusCode || 500).json({
       success: false,
       message: err.message || 'Failed to process zero-payable voucher redemption',
     });
@@ -1852,37 +1864,47 @@ const verifyVoucherPartial = async (req, res) => {
 
     const targetOrgId = reservation.organizationId;
 
-    // 3. Atomically finalize voucher consumption
     const now = new Date();
-    const updatedVoucher = await Voucher.findOneAndUpdate(
-      {
-        _id: reservation.voucherId._id,
-        currentRedemptionCount: { $lt: reservation.voucherId.globalRedemptionLimit },
-      },
-      {
-        $inc: { currentRedemptionCount: 1 },
-      },
-      { new: true }
-    );
-
-    if (!updatedVoucher) {
-      return res.status(400).json({
-        success: false,
-        message: 'Voucher redemption limit was reached prior to payment confirmation',
-      });
-    }
-
-    if (updatedVoucher.currentRedemptionCount >= updatedVoucher.globalRedemptionLimit) {
-      await Voucher.findByIdAndUpdate(updatedVoucher._id, { status: 'EXHAUSTED' });
-    }
-
-    reservation.status = 'COMMITTED';
-    await reservation.save();
-
-    // 4. Transactional SaaS Subscription Activation & Financial Recording
     const isYearly = reservation.billingCycle === 'YEARLY';
+
+    // 3. Atomic voucher consumption, reservation commit & financial recording inside one transaction
     const txResult = await runInTransaction(async (session) => {
       const findOpts = session ? { session } : {};
+
+      const updatedVoucher = await Voucher.findOneAndUpdate(
+        {
+          _id: reservation.voucherId._id,
+          currentRedemptionCount: { $lt: reservation.voucherId.globalRedemptionLimit },
+        },
+        {
+          $inc: { currentRedemptionCount: 1 },
+        },
+        { new: true, ...findOpts }
+      );
+
+      if (!updatedVoucher) {
+        const limitErr = new Error(
+          'Voucher redemption limit was reached prior to payment confirmation'
+        );
+        limitErr.statusCode = 400;
+        throw limitErr;
+      }
+
+      if (updatedVoucher.currentRedemptionCount >= updatedVoucher.globalRedemptionLimit) {
+        await Voucher.findByIdAndUpdate(updatedVoucher._id, { status: 'EXHAUSTED' }, findOpts);
+      }
+
+      const committedReservation = await VoucherReservation.findOneAndUpdate(
+        { _id: reservation._id, status: 'HELD' },
+        { $set: { status: 'COMMITTED' } },
+        { new: true, ...findOpts }
+      );
+      if (!committedReservation) {
+        const resErr = new Error('Active voucher reservation already committed or expired');
+        resErr.statusCode = 409;
+        throw resErr;
+      }
+
       const existingSubscription = await Subscription.findOne({ organizationId: targetOrgId }, null, findOpts);
       const prevStatus = existingSubscription?.status || null;
       const prevPlanId = existingSubscription?.planId || null;
@@ -1977,6 +1999,10 @@ const verifyVoucherPartial = async (req, res) => {
         { enabled: true, session }
       );
 
+      // Pre-generate ObjectIds so Payment, Invoice, and VoucherRedemption are each written once
+      const invoiceId = new mongoose.Types.ObjectId();
+      const redemptionId = new mongoose.Types.ObjectId();
+
       let payment = await Payment.findOne(
         { orderId: razorpay_order_id, organizationId: targetOrgId },
         null,
@@ -1987,6 +2013,8 @@ const verifyVoucherPartial = async (req, res) => {
         payment.planId = reservation.planId._id;
         payment.paymentId = razorpay_payment_id;
         payment.signature = razorpay_signature;
+        payment.invoiceId = invoiceId;
+        payment.voucherRedemptionId = redemptionId;
         payment.amountPaise = Math.round(reservation.finalPayableRupees * 100);
         payment.amountRupees = reservation.finalPayableRupees;
         payment.discountRupees = reservation.discountAmountRupees;
@@ -2003,6 +2031,8 @@ const verifyVoucherPartial = async (req, res) => {
               billingDomain: 'SAAS',
               subscriptionId: subscription._id,
               planId: reservation.planId._id,
+              invoiceId,
+              voucherRedemptionId: redemptionId,
               orderId: razorpay_order_id,
               paymentId: razorpay_payment_id,
               signature: razorpay_signature,
@@ -2024,84 +2054,80 @@ const verifyVoucherPartial = async (req, res) => {
         payment = createdPayments[0];
       }
 
-      const createdInvoices = await Invoice.create(
-        [
-          {
-            organizationId: targetOrgId,
-            paymentId: payment._id,
-            subscriptionId: subscription._id,
-            invoiceNumber,
-            invoiceType: 'SAAS_INVOICE',
-            subtotalRupees: reservation.originalAmountRupees,
-            taxRupees: 0,
-            discountRupees: reservation.discountAmountRupees,
-            originalAmountRupees: reservation.originalAmountRupees,
-            totalRupees: reservation.finalPayableRupees,
-            currency: 'INR',
-            status: 'PAID',
-            issuedAt: now,
-            paidAt: now,
-            notes: `Applied voucher [${updatedVoucher.reference}] discount of ₹${reservation.discountAmountRupees}`,
-          },
-        ],
-        findOpts
-      );
+      const [createdInvoices] = await Promise.all([
+        Invoice.create(
+          [
+            {
+              _id: invoiceId,
+              organizationId: targetOrgId,
+              paymentId: payment._id,
+              subscriptionId: subscription._id,
+              voucherRedemptionId: redemptionId,
+              invoiceNumber,
+              invoiceType: 'SAAS_INVOICE',
+              subtotalRupees: reservation.originalAmountRupees,
+              taxRupees: 0,
+              discountRupees: reservation.discountAmountRupees,
+              originalAmountRupees: reservation.originalAmountRupees,
+              totalRupees: reservation.finalPayableRupees,
+              currency: 'INR',
+              status: 'PAID',
+              issuedAt: now,
+              paidAt: now,
+              notes: `Applied voucher [${updatedVoucher.reference}] discount of ₹${reservation.discountAmountRupees}`,
+            },
+          ],
+          findOpts
+        ),
+        LedgerEntry.create(
+          [
+            {
+              organizationId: targetOrgId,
+              subscriptionId: subscription._id,
+              paymentId: payment._id,
+              invoiceId,
+              amountPaise: payment.amountPaise,
+              amountRupees: payment.amountRupees,
+              currency: 'INR',
+              type: 'CREDIT',
+              source: 'SAAS_SUBSCRIPTION',
+              externalReference: razorpay_payment_id,
+              description: `Discounted SaaS Subscription - ${reservation.planId.name} (${reservation.billingCycle})`,
+            },
+          ],
+          findOpts
+        ),
+        VoucherRedemption.create(
+          [
+            {
+              _id: redemptionId,
+              voucherId: updatedVoucher._id,
+              organizationId: targetOrgId,
+              subscriptionId: subscription._id,
+              paymentId: payment._id,
+              invoiceId,
+              planId: reservation.planId._id,
+              billingCycle: reservation.billingCycle,
+              benefitType: 'DISCOUNT',
+              originalAmountRupees: reservation.originalAmountRupees,
+              discountAmountRupees: reservation.discountAmountRupees,
+              finalPayableRupees: reservation.finalPayableRupees,
+              isZeroPayable: false,
+              status: 'COMPLETED',
+              idempotencyKey: checkoutSessionId,
+              redeemedBy: req.user._id,
+              redeemedAt: now,
+            },
+          ],
+          findOpts
+        ),
+      ]);
       const invoice = createdInvoices[0];
 
-      payment.invoiceId = invoice._id;
-      await payment.save(findOpts);
-
-      await LedgerEntry.create(
-        [
-          {
-            organizationId: targetOrgId,
-            subscriptionId: subscription._id,
-            paymentId: payment._id,
-            invoiceId: invoice._id,
-            amountPaise: payment.amountPaise,
-            amountRupees: payment.amountRupees,
-            currency: 'INR',
-            type: 'CREDIT',
-            source: 'SAAS_SUBSCRIPTION',
-            externalReference: razorpay_payment_id,
-            description: `Discounted SaaS Subscription - ${reservation.planId.name} (${reservation.billingCycle})`,
-          },
-        ],
-        findOpts
-      );
-
-      const createdRedemptions = await VoucherRedemption.create(
-        [
-          {
-            voucherId: updatedVoucher._id,
-            organizationId: targetOrgId,
-            subscriptionId: subscription._id,
-            paymentId: payment._id,
-            invoiceId: invoice._id,
-            planId: reservation.planId._id,
-            billingCycle: reservation.billingCycle,
-            benefitType: 'DISCOUNT',
-            originalAmountRupees: reservation.originalAmountRupees,
-            discountAmountRupees: reservation.discountAmountRupees,
-            finalPayableRupees: reservation.finalPayableRupees,
-            isZeroPayable: false,
-            status: 'COMPLETED',
-            idempotencyKey: checkoutSessionId,
-            redeemedBy: req.user._id,
-            redeemedAt: now,
-          },
-        ],
-        findOpts
-      );
-      const redemption = createdRedemptions[0];
-
-      payment.voucherRedemptionId = redemption._id;
-      await payment.save(findOpts);
-      invoice.voucherRedemptionId = redemption._id;
-      await invoice.save(findOpts);
-
-      return { subscription, payment, invoice, invoiceNumber, periodEnd: period.periodEnd };
+      return { updatedVoucher, subscription, payment, invoice, invoiceNumber, periodEnd: period.periodEnd };
     });
+
+    const updatedVoucher = txResult.updatedVoucher;
 
     // 9. Audit Log & Notifications
     await logVoucherAudit({
@@ -2156,7 +2182,7 @@ const verifyVoucherPartial = async (req, res) => {
     });
   } catch (err) {
     console.error('[VoucherController:verifyVoucherPartial] Error:', err);
-    return res.status(500).json({ success: false, message: err.message || 'Failed to verify partial discount checkout' });
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message || 'Failed to verify partial discount checkout' });
   }
 };
 

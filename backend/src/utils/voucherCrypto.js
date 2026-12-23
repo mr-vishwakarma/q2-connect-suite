@@ -15,6 +15,9 @@
  */
 
 const crypto = require('crypto');
+const { promisify } = require('util');
+
+const scryptAsync = promisify(crypto.scrypt);
 
 // Human-readable alphabet excluding ambiguous characters: 0, O, 1, I, L
 const VOUCHER_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -137,25 +140,24 @@ function generatePinSalt() {
 }
 
 /**
- * Computes scrypt hash of PIN with salt and server pepper
+ * Computes scrypt hash of PIN with salt and server pepper (non-blocking async scrypt)
  */
-function computePinVerifier(pin, salt) {
+async function computePinVerifier(pin, salt) {
   const normalizedPin = normalizeVoucherPin(pin);
   const pepper = getPinSecret();
-  return crypto
-    .scryptSync(normalizedPin, salt + pepper, 64)
-    .toString('hex');
+  const derivedKey = await scryptAsync(normalizedPin, salt + pepper, 64);
+  return derivedKey.toString('hex');
 }
 
 /**
  * Constant-time verification of entered PIN against stored verifier and salt
  */
-function verifyPin(pin, salt, storedVerifier) {
+async function verifyPin(pin, salt, storedVerifier) {
   if (!pin || !salt || !storedVerifier) return false;
   if (!isValidVoucherPinFormat(pin)) return false;
 
   try {
-    const computedVerifier = computePinVerifier(pin, salt);
+    const computedVerifier = await computePinVerifier(pin, salt);
     const storedBuf = Buffer.from(storedVerifier, 'hex');
     const computedBuf = Buffer.from(computedVerifier, 'hex');
 

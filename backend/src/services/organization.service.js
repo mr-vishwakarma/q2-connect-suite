@@ -8,6 +8,7 @@ const Student = require('../models/Student');
 const Room = require('../models/Room');
 const User = require('../models/User');
 const Settings = require('../models/Settings');
+const { escapeRegex } = require('../utils/escapeRegex');
 const { startSafeTransaction } = require('../utils/transaction');
 const {
   isValidEmail,
@@ -55,12 +56,15 @@ const organizationService = {
     const filter = { isDeleted: false };
     if (query.status && query.status !== 'ALL') filter.status = query.status;
     if (query.search) {
-      const searchRegex = { $regex: query.search.trim(), $options: 'i' };
-      filter.$or = [
-        { name: searchRegex },
-        { slug: searchRegex },
-        { contactEmail: searchRegex },
-      ];
+      const safeSearch = escapeRegex(query.search);
+      if (safeSearch) {
+        const searchRegex = { $regex: safeSearch, $options: 'i' };
+        filter.$or = [
+          { name: searchRegex },
+          { slug: searchRegex },
+          { contactEmail: searchRegex },
+        ];
+      }
     }
 
     const [organizations, total] = await Promise.all([

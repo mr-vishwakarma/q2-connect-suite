@@ -122,13 +122,11 @@ const registrationFormSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
       required: true,
-      index: true,
     },
     hostelId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Hostel',
       default: null,
-      index: true,
     },
     scope: {
       type: String,
@@ -154,7 +152,6 @@ const registrationFormSchema = new mongoose.Schema(
       enum: ['DRAFT', 'PUBLISHED', 'ARCHIVED'],
       default: 'DRAFT',
       required: true,
-      index: true,
     },
     sections: {
       type: [sectionSchema],

@@ -13,7 +13,6 @@ const subscriptionSchema = new mongoose.Schema(
       ref: 'Organization',
       required: true,
       unique: true,
-      index: true,
     },
     // Reference to internal Q2 Plan
     planId: {
@@ -34,7 +33,6 @@ const subscriptionSchema = new mongoose.Schema(
       trim: true,
       sparse: true,
       unique: true,
-      index: true,
     },
     // Authoritative Subscription State Machine
     status: {
@@ -56,7 +54,6 @@ const subscriptionSchema = new mongoose.Schema(
         'SUSPENDED',
       ],
       default: 'TRIAL',
-      index: true,
     },
     activationMethod: {
       type: String,
@@ -82,7 +79,6 @@ const subscriptionSchema = new mongoose.Schema(
     orderId: {
       type: String,
       trim: true,
-      sparse: true,
     },
     voucherRedemptionId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -300,6 +296,7 @@ const subscriptionSchema = new mongoose.Schema(
 
 subscriptionSchema.index({ status: 1, currentPeriodEnd: 1 });
 subscriptionSchema.index({ organizationId: 1, status: 1 });
+subscriptionSchema.index({ orderId: 1 }, { sparse: true });
 subscriptionSchema.index({ 'pendingCheckout.orderId': 1 }, { sparse: true });
 subscriptionSchema.index({ activationMethod: 1, status: 1 });
 subscriptionSchema.index(

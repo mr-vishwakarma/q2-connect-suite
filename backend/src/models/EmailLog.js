@@ -7,7 +7,6 @@ const emailLogSchema = new mongoose.Schema(
       required: true,
       trim: true,
       lowercase: true,
-      index: true,
     },
     recipientMasked: {
       type: String,
@@ -54,7 +53,6 @@ const emailLogSchema = new mongoose.Schema(
         'SUPPRESSED_BOUNCED',
       ],
       default: 'REQUESTED',
-      index: true,
     },
     provider: {
       type: String,
@@ -64,7 +62,6 @@ const emailLogSchema = new mongoose.Schema(
     correlationId: {
       type: String,
       trim: true,
-      index: true,
     },
     jobId: {
       type: String,
@@ -139,8 +136,10 @@ const emailLogSchema = new mongoose.Schema(
 );
 
 emailLogSchema.index({ correlationId: 1, createdAt: -1 });
-emailLogSchema.index({ resendMessageId: 1 });
+emailLogSchema.index({ resendMessageId: 1 }, { sparse: true });
 emailLogSchema.index({ recipient: 1, purpose: 1, createdAt: -1 });
 emailLogSchema.index({ status: 1, createdAt: -1 });
+// Transient email delivery logs expire after 180 days
+emailLogSchema.index({ createdAt: 1 }, { expireAfterSeconds: 180 * 24 * 60 * 60 });
 
 module.exports = mongoose.model('EmailLog', emailLogSchema);

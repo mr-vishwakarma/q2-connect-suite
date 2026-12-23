@@ -4,6 +4,52 @@ const { URL } = require('url');
 // Configure Mongoose options
 mongoose.set('bufferTimeoutMS', 20000);
 
+const SLOW_QUERY_THRESHOLD_MS = Number(process.env.MONGO_SLOW_QUERY_MS || 200);
+let connectionListenersAttached = false;
+let commandMonitorAttached = false;
+
+/**
+ * Attaches idempotent connection lifecycle listeners for observability.
+ */
+function attachConnectionListeners() {
+  if (connectionListenersAttached || !mongoose.connection || typeof mongoose.connection.on !== 'function') {
+    return;
+  }
+  connectionListenersAttached = true;
+
+  mongoose.connection.on('error', (err) => {
+    console.error(`[MongoDB] Connection error: ${err?.message || err}`);
+  });
+
+  mongoose.connection.on('disconnected', () => {
+    console.warn('[MongoDB] Disconnected from MongoDB server.');
+  });
+
+  mongoose.connection.on('reconnected', () => {
+    console.log('[MongoDB] Reconnected to MongoDB server.');
+  });
+}
+
+/**
+ * Attaches slow-query telemetry (>200ms default) on the native MongoClient without logging PII/filter values.
+ */
+function attachSlowQueryMonitor(conn) {
+  if (commandMonitorAttached) return;
+  const client = conn?.connection && typeof conn.connection.getClient === 'function'
+    ? conn.connection.getClient()
+    : null;
+  if (!client || typeof client.on !== 'function') return;
+
+  commandMonitorAttached = true;
+  client.on('commandSucceeded', (event) => {
+    if (event && event.duration > SLOW_QUERY_THRESHOLD_MS) {
+      console.warn(
+        `[MongoDB:SlowQuery] command=${event.commandName} durationMs=${event.duration} requestId=${event.requestId}`
+      );
+    }
+  });
+}
+
 /**
  * Safely inspects a MongoDB connection URI for diagnostic logging.
  * STRICT SECURITY: NEVER returns or logs usernames, passwords, or complete connection strings.
@@ -99,11 +145,22 @@ const connectDB = async () => {
   }
 
   try {
+    attachConnectionListeners();
+    const maxPoolSize = Number(process.env.MONGO_MAX_POOL_SIZE || 20);
+    const minPoolSize = Number(process.env.MONGO_MIN_POOL_SIZE || 2);
+
     const conn = await mongoose.connect(trimmedUri, {
+      maxPoolSize: Number.isFinite(maxPoolSize) && maxPoolSize > 0 ? maxPoolSize : 20,
+      minPoolSize: Number.isFinite(minPoolSize) && minPoolSize >= 0 ? minPoolSize : 2,
+      maxIdleTimeMS: 60000,
+      heartbeatFrequencyMS: 10000,
+      autoIndex: process.env.NODE_ENV !== 'production',
+      monitorCommands: true,
       serverSelectionTimeoutMS: 30000,
       connectTimeoutMS: 30000,
       socketTimeoutMS: 45000,
     });
+    attachSlowQueryMonitor(conn);
     console.log(`✅ MongoDB Connected: ${conn.connection.host} (Active Database: ${conn.connection.name})`);
     return conn;
   } catch (error) {

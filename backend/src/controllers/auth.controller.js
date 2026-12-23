@@ -215,10 +215,18 @@ const handleUnifiedLogin = async (req, res, defaultPortal) => {
     // Authenticate: Check password
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
-      user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
-      if (user.failedLoginAttempts >= 5) {
-        user.lockUntil = new Date(Date.now() + 15 * 60 * 1000); // 15 mins lock
-        await user.save({ validateBeforeSave: false });
+      // Atomic $inc on failedLoginAttempts to prevent concurrent brute-force race conditions
+      const updatedUser = await User.findOneAndUpdate(
+        { _id: user._id },
+        { $inc: { failedLoginAttempts: 1 } },
+        { new: true }
+      );
+      const attempts = updatedUser?.failedLoginAttempts ?? ((user.failedLoginAttempts || 0) + 1);
+      if (attempts >= 5) {
+        await User.updateOne(
+          { _id: user._id, failedLoginAttempts: { $gte: 5 } },
+          { $set: { lockUntil: new Date(Date.now() + 15 * 60 * 1000) } }
+        );
         return res.status(423).json({
           success: false,
           isLocked: true,
@@ -226,8 +234,7 @@ const handleUnifiedLogin = async (req, res, defaultPortal) => {
           message: 'Account has been locked for 15 minutes due to 5 consecutive failed login attempts. You may reset your password or sign in with Google.'
         });
       }
-      await user.save({ validateBeforeSave: false });
-      const remaining = 5 - user.failedLoginAttempts;
+      const remaining = Math.max(0, 5 - attempts);
       return res.status(401).json({
         success: false,
         remainingAttempts: remaining,
@@ -1218,11 +1225,20 @@ const completeGoogleSetup = async (req, res) => {
 
     const hostel = user.registrationDetails?.hostel || user.hostels?.[0] || 'Q2';
     const phone = user.registrationDetails?.phone || '';
+    const userOrgId = user.activeOrganizationId || null;
 
-    // Create or update Student profile
-    let student = await Student.findOne({ email: normalizedEmail });
-    if (!student && user.studentId) {
-      student = await Student.findById(user.studentId);
+    // Create or update Student profile strictly scoped to user's organization
+    let student = user.studentId
+      ? await Student.findOne({
+          _id: user.studentId,
+          ...(userOrgId ? { organizationId: userOrgId } : {}),
+        })
+      : null;
+    if (!student && userOrgId) {
+      student = await Student.findOne({ email: normalizedEmail, organizationId: userOrgId });
+    }
+    if (!student) {
+      student = await Student.findOne({ userId: user._id });
     }
 
     if (student) {
@@ -1230,11 +1246,14 @@ const completeGoogleSetup = async (req, res) => {
       student.username = normalizedUsername;
       if (phone) student.phone = phone;
       if (hostel) student.hostel = hostel;
+      if (userOrgId && !student.organizationId) student.organizationId = userOrgId;
       await student.save();
       user.studentId = student._id;
     } else {
       student = await Student.create({
         userId: user._id,
+        organizationId: userOrgId,
+        hostelId: user.activeHostelId || null,
         name: user.name,
         username: normalizedUsername,
         email: normalizedEmail,
@@ -1248,18 +1267,29 @@ const completeGoogleSetup = async (req, res) => {
 
     await user.save();
 
-    // Notify Admins that the student completed registration!
+    // Notify Admins strictly scoped to the resident's organization
     try {
-      const admins = await User.find({ role: { $in: ['admin', 'super_admin'] }, isActive: true });
+      const Notification = require('../models/Notification');
+      const adminFilter = userOrgId
+        ? {
+            isActive: true,
+            $or: [
+              { role: 'admin', activeOrganizationId: userOrgId },
+              { role: 'super_admin' },
+            ],
+          }
+        : { role: 'super_admin', isActive: true };
+      const admins = await User.find(adminFilter).select('_id').lean();
       const notifications = admins.map((admin) => ({
         userId: admin._id,
+        organizationId: userOrgId,
         hostel,
         title: 'Resident Registration Completed',
         message: `Resident ${user.name} (${user.email}) has completed account setup with username "${user.username}". Resident profile is now active.`,
         type: 'success',
       }));
       if (notifications.length > 0) {
-        await Notification.insertMany(notifications);
+        await Notification.insertMany(notifications, { ordered: false });
       }
     } catch (notifErr) {
       console.error('Error notifying admin of resident setup completion:', notifErr);

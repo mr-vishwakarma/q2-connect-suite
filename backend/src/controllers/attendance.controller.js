@@ -176,5 +176,126 @@ const updateAttendance = async (req, res) => {
   }
 };
 
-module.exports = { getAttendance, markAttendance, updateAttendance };
+const VALID_ATTENDANCE_STATUSES = new Set(['present', 'absent', 'mess_off']);
+
+const bulkMarkAttendance = async (req, res) => {
+  try {
+    const { records } = req.body || {};
+    if (!Array.isArray(records) || records.length === 0) {
+      return res.status(400).json({ success: false, message: 'records array is required and must be non-empty' });
+    }
+    if (records.length > 500) {
+      return res.status(400).json({ success: false, message: 'Maximum 500 attendance records per batch request' });
+    }
+
+    const orgId = req.organizationId || req.tenant?.organizationId;
+    const isSuperAdmin = req.tenant?.isSuperAdmin;
+
+    if (!isSuperAdmin && !orgId) {
+      return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+    }
+
+    const userIds = [];
+    for (const r of records) {
+      if (!r || !r.userId || !r.date || !r.status) {
+        return res.status(400).json({ success: false, message: 'Each record requires userId, date, and status' });
+      }
+      if (!VALID_ATTENDANCE_STATUSES.has(r.status)) {
+        return res.status(400).json({ success: false, message: `Invalid attendance status '${r.status}'` });
+      }
+      if (!mongoose.Types.ObjectId.isValid(r.userId)) {
+        return res.status(400).json({ success: false, message: `Invalid userId '${r.userId}'` });
+      }
+      const parsedDate = new Date(r.date);
+      if (Number.isNaN(parsedDate.getTime())) {
+        return res.status(400).json({ success: false, message: `Invalid date '${r.date}'` });
+      }
+      userIds.push(new mongoose.Types.ObjectId(String(r.userId)));
+    }
+
+    const studentQuery = { userId: { $in: userIds } };
+    if (!isSuperAdmin) {
+      studentQuery.organizationId = orgId;
+    } else if (orgId) {
+      studentQuery.organizationId = orgId;
+    }
+
+    const students = await Student.find(studentQuery)
+      .select('_id userId organizationId hostelId hostel')
+      .lean();
+    const studentByUserId = new Map(students.map((s) => [String(s.userId), s]));
+
+    const bulkOps = [];
+    let skippedCount = 0;
+
+    for (const r of records) {
+      const student = studentByUserId.get(String(r.userId));
+      if (!student) {
+        if (!isSuperAdmin) {
+          return res.status(404).json({
+            success: false,
+            message: `Student for userId '${r.userId}' not found in your organization`,
+          });
+        }
+        skippedCount++;
+        continue;
+      }
+
+      if (!isSuperAdmin && !assertHostelAccess(req, student)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied for one or more students outside your assigned hostel branch',
+        });
+      }
+
+      const targetDate = new Date(r.date);
+      const targetOrgId = student.organizationId || orgId || null;
+      const filter = { userId: student.userId, date: targetDate };
+      if (targetOrgId) filter.organizationId = targetOrgId;
+
+      bulkOps.push({
+        updateOne: {
+          filter,
+          update: {
+            $set: {
+              userId: student.userId,
+              studentId: student._id,
+              organizationId: targetOrgId,
+              hostelId: student.hostelId || null,
+              hostel: student.hostel || r.hostel || 'Q2',
+              date: targetDate,
+              status: r.status,
+            },
+          },
+          upsert: true,
+        },
+      });
+    }
+
+    let matchedCount = 0;
+    let modifiedCount = 0;
+    let upsertedCount = 0;
+    if (bulkOps.length > 0) {
+      const result = await Attendance.bulkWrite(bulkOps, { ordered: false });
+      matchedCount = result.matchedCount || 0;
+      modifiedCount = result.modifiedCount || 0;
+      upsertedCount = result.upsertedCount || 0;
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        processed: bulkOps.length,
+        skippedCount,
+        matchedCount,
+        modifiedCount,
+        upsertedCount,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+module.exports = { getAttendance, markAttendance, bulkMarkAttendance, updateAttendance };
 

@@ -83,8 +83,12 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ role: 1, isActive: 1, createdAt: -1 });
-userSchema.index({ activeOrganizationId: 1, role: 1 });
 userSchema.index({ activeOrganizationId: 1, role: 1, isPrimaryAdmin: 1 });
+userSchema.index({ activeOrganizationId: 1, role: 1, registrationStatus: 1, createdAt: -1 });
+userSchema.index({ createdAt: -1, _id: -1 });
+userSchema.index({ resetPasswordToken: 1 }, { sparse: true });
+userSchema.index({ activationToken: 1 }, { sparse: true });
+userSchema.index({ 'activeResetTokens.token': 1 }, { sparse: true });
 userSchema.index({ lockUntil: 1 });
 
 // Method: Check if account is locked
@@ -107,9 +111,12 @@ userSchema.pre('save', function (next) {
   next();
 });
 
-// Hash password before saving
+// Hash password before saving (skip if already a valid bcrypt hash pre-computed outside a DB transaction)
 userSchema.pre('save', async function (next) {
   if (!this.isModified('password')) return next();
+  if (typeof this.password === 'string' && /^\$2[aby]\$\d{2}\$.{53}$/.test(this.password)) {
+    return next();
+  }
   const salt = await bcrypt.genSalt(12);
   this.password = await bcrypt.hash(this.password, salt);
   next();

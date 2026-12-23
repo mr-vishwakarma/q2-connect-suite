@@ -20,7 +20,6 @@ const voucherSchema = new mongoose.Schema(
       unique: true,
       uppercase: true,
       trim: true,
-      index: true,
     },
     name: {
       type: String,
@@ -36,7 +35,6 @@ const voucherSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
-      index: true,
     },
     // Safe masked representation for Super Admin UI display (e.g. Q2M7-****-****-R6TZ)
     codeMasked: {
@@ -132,7 +130,6 @@ const voucherSchema = new mongoose.Schema(
       type: String,
       enum: ['GLOBAL', 'SPECIFIC_ORGANIZATION', 'SELECTED_ORGANIZATIONS'],
       default: 'GLOBAL',
-      index: true,
     },
     restrictedToOrgIds: [
       {
@@ -163,7 +160,6 @@ const voucherSchema = new mongoose.Schema(
       type: String,
       enum: ['DRAFT', 'ACTIVE', 'SUSPENDED', 'EXPIRED', 'EXHAUSTED', 'REVOKED'],
       default: 'ACTIVE',
-      index: true,
     },
     internalNotes: {
       type: String,

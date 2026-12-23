@@ -10,10 +10,10 @@ const feePaymentSchema = new mongoose.Schema(
     adminName: { type: String },
     hostel: { type: String, trim: true, default: 'Q2', required: true },
     month: { type: String, required: true },
-    amount: { type: Number, required: true },
-    discount: { type: Number, default: 0 },
-    lateFee: { type: Number, default: 0 },
-    securityDeposit: { type: Number, default: 0 },
+    amount: { type: Number, required: true, min: 0 },
+    discount: { type: Number, default: 0, min: 0 },
+    lateFee: { type: Number, default: 0, min: 0 },
+    securityDeposit: { type: Number, default: 0, min: 0 },
     paymentMode: { type: String, enum: ['cash', 'upi', 'bank', 'online'], required: true },
     paymentDate: { type: Date, default: Date.now },
     receiptNo: { type: String, required: true },
@@ -36,10 +36,9 @@ feePaymentSchema.index(
   }
 );
 feePaymentSchema.index({ organizationId: 1, receiptNo: 1 });
-feePaymentSchema.index({ organizationId: 1, paymentDate: -1 });
-feePaymentSchema.index({ organizationId: 1, studentId: 1, paymentDate: -1 });
+feePaymentSchema.index({ receiptNo: 1 }, { sparse: true });
+feePaymentSchema.index({ organizationId: 1, paymentDate: -1, _id: -1 });
+feePaymentSchema.index({ organizationId: 1, studentId: 1, paymentDate: -1, _id: -1 });
 feePaymentSchema.index({ studentId: 1, paymentDate: -1, _id: -1 });
-feePaymentSchema.index({ hostel: 1 });
-feePaymentSchema.index({ paymentDate: -1 });
 
 module.exports = mongoose.model('FeePayment', feePaymentSchema);

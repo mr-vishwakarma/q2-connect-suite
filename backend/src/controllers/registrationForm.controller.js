@@ -7,6 +7,7 @@ const MediaMetadata = require('../models/MediaMetadata');
 const cacheService = require('../services/cache.service');
 const { logAuditAction } = require('../middleware/audit.middleware');
 const { assertHostelAccess } = require('../utils/assertHostelAccess');
+const { startSafeTransaction } = require('../utils/transaction');
 const { getSignedPolicyAssetUrl } = require('../services/policyAssetStorage.service');
 const {
   PROTECTED_SYSTEM_FIELDS,
@@ -85,45 +86,41 @@ async function reconcileStudentProfileCompletionOnPublish({
   }
 
   const requireMandatory = Boolean(publishedDoc.settings?.requireProfileCompletion);
-  const students = await Student.find(studentFilter)
+  const BATCH_SIZE = 250;
+  const cursor = Student.find(studentFilter)
     .select('_id profileCustomFields customFieldFiles profileCompletionStatus')
-    .lean();
+    .lean()
+    .cursor({ batchSize: BATCH_SIZE });
 
-  const bulkOps = [];
+  let bulkOps = [];
+  let updatedCount = 0;
   let flaggedNeedsUpdateCount = 0;
 
-  for (const st of students) {
-    const currentStatus = st.profileCompletionStatus || 'NOT_REQUIRED';
-    const profileFiles = (st.customFieldFiles || []).filter(
-      (f) => f.collectionStage === 'PROFILE_COMPLETION'
-    );
-    const metrics = computeProfileCompletionMetrics(
-      publishedDoc,
-      st.profileCustomFields || {},
-      profileFiles
-    );
+  const flushBatch = async () => {
+    if (bulkOps.length === 0) return;
+    await Student.bulkWrite(bulkOps, { ordered: false });
+    updatedCount += bulkOps.length;
+    bulkOps = [];
+  };
 
-    if (currentStatus === 'PENDING' || currentStatus === 'IN_PROGRESS' || currentStatus === 'NEEDS_UPDATE') {
-      bulkOps.push({
-        updateOne: {
-          filter: { _id: st._id },
-          update: {
-            $set: {
-              profileCompletionPercentage: metrics.percentage,
-              profileCompletionRequired: requireMandatory,
-              profileCompletionFormVersionId: publishedDoc._id,
-            },
-          },
-        },
-      });
-    } else if (rolloutPolicy === 'ALL_APPLICABLE') {
-      if (currentStatus === 'NOT_REQUIRED') {
+  try {
+    for await (const st of cursor) {
+      const currentStatus = st.profileCompletionStatus || 'NOT_REQUIRED';
+      const profileFiles = (st.customFieldFiles || []).filter(
+        (f) => f.collectionStage === 'PROFILE_COMPLETION'
+      );
+      const metrics = computeProfileCompletionMetrics(
+        publishedDoc,
+        st.profileCustomFields || {},
+        profileFiles
+      );
+
+      if (currentStatus === 'PENDING' || currentStatus === 'IN_PROGRESS' || currentStatus === 'NEEDS_UPDATE') {
         bulkOps.push({
           updateOne: {
             filter: { _id: st._id },
             update: {
               $set: {
-                profileCompletionStatus: 'PENDING',
                 profileCompletionPercentage: metrics.percentage,
                 profileCompletionRequired: requireMandatory,
                 profileCompletionFormVersionId: publishedDoc._id,
@@ -131,29 +128,49 @@ async function reconcileStudentProfileCompletionOnPublish({
             },
           },
         });
-      } else if (currentStatus === 'SUBMITTED' && metrics.missingRequiredFieldIds.length > 0) {
-        flaggedNeedsUpdateCount += 1;
-        bulkOps.push({
-          updateOne: {
-            filter: { _id: st._id },
-            update: {
-              $set: {
-                profileCompletionStatus: 'NEEDS_UPDATE',
-                profileCompletionPercentage: metrics.percentage,
-                profileCompletionRequired: requireMandatory,
-                profileCompletionFormVersionId: publishedDoc._id,
+      } else if (rolloutPolicy === 'ALL_APPLICABLE') {
+        if (currentStatus === 'NOT_REQUIRED') {
+          bulkOps.push({
+            updateOne: {
+              filter: { _id: st._id },
+              update: {
+                $set: {
+                  profileCompletionStatus: 'PENDING',
+                  profileCompletionPercentage: metrics.percentage,
+                  profileCompletionRequired: requireMandatory,
+                  profileCompletionFormVersionId: publishedDoc._id,
+                },
               },
             },
-          },
-        });
+          });
+        } else if (currentStatus === 'SUBMITTED' && metrics.missingRequiredFieldIds.length > 0) {
+          flaggedNeedsUpdateCount += 1;
+          bulkOps.push({
+            updateOne: {
+              filter: { _id: st._id },
+              update: {
+                $set: {
+                  profileCompletionStatus: 'NEEDS_UPDATE',
+                  profileCompletionPercentage: metrics.percentage,
+                  profileCompletionRequired: requireMandatory,
+                  profileCompletionFormVersionId: publishedDoc._id,
+                },
+              },
+            },
+          });
+        }
+      }
+
+      if (bulkOps.length >= BATCH_SIZE) {
+        await flushBatch();
       }
     }
+    await flushBatch();
+  } finally {
+    await cursor.close().catch(() => {});
   }
 
-  if (bulkOps.length > 0) {
-    await Student.bulkWrite(bulkOps, { ordered: false });
-  }
-  return { updatedCount: bulkOps.length, flaggedNeedsUpdateCount };
+  return { updatedCount, flaggedNeedsUpdateCount };
 }
 
 async function resolveVerifiedBranch(organizationId, rawHostelId, user, tenant) {
@@ -455,15 +472,26 @@ const saveDraftForm = async (req, res) => {
       });
     }
 
-    // Log audit actions cleanly
-    for (const evt of changes.slice(0, 8)) {
-      await logAuditAction({
-        req,
-        action: evt.action,
-        entityType: 'RegistrationForm',
-        entityId: String(savedDraft._id),
-        description: evt.description,
-      });
+    // Batch audit logs in one AuditLog.insertMany round-trip
+    const auditSlice = changes.slice(0, 8);
+    if (auditSlice.length > 0) {
+      await AuditLog.insertMany(
+        auditSlice.map((evt) => ({
+          organizationId: orgId || null,
+          hostelId: targetHostelId || null,
+          actorId: req.user?._id,
+          actorName: req.user?.name,
+          actorEmail: req.user?.email,
+          actorRole: req.user?.role,
+          action: evt.action,
+          entityType: 'RegistrationForm',
+          entityId: String(savedDraft._id),
+          description: evt.description,
+          ipAddress: req.ip || req.headers?.['x-forwarded-for'] || '',
+          userAgent: req.headers?.['user-agent'] || '',
+        })),
+        { ordered: false }
+      ).catch((err) => console.warn('[registrationForm] AuditLog.insertMany warning:', err.message));
     }
 
     return res.status(200).json({
@@ -529,36 +557,50 @@ const publishForm = async (req, res) => {
     const cleanSummary = sanitizePlainText(changeSummary || existingDraft?.changeSummary || `Published version ${newVersionNumber}`, 400);
     const nextSettings = buildFormSettings(settings ?? existingDraft?.settings ?? currentPublished?.settings);
 
-    // Archive currently published version without modifying historical content
-    if (currentPublished) {
-      await RegistrationForm.updateOne(
-        { _id: currentPublished._id, status: 'PUBLISHED' },
-        { $set: { status: 'ARCHIVED' } }
+    // Atomically archive previous published version, publish new immutable version, and clear draft
+    const tx = await startSafeTransaction();
+    let publishedDoc;
+    try {
+      if (currentPublished) {
+        await RegistrationForm.updateOne(
+          { _id: currentPublished._id, status: 'PUBLISHED' },
+          { $set: { status: 'ARCHIVED' } },
+          tx.options
+        );
+      }
+
+      const createdPublished = await RegistrationForm.create(
+        [
+          {
+            organizationId: orgId,
+            hostelId: targetHostelId,
+            scope,
+            formName: cleanName,
+            version: newVersionNumber,
+            status: 'PUBLISHED',
+            sections: normalized.sections,
+            fields: normalized.fields,
+            settings: nextSettings,
+            changeSummary: cleanSummary,
+            parentPublishedFormId: currentPublished?._id || null,
+            createdBy: req.user._id,
+            updatedBy: req.user._id,
+            publishedBy: req.user._id,
+            publishedAt: new Date(),
+          },
+        ],
+        tx.options
       );
-    }
+      publishedDoc = createdPublished[0];
 
-    // Create new immutable published version
-    const publishedDoc = await RegistrationForm.create({
-      organizationId: orgId,
-      hostelId: targetHostelId,
-      scope,
-      formName: cleanName,
-      version: newVersionNumber,
-      status: 'PUBLISHED',
-      sections: normalized.sections,
-      fields: normalized.fields,
-      settings: nextSettings,
-      changeSummary: cleanSummary,
-      parentPublishedFormId: currentPublished?._id || null,
-      createdBy: req.user._id,
-      updatedBy: req.user._id,
-      publishedBy: req.user._id,
-      publishedAt: new Date(),
-    });
+      if (existingDraft) {
+        await RegistrationForm.deleteOne({ _id: existingDraft._id }, tx.options);
+      }
 
-    // Clear active draft once promoted so next edit forks cleanly from published version
-    if (existingDraft) {
-      await RegistrationForm.deleteOne({ _id: existingDraft._id });
+      await tx.commit();
+    } catch (txErr) {
+      await tx.abort();
+      throw txErr;
     }
 
     // Invalidate effective form caches across org and branch

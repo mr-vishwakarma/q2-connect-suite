@@ -34,37 +34,83 @@ exports.getAdminDashboard = async (req, res) => {
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const sixtyDaysAgo = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
 
-    // Parallel queries
+    // Consolidated $facet aggregations (replaces 10 separate countDocuments round-trips with 3 pipelines)
     const [
-      totalStudents,
-      lastMonthStudents,
-      totalComplaints,
-      lastMonthComplaints,
-      totalSuggestions,
-      lastMonthSuggestions,
-      complaintsToday,
-      complaintsThisWeek,
-      complaintsThisMonth,
+      studentFacetRes,
+      complaintFacetRes,
+      suggestionFacetRes,
       recentComplaintsRaw,
       recentSuggestions,
-      studentDistribution,
-      complaintsAgg,
       roomAgg,
-      activeStudentsAssigned,
-      menuRatingAgg
+      menuRatingAgg,
     ] = await Promise.all([
-      // Current counts
-      Student.countDocuments(studentMatch),
-      Student.countDocuments({ ...studentMatch, createdAt: { $lt: thirtyDaysAgo } }),
-      Complaint.countDocuments(filter),
-      Complaint.countDocuments({ ...filter, createdAt: { $gte: sixtyDaysAgo, $lt: thirtyDaysAgo } }),
-      Suggestion.countDocuments(filter),
-      Suggestion.countDocuments({ ...filter, createdAt: { $gte: sixtyDaysAgo, $lt: thirtyDaysAgo } }),
-
-      // Complaint timeframe counters
-      Complaint.countDocuments({ ...filter, createdAt: { $gte: startOfToday } }),
-      Complaint.countDocuments({ ...filter, createdAt: { $gte: sevenDaysAgo } }),
-      Complaint.countDocuments({ ...filter, createdAt: { $gte: thirtyDaysAgo } }),
+      Student.aggregate([
+        { $match: studentMatch },
+        {
+          $facet: {
+            total: [{ $count: 'count' }],
+            lastMonth: [
+              { $match: { createdAt: { $lt: thirtyDaysAgo } } },
+              { $count: 'count' },
+            ],
+            assigned: [
+              { $match: { roomNo: { $exists: true, $nin: ['', null] } } },
+              { $count: 'count' },
+            ],
+            distribution: [
+              { $group: { _id: '$hostel', value: { $sum: 1 } } },
+              { $project: { name: '$_id', value: 1, _id: 0 } },
+            ],
+          },
+        },
+      ]),
+      Complaint.aggregate([
+        { $match: filter },
+        {
+          $facet: {
+            total: [{ $count: 'count' }],
+            lastMonth: [
+              { $match: { createdAt: { $gte: sixtyDaysAgo, $lt: thirtyDaysAgo } } },
+              { $count: 'count' },
+            ],
+            today: [
+              { $match: { createdAt: { $gte: startOfToday } } },
+              { $count: 'count' },
+            ],
+            thisWeek: [
+              { $match: { createdAt: { $gte: sevenDaysAgo } } },
+              { $count: 'count' },
+            ],
+            thisMonth: [
+              { $match: { createdAt: { $gte: thirtyDaysAgo } } },
+              { $count: 'count' },
+            ],
+            daily: [
+              { $match: { createdAt: { $gte: sevenDaysAgo } } },
+              {
+                $group: {
+                  _id: { $dateToString: { format: '%b %d', date: '$createdAt' } },
+                  value: { $sum: 1 },
+                },
+              },
+              { $sort: { _id: 1 } },
+              { $project: { name: '$_id', value: 1, _id: 0 } },
+            ],
+          },
+        },
+      ]),
+      Suggestion.aggregate([
+        { $match: filter },
+        {
+          $facet: {
+            total: [{ $count: 'count' }],
+            lastMonth: [
+              { $match: { createdAt: { $gte: sixtyDaysAgo, $lt: thirtyDaysAgo } } },
+              { $count: 'count' },
+            ],
+          },
+        },
+      ]),
 
       // Recents
       Complaint.find(filter)
@@ -78,31 +124,6 @@ exports.getAdminDashboard = async (req, res) => {
         .select('_id title description createdAt userId')
         .lean(),
 
-      // Distribution by hostel
-      Student.aggregate([
-        { $match: studentMatch },
-        { $group: { _id: '$hostel', value: { $sum: 1 } } },
-        { $project: { name: '$_id', value: 1, _id: 0 } }
-      ]),
-
-      // 7-day daily complaints
-      Complaint.aggregate([
-        {
-          $match: {
-            ...filter,
-            createdAt: { $gte: sevenDaysAgo }
-          }
-        },
-        {
-          $group: {
-            _id: { $dateToString: { format: "%b %d", date: "$createdAt" } },
-            value: { $sum: 1 }
-          }
-        },
-        { $sort: { _id: 1 } },
-        { $project: { name: '$_id', value: 1, _id: 0 } }
-      ]),
-
       // Room capacity vs occupied
       Room.aggregate([
         { $match: filter },
@@ -111,13 +132,10 @@ exports.getAdminDashboard = async (req, res) => {
             _id: null,
             totalCapacity: { $sum: '$capacity' },
             occupiedCount: { $sum: '$occupiedCount' },
-            roomCount: { $sum: 1 }
-          }
-        }
+            roomCount: { $sum: 1 },
+          },
+        },
       ]),
-
-      // Active students with assigned room
-      Student.countDocuments({ ...studentMatch, roomNo: { $exists: true, $ne: '', $ne: null } }),
 
       // Menu ratings summary (strictly tenant-scoped)
       MenuRating.aggregate([
@@ -126,12 +144,30 @@ exports.getAdminDashboard = async (req, res) => {
           $group: {
             _id: null,
             averageRating: { $avg: '$rating' },
-            totalRatings: { $sum: 1 }
-          }
-        }
-      ])
-
+            totalRatings: { $sum: 1 },
+          },
+        },
+      ]),
     ]);
+
+    const studentFacet = studentFacetRes[0] || {};
+    const complaintFacet = complaintFacetRes[0] || {};
+    const suggestionFacet = suggestionFacetRes[0] || {};
+
+    const totalStudents = studentFacet.total?.[0]?.count || 0;
+    const lastMonthStudents = studentFacet.lastMonth?.[0]?.count || 0;
+    const activeStudentsAssigned = studentFacet.assigned?.[0]?.count || 0;
+    const studentDistribution = studentFacet.distribution || [];
+
+    const totalComplaints = complaintFacet.total?.[0]?.count || 0;
+    const lastMonthComplaints = complaintFacet.lastMonth?.[0]?.count || 0;
+    const complaintsToday = complaintFacet.today?.[0]?.count || 0;
+    const complaintsThisWeek = complaintFacet.thisWeek?.[0]?.count || 0;
+    const complaintsThisMonth = complaintFacet.thisMonth?.[0]?.count || 0;
+    const complaintsAgg = complaintFacet.daily || [];
+
+    const totalSuggestions = suggestionFacet.total?.[0]?.count || 0;
+    const lastMonthSuggestions = suggestionFacet.lastMonth?.[0]?.count || 0;
 
     // Build complete 7-day timeline (ensuring no missing days in chart)
     const complaintsDataMap = new Map();

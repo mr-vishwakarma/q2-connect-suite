@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Room = require('../models/Room');
 const Hostel = require('../models/Hostel');
+const { escapeRegex } = require('../utils/escapeRegex');
 
 const getAllRooms = async (req, res) => {
   try {
@@ -18,16 +19,21 @@ const getAllRooms = async (req, res) => {
     }
 
     if (hostel && hostel !== 'All') {
-      const cleanHostel = hostel.trim();
-      query.hostel = { $regex: new RegExp(`^${cleanHostel.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}$`, 'i') };
+      const cleanHostel = escapeRegex(hostel);
+      if (cleanHostel) {
+        query.hostel = { $regex: new RegExp(`^${cleanHostel}$`, 'i') };
+      }
     } else if (req.tenant && req.tenant.hostelAccess && !req.tenant.hostelAccess.includes('all') && !isSuperAdmin) {
-      query.hostel = { $in: req.tenant.hostelAccess.map(h => new RegExp(`^${h.trim().replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}$`, 'i')) };
+      query.hostel = {
+        $in: req.tenant.hostelAccess
+          .map((h) => escapeRegex(h))
+          .filter(Boolean)
+          .map((h) => new RegExp(`^${h}$`, 'i')),
+      };
     }
 
-    if (status === 'available') {
-      query.$expr = { $lt: [{ $ifNull: ['$occupiedCount', 0] }, { $ifNull: ['$capacity', 2] }] };
-    } else if (status === 'full') {
-      query.$expr = { $gte: [{ $ifNull: ['$occupiedCount', 0] }, { $ifNull: ['$capacity', 2] }] };
+    if (status === 'available' || status === 'full') {
+      query.status = status;
     }
 
     const pageNum = Math.max(parseInt(page) || 1, 1);

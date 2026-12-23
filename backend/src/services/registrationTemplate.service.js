@@ -352,8 +352,8 @@ function buildDefaultFormPayload(organizationId, hostelId = null, userId = null)
     formName: hostelId ? 'Branch Student Registration Form' : 'Student Registration Form',
     version: 1,
     status: 'PUBLISHED',
-    sections: JSON.parse(JSON.stringify(SYSTEM_SECTIONS)),
-    fields: JSON.parse(JSON.stringify(PROTECTED_SYSTEM_FIELDS)),
+    sections: structuredClone(SYSTEM_SECTIONS),
+    fields: structuredClone(PROTECTED_SYSTEM_FIELDS),
     settings: {
       allowBranchOverrides: true,
       requireGuardianInfo: true,

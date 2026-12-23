@@ -423,6 +423,45 @@ async function validateStudentCustomSubmission({
     }
   }
 
+  // Batch MediaMetadata and CourseCatalog lookups into at most 2 $in queries
+  const allFileIds = new Set();
+  const allCourseIds = new Set();
+  for (const field of activeCustomFields) {
+    if (FORBIDDEN_KEYS.has(field.fieldId)) continue;
+    if (field.type === 'file_single' || field.type === 'file_multiple') {
+      const filesForField = fileListByField.get(field.fieldId) || [];
+      for (const f of filesForField) {
+        const fid = String(f?.fileId || '').trim();
+        if (fid) allFileIds.add(fid);
+      }
+    } else if (field.type === 'course') {
+      const rawVal = rawCustomFields ? rawCustomFields[field.fieldId] : undefined;
+      const cid = typeof rawVal === 'object' && rawVal !== null
+        ? sanitizePlainText(rawVal.courseId || '', 80)
+        : sanitizePlainText(rawVal || '', 80);
+      if (cid) allCourseIds.add(cid);
+    }
+  }
+
+  const mediaQueryBase = allFileIds.size > 0
+    ? {
+        organizationId,
+        fileId: { $in: Array.from(allFileIds) },
+        status: { $ne: 'DELETED' },
+        ...(ownerUserId ? { uploadedBy: ownerUserId } : {}),
+      }
+    : null;
+
+  const [mediaRecords, courseMap] = await Promise.all([
+    mediaQueryBase
+      ? MediaMetadata.find(mediaQueryBase).select('fileId url filePath fileName mimeType size').lean()
+      : Promise.resolve([]),
+    allCourseIds.size > 0
+      ? courseCatalogService.findCoursesByIds(Array.from(allCourseIds), organizationId)
+      : Promise.resolve(new Map()),
+  ]);
+  const mediaMap = new Map(mediaRecords.map((m) => [m.fileId, m]));
+
   for (const field of activeCustomFields) {
     if (FORBIDDEN_KEYS.has(field.fieldId)) continue;
     const rawVal = rawCustomFields ? rawCustomFields[field.fieldId] : undefined;
@@ -456,20 +495,6 @@ async function validateStudentCustomSubmission({
         ? v.allowedMimeTypes.filter((m) => SAFE_UPLOAD_MIMES.has(m))
         : Array.from(SAFE_UPLOAD_MIMES);
       const maxBytes = Math.round((v.maxFileSizeMb || 5) * 1024 * 1024);
-
-      const fileIds = filesForField.map((f) => String(f.fileId || '')).filter(Boolean);
-      const mediaQuery = {
-        organizationId,
-        fileId: { $in: fileIds },
-        status: { $ne: 'DELETED' },
-      };
-      if (ownerUserId) {
-        mediaQuery.uploadedBy = ownerUserId;
-      }
-      const mediaRecords = await MediaMetadata.find(mediaQuery)
-        .select('fileId url filePath fileName mimeType size')
-        .lean();
-      const mediaMap = new Map(mediaRecords.map((m) => [m.fileId, m]));
 
       for (const fItem of filesForField) {
         const fid = String(fItem.fileId || '').trim();
@@ -553,7 +578,7 @@ async function validateStudentCustomSubmission({
         selectedCourseId = sanitizePlainText(rawVal, 80);
       }
 
-      const catalogDoc = await courseCatalogService.findCourseById(selectedCourseId, organizationId);
+      const catalogDoc = courseMap.get(selectedCourseId) || null;
       if (!catalogDoc) {
         errors.push(`${field.label} contains an invalid or inactive course selection.`);
         continue;

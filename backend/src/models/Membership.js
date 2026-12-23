@@ -15,6 +15,7 @@ const membershipSchema = new mongoose.Schema(
         'RECEPTIONIST',
         'STAFF',
         'STUDENT',
+        'MEMBER',
       ],
       default: 'HOSTEL_ADMIN',
     },

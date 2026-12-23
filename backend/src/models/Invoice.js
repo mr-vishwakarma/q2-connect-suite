@@ -6,7 +6,6 @@ const invoiceSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
       required: true,
-      index: true,
     },
     hostelId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -15,14 +14,12 @@ const invoiceSchema = new mongoose.Schema(
     studentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Student',
-      index: true,
     },
     paymentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Payment',
       required: true,
       unique: true,
-      index: true,
     },
     subscriptionId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -105,7 +102,7 @@ const invoiceSchema = new mongoose.Schema(
 );
 
 invoiceSchema.index({ organizationId: 1, invoiceNumber: 1 }, { unique: true });
-invoiceSchema.index({ organizationId: 1, issuedAt: -1 });
-invoiceSchema.index({ studentId: 1, issuedAt: -1 });
+invoiceSchema.index({ organizationId: 1, issuedAt: -1, _id: -1 });
+invoiceSchema.index({ studentId: 1, issuedAt: -1, _id: -1 });
 
 module.exports = mongoose.model('Invoice', invoiceSchema);

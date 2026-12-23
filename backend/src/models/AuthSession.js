@@ -13,23 +13,19 @@ const authSessionSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
     sessionFamilyId: {
       type: String,
       required: true,
-      index: true,
     },
     currentTokenHash: {
       type: String,
       required: true,
       unique: true,
-      index: true,
     },
     previousTokenHash: {
       type: String,
       default: null,
-      index: true,
     },
     rotatedTokenHashes: [{ type: String }],
     absoluteExpiresAt: {
@@ -63,6 +59,9 @@ const authSessionSchema = new mongoose.Schema(
 // Compound query indexes & MongoDB TTL expiration
 authSessionSchema.index({ userId: 1, revokedAt: 1 });
 authSessionSchema.index({ sessionFamilyId: 1, revokedAt: 1 });
+authSessionSchema.index({ revokedAt: 1, absoluteExpiresAt: 1 });
+authSessionSchema.index({ previousTokenHash: 1 }, { sparse: true });
+authSessionSchema.index({ rotatedTokenHashes: 1 }, { sparse: true });
 authSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 module.exports = mongoose.model('AuthSession', authSessionSchema);

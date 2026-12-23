@@ -22,10 +22,13 @@ const auditLogSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-auditLogSchema.index({ organizationId: 1, createdAt: -1 });
+auditLogSchema.index({ organizationId: 1, createdAt: -1, _id: -1 });
 auditLogSchema.index({ organizationId: 1, timestamp: -1 });
+auditLogSchema.index({ organizationId: 1, entityType: 1, timestamp: -1 });
 auditLogSchema.index({ actorId: 1, createdAt: -1 });
+auditLogSchema.index({ action: 1, createdAt: -1 });
 auditLogSchema.index({ action: 1, entityType: 1 });
+auditLogSchema.index({ createdAt: -1 });
 auditLogSchema.index({ timestamp: -1 });
 
 module.exports = mongoose.model('AuditLog', auditLogSchema);

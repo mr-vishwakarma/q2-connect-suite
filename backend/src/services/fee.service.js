@@ -27,9 +27,13 @@ const feeService = {
     limit = 100,
     sortBy = 'roomNo',
     sortOrder = 'asc',
+    search = '',
+    status = '',
+    month = '',
   }) {
-    const skipAmount = (parseInt(page) - 1) * parseInt(limit);
-    const limitAmount = parseInt(limit);
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitAmount = Math.min(200, Math.max(1, parseInt(limit, 10) || 100));
+    const skipAmount = (pageNum - 1) * limitAmount;
 
     const studentMatch = { isActive: { $ne: false } };
     let normalizedOrgId = organizationId;
@@ -60,6 +64,33 @@ const feeService = {
       }
     }
 
+    // Authoritative branch-wide base match (before search/status page filters)
+    const branchBaseMatch = { ...studentMatch };
+
+    if (search && String(search).trim()) {
+      const safeSearch = String(search).trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const searchRx = new RegExp(safeSearch, 'i');
+      const searchClause = {
+        $or: [
+          { name: searchRx },
+          { username: searchRx },
+          { phone: searchRx },
+          { roomNo: searchRx },
+          { studentCode: searchRx },
+        ],
+      };
+      if (studentMatch.$or) {
+        studentMatch.$and = [...(studentMatch.$and || []), { $or: studentMatch.$or }, searchClause];
+        delete studentMatch.$or;
+      } else {
+        studentMatch.$and = [...(studentMatch.$and || []), searchClause];
+      }
+    }
+
+    const now = new Date();
+    const normalizedStatus = status ? String(status).toLowerCase().trim() : '';
+    const cleanMonth = month ? String(month).trim() : '';
+
     const sortDirection = String(sortOrder).toLowerCase() === 'desc' ? -1 : 1;
     const sortStage = {};
     if (sortBy === 'name') {
@@ -73,6 +104,55 @@ const feeService = {
       sortStage.name = 1;
     }
     sortStage._id = 1;
+
+    // Optional server-side fee status filter stages
+    const feeFilterStages = [];
+    if (normalizedStatus && normalizedStatus !== 'all') {
+      const feeLookupMatch = cleanMonth
+        ? [{ $eq: ['$studentId', '$$sid'] }, { $eq: ['$month', cleanMonth] }]
+        : [{ $eq: ['$studentId', '$$sid'] }];
+      feeFilterStages.push({
+        $lookup: {
+          from: 'fees',
+          let: { sid: '$_id' },
+          pipeline: [
+            { $match: { $expr: { $and: feeLookupMatch } } },
+            { $project: { status: 1, dueDate: 1, amount: 1, lateFee: 1, discount: 1, paidAmount: 1 } },
+          ],
+          as: '_feeFilterDocs',
+        },
+      });
+      if (normalizedStatus === 'paid') {
+        feeFilterStages.push({
+          $match: {
+            _feeFilterDocs: { $ne: [] },
+            '_feeFilterDocs.status': { $nin: ['unpaid', 'partial'] },
+          },
+        });
+      } else if (normalizedStatus === 'overdue') {
+        feeFilterStages.push({
+          $match: {
+            _feeFilterDocs: {
+              $elemMatch: { status: { $in: ['unpaid', 'partial'] }, dueDate: { $lt: now } },
+            },
+          },
+        });
+      } else if (normalizedStatus === 'unpaid' || normalizedStatus === 'pending') {
+        feeFilterStages.push({
+          $match: {
+            $or: [
+              { _feeFilterDocs: { $size: 0 } },
+              { '_feeFilterDocs.status': { $in: ['unpaid', 'partial'] } },
+            ],
+          },
+        });
+      } else if (normalizedStatus === 'partial') {
+        feeFilterStages.push({
+          $match: { '_feeFilterDocs.status': 'partial' },
+        });
+      }
+      feeFilterStages.push({ $project: { _feeFilterDocs: 0 } });
+    }
 
     const pipeline = [
       { $match: studentMatch },
@@ -92,6 +172,7 @@ const feeService = {
           'user.isActive': { $ne: false },
         },
       },
+      ...feeFilterStages,
       { $sort: sortStage },
       {
         $facet: {
@@ -101,16 +182,173 @@ const feeService = {
       },
     ];
 
-    const result = await Student.aggregate(pipeline).collation({ locale: 'en', numericOrdering: true });
+    // Branch-wide authoritative summary across ALL active residents (never limited to page slice)
+    const summaryPipeline = [
+      { $match: branchBaseMatch },
+      {
+        $lookup: {
+          from: 'users',
+          localField: 'userId',
+          foreignField: '_id',
+          pipeline: [{ $project: { role: 1, admin: 1, isActive: 1 } }],
+          as: 'user',
+        },
+      },
+      { $unwind: { path: '$user', preserveNullAndEmptyArrays: false } },
+      {
+        $match: {
+          'user.role': { $ne: 'admin' },
+          'user.admin': { $ne: true },
+          'user.isActive': { $ne: false },
+        },
+      },
+      {
+        $lookup: {
+          from: 'fees',
+          let: { sid: '$_id' },
+          pipeline: [
+            {
+              $match: {
+                $expr: {
+                  $and: cleanMonth
+                    ? [{ $eq: ['$studentId', '$$sid'] }, { $eq: ['$month', cleanMonth] }]
+                    : [{ $eq: ['$studentId', '$$sid'] }],
+                },
+              },
+            },
+            {
+              $project: {
+                netExpected: {
+                  $max: [
+                    0,
+                    {
+                      $subtract: [
+                        { $add: [{ $ifNull: ['$amount', 0] }, { $ifNull: ['$lateFee', 0] }] },
+                        { $ifNull: ['$discount', 0] },
+                      ],
+                    },
+                  ],
+                },
+                paidAmount: { $ifNull: ['$paidAmount', 0] },
+                status: 1,
+                dueDate: 1,
+              },
+            },
+            {
+              $project: {
+                netExpected: 1,
+                paidAmount: 1,
+                pending: {
+                  $cond: [
+                    { $eq: ['$status', 'paid'] },
+                    0,
+                    { $max: [0, { $subtract: ['$netExpected', '$paidAmount'] }] },
+                  ],
+                },
+                isOverdue: {
+                  $and: [
+                    { $ne: ['$status', 'paid'] },
+                    { $ne: ['$dueDate', null] },
+                    { $lt: ['$dueDate', now] },
+                  ],
+                },
+              },
+            },
+          ],
+          as: 'feeDocs',
+        },
+      },
+      {
+        $project: {
+          studentFee: { $ifNull: ['$fees', 0] },
+          hasFees: { $gt: [{ $size: '$feeDocs' }, 0] },
+          expected: { $sum: '$feeDocs.netExpected' },
+          collected: { $sum: '$feeDocs.paidAmount' },
+          pending: { $sum: '$feeDocs.pending' },
+          overdue: {
+            $sum: {
+              $map: {
+                input: '$feeDocs',
+                as: 'fd',
+                in: { $cond: ['$$fd.isOverdue', '$$fd.pending', 0] },
+              },
+            },
+          },
+          upcoming: {
+            $sum: {
+              $map: {
+                input: '$feeDocs',
+                as: 'fd',
+                in: { $cond: ['$$fd.isOverdue', 0, '$$fd.pending'] },
+              },
+            },
+          },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalStudents: { $sum: 1 },
+          totalExpected: {
+            $sum: { $cond: ['$hasFees', '$expected', '$studentFee'] },
+          },
+          totalCollected: { $sum: '$collected' },
+          totalPending: {
+            $sum: { $cond: ['$hasFees', '$pending', '$studentFee'] },
+          },
+          overdueAmount: { $sum: '$overdue' },
+          upcomingAmount: {
+            $sum: { $cond: ['$hasFees', '$upcoming', '$studentFee'] },
+          },
+        },
+      },
+    ];
+
+    const [result, summaryResult] = await Promise.all([
+      Student.aggregate(pipeline).collation({ locale: 'en', numericOrdering: true }),
+      Student.aggregate(summaryPipeline),
+    ]);
+
     const total = result[0]?.metadata[0] ? result[0].metadata[0].total : 0;
     const paginatedStudents = result[0]?.data || [];
+
+    const rawSummary = summaryResult[0] || {};
+    const totalExpected = Number(rawSummary.totalExpected || 0);
+    const totalCollected = Number(rawSummary.totalCollected || 0);
+    const totalPending = Number(rawSummary.totalPending || 0);
+    const summary = {
+      totalStudents: Number(rawSummary.totalStudents || 0),
+      totalExpected,
+      totalCollected,
+      totalPending,
+      overdueAmount: Number(rawSummary.overdueAmount || 0),
+      upcomingAmount: Number(rawSummary.upcomingAmount || 0),
+      collectionRate:
+        totalExpected > 0
+          ? Math.min(100, Math.round((totalCollected / totalExpected) * 1000) / 10)
+          : 0,
+    };
 
     const studentIds = paginatedStudents.map((s) => s._id);
 
     const [fees, payments, deposits, hostelSettings] = await Promise.all([
-      Fee.find({ studentId: { $in: studentIds } }).select('-createdAt -updatedAt -__v').sort({ createdAt: -1 }).lean(),
-      FeePayment.find({ studentId: { $in: studentIds } }).select('-createdAt -updatedAt -__v').sort({ paymentDate: -1 }).lean(),
-      SecurityDeposit.find({ studentId: { $in: studentIds } }).select('-createdAt -updatedAt -__v').lean(),
+      studentIds.length
+        ? Fee.find({ studentId: { $in: studentIds }, ...(cleanMonth ? { month: cleanMonth } : {}) })
+            .select('-createdAt -updatedAt -__v')
+            .sort({ createdAt: -1 })
+            .lean()
+        : Promise.resolve([]),
+      studentIds.length
+        ? FeePayment.find({ studentId: { $in: studentIds } })
+            .select('-createdAt -updatedAt -__v')
+            .sort({ paymentDate: -1 })
+            .lean()
+        : Promise.resolve([]),
+      studentIds.length
+        ? SecurityDeposit.find({ studentId: { $in: studentIds } })
+            .select('-createdAt -updatedAt -__v')
+            .lean()
+        : Promise.resolve([]),
       organizationId ? Settings.find({ organizationId }).lean() : Settings.find({}).lean(),
     ]);
 
@@ -193,8 +431,9 @@ const feeService = {
       fees: mappedFees,
       payments: mappedPayments,
       deposits: mappedDeposits,
+      summary,
       total,
-      page: parseInt(page),
+      page: pageNum,
       totalPages: Math.ceil(total / limitAmount),
       limit: limitAmount,
     };
@@ -242,26 +481,53 @@ const feeService = {
     const targetHostelId = student.hostelId || hostelId;
     const effectiveOrgId = student.organizationId || organizationId || null;
 
-    // Load hostel configuration & settings
-    let hostelDoc = null;
-    if (isValidObjectIdHex(targetHostelId)) {
-      hostelDoc = await Hostel.findById(targetHostelId).lean();
-    }
-    if (!hostelDoc && effectiveOrgId) {
+    // Load hostel configuration, settings, existing fees, and deposits in parallel
+    const hostelLookupPromise = isValidObjectIdHex(targetHostelId)
+      ? Hostel.findById(targetHostelId).lean()
+      : effectiveOrgId
+      ? Hostel.findOne({ organizationId: effectiveOrgId, code: targetHostel }).lean()
+      : Promise.resolve(null);
+
+    const settingsLookupPromise = effectiveOrgId
+      ? Settings.findOne({
+          organizationId: effectiveOrgId,
+          $or: [
+            { hostel: targetHostel },
+            ...(isValidObjectIdHex(targetHostelId) ? [{ hostelId: targetHostelId }] : []),
+          ],
+        }).lean()
+      : Settings.findOne({ hostel: targetHostel }).lean();
+
+    const feesLookupPromise = Fee.find({
+      studentId: student._id,
+      ...(organizationId ? { organizationId } : {}),
+    })
+      .sort({ createdAt: 1, dueDate: 1 })
+      .lean();
+
+    const depositsLookupPromise = SecurityDeposit.find({
+      studentId: student._id,
+      ...(organizationId ? { organizationId } : {}),
+    }).lean();
+
+    const [initialHostelDoc, initialSettings, allStudentFees, depositRecords] = await Promise.all([
+      hostelLookupPromise,
+      settingsLookupPromise,
+      feesLookupPromise,
+      depositsLookupPromise,
+    ]);
+
+    let hostelDoc = initialHostelDoc;
+    if (!hostelDoc && isValidObjectIdHex(targetHostelId) && effectiveOrgId) {
       hostelDoc = await Hostel.findOne({ organizationId: effectiveOrgId, code: targetHostel }).lean();
     }
 
-    let settings = null;
-    if (effectiveOrgId) {
+    let settings = initialSettings;
+    if (!settings && effectiveOrgId && hostelDoc?._id && !isValidObjectIdHex(targetHostelId)) {
       settings = await Settings.findOne({
         organizationId: effectiveOrgId,
-        $or: [
-          { hostel: targetHostel },
-          ...(hostelDoc?._id ? [{ hostelId: hostelDoc._id }] : []),
-        ],
+        hostelId: hostelDoc._id,
       }).lean();
-    } else {
-      settings = await Settings.findOne({ hostel: targetHostel }).lean();
     }
 
     const lateFeePerDay = Number(settings?.lateFeePerDay ?? hostelDoc?.settings?.lateFeePerDay ?? 20);
@@ -269,14 +535,6 @@ const feeService = {
 
     // Canonical joining date anchor
     const joiningDate = student.startDate || student.createdAt || new Date();
-
-    // Fetch all existing fee records for this student sorted chronologically
-    const allStudentFees = await Fee.find({
-      studentId: student._id,
-      ...(organizationId ? { organizationId } : {}),
-    })
-      .sort({ createdAt: 1, dueDate: 1 })
-      .lean();
 
     // Resolve which fee / cycle is being calculated
     let fee = null;
@@ -380,12 +638,7 @@ const feeService = {
       feeStatus = isOverdue ? 'overdue' : (paidAmount > 0 ? 'partial' : 'unpaid');
     }
 
-    // Security Deposit: STRICT ONE-TIME CHARGE (Phase 4)
-    const depositRecords = await SecurityDeposit.find({
-      studentId: student._id,
-      ...(organizationId ? { organizationId } : {}),
-    }).lean();
-
+    // Security Deposit: STRICT ONE-TIME CHARGE (Phase 4) (pre-fetched in parallel above)
     let requiredDeposit = Number(student.securityDeposit || 0);
     if (!requiredDeposit && depositRecords.length > 0) {
       requiredDeposit = depositRecords.reduce((max, d) => Math.max(max, Number(d.amount || 0)), 0);
