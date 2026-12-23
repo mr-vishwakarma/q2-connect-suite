@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useHostel } from '@/contexts/HostelContext';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -49,6 +50,11 @@ export function CompleteRegistrationDialog({
   onSuccess,
 }: CompleteRegistrationDialogProps) {
   const navigate = useNavigate();
+  const { branches, selectedHostel } = useHostel();
+  const defaultHostelCode = useMemo(() => {
+    if (selectedHostel && (selectedHostel as string) !== 'All') return selectedHostel;
+    return branches[0]?.code || '';
+  }, [selectedHostel, branches]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -60,11 +66,21 @@ export function CompleteRegistrationDialog({
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [parentPhone, setParentPhone] = useState('');
-  const [hostel, setHostel] = useState('Q2');
+  const [hostel, setHostel] = useState(defaultHostelCode);
   const [selectedRoomNumber, setSelectedRoomNumber] = useState('');
   const [fees, setFees] = useState('');
   const [startDate, setStartDate] = useState<Date | undefined>(new Date());
   const [initialFeePaid, setInitialFeePaid] = useState(false);
+
+  const branchOptions = useMemo(() => {
+    const items = (branches || [])
+      .filter((b) => Boolean(b.code))
+      .map((b) => ({ code: b.code, label: b.name ? `${b.name} (${b.code})` : b.code }));
+    if (applicant?.hostel && !items.some((i) => i.code === applicant.hostel)) {
+      items.unshift({ code: applicant.hostel, label: applicant.hostel });
+    }
+    return items;
+  }, [branches, applicant?.hostel]);
 
   // Sync applicant details when applicant changes
   useEffect(() => {
@@ -77,13 +93,13 @@ export function CompleteRegistrationDialog({
       setPassword(userEmail);
       setPhone(applicant.phone || '');
       setParentPhone('');
-      setHostel(applicant.hostel || 'Q2');
+      setHostel(applicant.hostel || defaultHostelCode);
       setSelectedRoomNumber('');
       setFees('');
       setStartDate(new Date());
       setInitialFeePaid(false);
     }
-  }, [applicant]);
+  }, [applicant, defaultHostelCode]);
 
   // Fetch rooms whenever selected hostel changes
   useEffect(() => {
@@ -324,9 +340,17 @@ export function CompleteRegistrationDialog({
                   <SelectValue placeholder="Select hostel" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Q2">Q2 (Main)</SelectItem>
-                  <SelectItem value="Q2.0">Q2.0</SelectItem>
-                  <SelectItem value="Q2.1">Q2.1</SelectItem>
+                  {branchOptions.length === 0 ? (
+                    <SelectItem value="none" disabled>
+                      No branches configured
+                    </SelectItem>
+                  ) : (
+                    branchOptions.map((b) => (
+                      <SelectItem key={b.code} value={b.code}>
+                        {b.label}
+                      </SelectItem>
+                    ))
+                  )}
                 </SelectContent>
               </Select>
             </div>

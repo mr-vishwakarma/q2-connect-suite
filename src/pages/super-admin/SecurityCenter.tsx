@@ -1,46 +1,68 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import {
   ShieldAlert,
   Lock,
   Unlock,
   AlertTriangle,
   ShieldCheck,
-  Users,
   RefreshCw,
-  Clock,
   Globe,
   Key,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { StatCardsSkeleton } from '@/components/ui/dashboard-skeleton';
+import { Skeleton } from '@/components/ui/skeleton';
+import { api } from '@/lib/api';
 import { superAdminService } from '@/services/api/superAdmin.service';
 import { SecurityOverview } from '@/types';
 import { toast } from 'react-toastify';
 import { getErrorMessage } from '@/utils/errorHandling';
 
+function isAbortError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const err = error as { name?: string; code?: string };
+  return err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED';
+}
+
 export default function SecurityCenter() {
   const [data, setData] = useState<SecurityOverview | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchSecurityOverview();
-  }, []);
-
-  const fetchSecurityOverview = async () => {
+  const fetchSecurityOverview = useCallback(async (signal?: AbortSignal) => {
     try {
       setIsLoading(true);
-      const res = await superAdminService.getSecurityOverview();
-      if (res.success && res.data) {
-        setData(res.data);
+      setLoadError(null);
+      const res = await api.get<{ success: boolean; data: SecurityOverview }>(
+        '/super-admin/security/overview',
+        { signal }
+      );
+      if (signal?.aborted) return;
+      if (res.data?.success && res.data.data) {
+        setData(res.data.data);
+      } else {
+        setLoadError('Unable to load security overview right now.');
       }
     } catch (error) {
+      if (isAbortError(error) || signal?.aborted) return;
       console.error('Failed to load security overview:', error);
-      toast.error('Failed to load security data');
+      const message = getErrorMessage(error, 'Failed to load security data');
+      setLoadError(message);
+      toast.error(message);
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) {
+        setIsLoading(false);
+      }
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchSecurityOverview(controller.signal);
+    return () => controller.abort();
+  }, [fetchSecurityOverview]);
 
   const handleUnlockUser = async (userId: string, userName: string) => {
     try {
@@ -64,12 +86,64 @@ export default function SecurityCenter() {
           <h1 className="text-xl sm:text-2xl font-bold text-foreground">Security Command Center</h1>
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">Monitor platform security anomalies, brute-force lockouts, and administrative audit trails.</p>
         </div>
-        <Button onClick={fetchSecurityOverview} variant="outline" size="sm" className="w-full sm:w-auto min-h-[42px] sm:min-h-0 shrink-0">
+        <Button onClick={() => fetchSecurityOverview()} disabled={isLoading} variant="outline" size="sm" className="w-full sm:w-auto min-h-[42px] sm:min-h-0 shrink-0">
           <RefreshCw className={`w-4 h-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
           Scan &amp; Refresh
         </Button>
       </div>
 
+      {loadError && data && (
+        <div className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-destructive">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => fetchSecurityOverview()} className="self-start sm:self-auto h-8 text-xs">
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {isLoading && !data ? (
+        <div className="space-y-6">
+          <StatCardsSkeleton count={4} />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card className="bg-card border-border">
+              <CardHeader>
+                <Skeleton className="h-5 w-56" />
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <Skeleton key={i} className="h-16 rounded-lg" />
+                ))}
+              </CardContent>
+            </Card>
+            <Card className="bg-card border-border">
+              <CardHeader>
+                <Skeleton className="h-5 w-56" />
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <Skeleton key={i} className="h-14 rounded-lg" />
+                ))}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      ) : loadError && !data ? (
+        <Card className="bg-card border-destructive/30">
+          <CardContent className="p-8 sm:p-10 text-center space-y-3">
+            <AlertTriangle className="w-8 h-8 text-destructive mx-auto" />
+            <h2 className="text-base font-semibold text-foreground">Unable to load security overview</h2>
+            <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">{loadError}</p>
+            <Button onClick={() => fetchSecurityOverview()} size="sm" variant="outline">
+              <RefreshCw className="w-4 h-4 mr-2" />
+              Retry Scan
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <>
       {/* Security KPIs */}
       <div className="grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <Card className="bg-card/50 border-border/60">
@@ -236,6 +310,8 @@ export default function SecurityCenter() {
           </CardContent>
         </Card>
       </div>
+        </>
+      )}
     </div>
   );
 }

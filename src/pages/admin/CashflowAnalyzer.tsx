@@ -1,25 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
+import { useCallback, useEffect, useState, useRef, useMemo } from 'react';
+import axios from 'axios';
 import {
   TrendingUp,
-  TrendingDown,
   DollarSign,
-  Receipt,
   PieChart,
-  Calendar,
   Download,
   ArrowUpRight,
   ArrowDownRight,
   Percent,
   CheckCircle2,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { StatCardsSkeleton, TableSkeleton } from '@/components/ui/dashboard-skeleton';
 import { useHostel } from '@/contexts/HostelContext';
-import { expenseService } from '@/services/api/expense.service';
-import { feeService } from '@/services/api/fee.service';
+import { api } from '@/lib/api';
 import { Expense, Fee, Payment } from '@/types';
 import { format } from 'date-fns';
 
@@ -30,39 +27,57 @@ export default function CashflowAnalyzer() {
   const [pendingRent, setPendingRent] = useState(0);
   const [selectedMonth, setSelectedMonth] = useState(format(new Date(), 'yyyy-MM'));
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const fetchCashflowData = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       setIsLoading(true);
-      const [expRes, feeDashRes] = await Promise.all([
-        expenseService.getExpenses({ hostel: selectedHostel, month: selectedMonth }),
-        feeService.getFeeDashboard({ hostel: selectedHostel }),
+      setLoadError(null);
+      const [expResponse, feeDashResponse] = await Promise.all([
+        api.get('/expenses', {
+          params: { hostel: selectedHostel, month: selectedMonth, limit: 100 },
+          signal: controller.signal,
+        }),
+        api.get('/fees/dashboard', {
+          params: { hostel: selectedHostel },
+          signal: controller.signal,
+        }),
       ]);
 
-      if (expRes.success && expRes.data) {
+      if (controller.signal.aborted) return;
+
+      const expRes = expResponse.data;
+      if (expRes?.success && expRes.data) {
         setExpenses(expRes.data);
       } else {
         setExpenses([]);
       }
 
-      if (feeDashRes.success && feeDashRes.data) {
+      const feeDashRes = feeDashResponse.data;
+      if (feeDashRes?.success && feeDashRes.data) {
         const selectedYearMonth = selectedMonth; // e.g. "2026-09"
         const allPayments: Array<Payment & { paymentDate?: string }> = feeDashRes.data.payments || [];
         const monthFilteredPayments = allPayments.filter((p) => {
-          if (!p.paymentDate) return true;
+          if (!p.paymentDate) return false;
           try {
             return format(new Date(p.paymentDate), 'yyyy-MM') === selectedYearMonth;
           } catch {
-            return true;
+            return false;
           }
         });
 
-        // Use filtered payments if any match, or all payments if monthly filter isn't recorded
-        const activePayments = monthFilteredPayments.length > 0 ? monthFilteredPayments : allPayments;
-        const totalPaid = activePayments.reduce((sum: number, p) => sum + (p.amount || 0), 0);
-        const totalFeeDues = (feeDashRes.data.fees || [])
-          .filter((f: Fee) => f.status !== 'paid')
-          .reduce((sum: number, f: Fee) => sum + (f.amount || 0), 0);
+        const totalPaid = monthFilteredPayments.reduce((sum: number, p) => sum + (p.amount || 0), 0);
+        const serverPending = feeDashRes.data.summary?.totalPending;
+        const totalFeeDues = typeof serverPending === 'number'
+          ? serverPending
+          : (feeDashRes.data.fees || [])
+              .filter((f: Fee) => f.status !== 'paid')
+              .reduce((sum: number, f: Fee) => sum + (f.amount || 0), 0);
 
         setTotalCollectedRent(totalPaid);
         setPendingRent(totalFeeDues);
@@ -71,28 +86,41 @@ export default function CashflowAnalyzer() {
         setPendingRent(0);
       }
     } catch (error) {
+      if (axios.isCancel(error) || controller.signal.aborted) return;
       console.error('Failed to load cashflow data:', error);
+      setLoadError('Failed to load cashflow analysis. Please try again.');
       setTotalCollectedRent(0);
       setPendingRent(0);
       setExpenses([]);
     } finally {
-      setIsLoading(false);
+      if (!controller.signal.aborted) {
+        setIsLoading(false);
+      }
     }
   }, [selectedHostel, selectedMonth]);
 
   useEffect(() => {
     fetchCashflowData();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [fetchCashflowData]);
 
-  const totalExpense = expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
-  const netOperatingProfit = totalCollectedRent - totalExpense;
-  const profitMarginPercent = totalCollectedRent > 0 ? ((netOperatingProfit / totalCollectedRent) * 100).toFixed(1) : '0';
-
-  // Group by category
-  const categoryTotals: Record<string, number> = {};
-  expenses.forEach((e) => {
-    categoryTotals[e.category] = (categoryTotals[e.category] || 0) + (e.amount || 0);
-  });
+  const { totalExpense, netOperatingProfit, profitMarginPercent, categoryTotals } = useMemo(() => {
+    const expTotal = expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
+    const netProfit = totalCollectedRent - expTotal;
+    const margin = totalCollectedRent > 0 ? ((netProfit / totalCollectedRent) * 100).toFixed(1) : '0';
+    const categories: Record<string, number> = {};
+    expenses.forEach((e) => {
+      categories[e.category] = (categories[e.category] || 0) + (e.amount || 0);
+    });
+    return {
+      totalExpense: expTotal,
+      netOperatingProfit: netProfit,
+      profitMarginPercent: margin,
+      categoryTotals: categories,
+    };
+  }, [expenses, totalCollectedRent]);
 
   const exportCashflowAudit = () => {
     const csvContent = [
@@ -142,6 +170,32 @@ export default function CashflowAnalyzer() {
         </div>
       </div>
 
+      {/* Error Banner */}
+      {loadError && (
+        <Card className="border-destructive/30 bg-destructive/5">
+          <CardContent className="p-4 flex items-center justify-between gap-3 text-xs text-destructive">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{loadError}</span>
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={fetchCashflowData} className="h-7 px-2.5 text-xs shrink-0 gap-1">
+              <RefreshCw className="w-3 h-3" />
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {isLoading ? (
+        <div className="space-y-6">
+          <StatCardsSkeleton count={4} />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <TableSkeleton rows={4} />
+            <TableSkeleton rows={4} />
+          </div>
+        </div>
+      ) : (
+      <>
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Inflow */}
@@ -206,8 +260,15 @@ export default function CashflowAnalyzer() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-black text-purple-400">{profitMarginPercent}%</div>
-            <p className="text-[11px] text-emerald-400 mt-1 flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3" /> Healthy Margin
+            <p className={`text-[11px] mt-1 flex items-center gap-1 ${netOperatingProfit > 0 ? 'text-emerald-400' : netOperatingProfit < 0 ? 'text-rose-400' : 'text-muted-foreground'}`}>
+              <CheckCircle2 className="w-3 h-3" />
+              {totalCollectedRent === 0 && totalExpense === 0
+                ? 'No transactions this month'
+                : netOperatingProfit > 0
+                  ? 'Healthy Margin'
+                  : netOperatingProfit < 0
+                    ? 'Operating Deficit'
+                    : 'Break-even'}
             </p>
           </CardContent>
         </Card>
@@ -287,6 +348,8 @@ export default function CashflowAnalyzer() {
           </CardContent>
         </Card>
       </div>
+      </>
+      )}
     </div>
   );
 }

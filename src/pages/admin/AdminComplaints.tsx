@@ -1,5 +1,6 @@
 import { InlineSkeletonList } from '@/components/ui/dashboard-skeleton';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
+import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useHostel } from '@/contexts/HostelContext';
@@ -9,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'react-toastify';
 import { motion } from 'framer-motion';
-import { MessageSquare, CheckCircle, Clock, XCircle } from 'lucide-react';
+import { MessageSquare, CheckCircle, Clock, XCircle, AlertCircle, RefreshCw } from 'lucide-react';
 import {
   Pagination,
   PaginationContent,
@@ -45,9 +46,15 @@ export default function AdminComplaints() {
   const navigate = useNavigate();
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalComplaints, setTotalComplaints] = useState(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedHostel]);
 
   useEffect(() => {
     if (!loading && (!user || !hasStaffAccess)) {
@@ -56,14 +63,23 @@ export default function AdminComplaints() {
   }, [user, hasStaffAccess, loading, navigate]);
 
   const fetchComplaints = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
+      setIsLoading(true);
+      setLoadError(null);
       const response = await api.get('/complaints', {
         params: {
           hostel: selectedHostel,
           page: currentPage,
           limit: 20,
         },
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
+
       if (response.data?.success) {
         const mapped = (response.data.data || []).map((c: ComplaintApiRecord) => ({
           id: c._id,
@@ -79,10 +95,14 @@ export default function AdminComplaints() {
         setTotalComplaints(response.data.total || 0);
       }
     } catch (error) {
+      if (axios.isCancel(error) || controller.signal.aborted) return;
       console.error('Error fetching complaints:', error);
+      setLoadError('Failed to fetch complaints. Please try again.');
       toast.error('Failed to fetch complaints');
     } finally {
-      setIsLoading(false);
+      if (!controller.signal.aborted) {
+        setIsLoading(false);
+      }
     }
   }, [selectedHostel, currentPage]);
 
@@ -90,6 +110,9 @@ export default function AdminComplaints() {
     if (user && hasStaffAccess) {
       fetchComplaints();
     }
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [user, hasStaffAccess, fetchComplaints]);
 
   const updateStatus = async (id: string, status: string) => {
@@ -127,6 +150,21 @@ export default function AdminComplaints() {
       <div className="py-8">
         <InlineSkeletonList rows={5} />
       </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <Card className="border-destructive/30 bg-destructive/5">
+        <CardContent className="py-12 flex flex-col items-center justify-center gap-3 text-center">
+          <AlertCircle className="w-10 h-10 text-destructive" />
+          <p className="text-sm text-destructive">{loadError}</p>
+          <Button type="button" variant="outline" size="sm" onClick={fetchComplaints} className="gap-1.5">
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </Button>
+        </CardContent>
+      </Card>
     );
   }
 

@@ -1,4 +1,5 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import axios from 'axios';
 import {
   UserCheck,
   UserX,
@@ -7,6 +8,8 @@ import {
   CheckCircle,
   XCircle,
   Clock,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -21,6 +24,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useHostel } from '@/contexts/HostelContext';
+import { useDebounce } from '@/hooks/useDebounce';
 import { studentService } from '@/services/api';
 import { StudentApiRecord } from '@/types';
 import { api } from '@/lib/api';
@@ -52,17 +56,30 @@ export default function AttendanceManagement() {
   const [students, setStudents] = useState<StudentApiRecord[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<Record<string, 'present' | 'absent' | 'mess_off'>>({});
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearch = useDebounce(searchQuery, 300);
   const [filterStatus, setFilterStatus] = useState<'all' | 'present' | 'absent' | 'mess_off'>('all');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const loadAttendanceData = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
       setIsLoading(true);
+      setLoadError(null);
       const hostelParam = (selectedHostel as string) !== 'All' ? selectedHostel : undefined;
       const [studentsRes, attRes] = await Promise.all([
-        studentService.getStudents({ hostel: hostelParam }),
-        api.get('/attendance', { params: { hostel: hostelParam, date: selectedDate } }),
+        studentService.getStudents({ hostel: hostelParam }, { signal: controller.signal }),
+        api.get('/attendance', {
+          params: { hostel: hostelParam, date: selectedDate },
+          signal: controller.signal,
+        }),
       ]);
+
+      if (controller.signal.aborted) return;
 
       if (studentsRes.success && Array.isArray(studentsRes.data)) {
         setStudents(studentsRes.data);
@@ -77,14 +94,21 @@ export default function AttendanceManagement() {
       }
       setAttendanceRecords(map);
     } catch (error) {
+      if (axios.isCancel(error) || controller.signal.aborted) return;
       console.error('Failed to load attendance:', error);
+      setLoadError('Failed to load attendance records. Please try again.');
     } finally {
-      setIsLoading(false);
+      if (!controller.signal.aborted) {
+        setIsLoading(false);
+      }
     }
   }, [selectedHostel, selectedDate]);
 
   useEffect(() => {
     loadAttendanceData();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [loadAttendanceData]);
 
   const handleMarkAttendance = async (
@@ -115,19 +139,25 @@ export default function AttendanceManagement() {
   };
 
   const handleMarkAllPresent = async () => {
-    const promises = students.map((s) => {
-      const uId = getStudentUserId(s);
-      return api.post('/attendance', {
-        userId: uId,
-        studentId: s._id,
-        hostel: s.hostel || fallbackHostelCode,
-        date: selectedDate,
-        status: 'present',
-      });
-    });
+    if (students.length === 0) {
+      toast.info('No residents to mark present.');
+      return;
+    }
+
+    const records = students.map((s) => ({
+      userId: getStudentUserId(s),
+      studentId: s._id,
+      hostel: s.hostel || fallbackHostelCode,
+      date: selectedDate,
+      status: 'present' as const,
+    }));
 
     try {
-      await Promise.all(promises);
+      await api.post('/attendance/bulk', {
+        date: selectedDate,
+        hostel: fallbackHostelCode || undefined,
+        records,
+      });
       toast.success('All residents marked Present for today!');
       loadAttendanceData();
     } catch {
@@ -185,7 +215,7 @@ export default function AttendanceManagement() {
   }, [students, attendanceRecords]);
 
   const filteredStudents = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
+    const query = debouncedSearch.trim().toLowerCase();
     return students.filter((s) => {
       const uId = getStudentUserId(s);
       const currentStatus = attendanceRecords[uId] || 'unmarked';
@@ -200,7 +230,7 @@ export default function AttendanceManagement() {
       if (filterStatus === 'mess_off') return currentStatus === 'mess_off';
       return true;
     });
-  }, [students, attendanceRecords, searchQuery, filterStatus]);
+  }, [students, attendanceRecords, debouncedSearch, filterStatus]);
 
   return (
     <div className="space-y-6">
@@ -322,6 +352,22 @@ export default function AttendanceManagement() {
           </Button>
         </div>
       </div>
+
+      {/* Error Banner */}
+      {loadError && (
+        <Card className="border-destructive/30 bg-destructive/5">
+          <CardContent className="p-4 flex items-center justify-between gap-3 text-xs text-destructive">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{loadError}</span>
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={loadAttendanceData} className="h-7 px-2.5 text-xs shrink-0 gap-1">
+              <RefreshCw className="w-3 h-3" />
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Attendance Roll Call Table */}
       <Card className="border-border/60 overflow-hidden">

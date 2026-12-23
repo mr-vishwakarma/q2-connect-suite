@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Building2,
@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -36,9 +37,18 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { OnboardTenantModal } from '@/components/super-admin/OnboardTenantModal';
+import { api } from '@/lib/api';
+import { useDebounce } from '@/hooks/useDebounce';
 import { superAdminService } from '@/services/api/superAdmin.service';
-import { Organization } from '@/types';
+import { Organization, PaginationMeta } from '@/types';
+import { getErrorMessage } from '@/utils/errorHandling';
 import { toast } from 'react-toastify';
+
+function isAbortError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const err = error as { name?: string; code?: string };
+  return err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED';
+}
 
 interface PopulatedOrgSubscription {
   status?: string;
@@ -69,8 +79,9 @@ interface OrganizationListItem extends Omit<Organization, 'subscriptionId'> {
 export default function OrganizationList() {
   const [organizations, setOrganizations] = useState<OrganizationListItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 300);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [page, setPage] = useState(1);
   const [limit] = useState(15);
@@ -81,15 +92,8 @@ export default function OrganizationList() {
   const [suspendTargetOrg, setSuspendTargetOrg] = useState<OrganizationListItem | null>(null);
   const [isSuspendingAction, setIsSuspendingAction] = useState(false);
 
-  // Debounce search input by 300ms
-  const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const handleSearchChange = (val: string) => {
     setSearchTerm(val);
-    if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
-    searchTimeoutRef.current = setTimeout(() => {
-      setDebouncedSearch(val);
-      setPage(1); // Reset to page 1 on new search
-    }, 300);
   };
 
   const handleStatusChange = (val: string) => {
@@ -97,25 +101,37 @@ export default function OrganizationList() {
     setPage(1); // Reset to page 1 on new filter
   };
 
-  const fetchOrganizations = useCallback(async () => {
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch]);
+
+  const fetchOrganizations = useCallback(async (signal?: AbortSignal) => {
     try {
       setIsLoading(true);
-      const res = await superAdminService.getOrganizations({
-        search: debouncedSearch.trim() || undefined,
-        status: statusFilter !== 'ALL' ? statusFilter : undefined,
-        page,
-        limit,
+      setLoadError(null);
+      const res = await api.get<{
+        success: boolean;
+        data: { organizations: OrganizationListItem[]; pagination?: PaginationMeta } | OrganizationListItem[];
+      }>('/super-admin/organizations', {
+        params: {
+          search: debouncedSearch.trim() || undefined,
+          status: statusFilter !== 'ALL' ? statusFilter : undefined,
+          page,
+          limit,
+        },
+        signal,
       });
+      if (signal?.aborted) return;
 
-      if (res.success && res.data) {
-        if (Array.isArray(res.data)) {
+      if (res.data?.success && res.data.data) {
+        if (Array.isArray(res.data.data)) {
           // Backward compatibility fallback
-          setOrganizations(res.data);
-          setTotalCount(res.data.length);
-          setTotalPages(Math.ceil(res.data.length / limit) || 1);
-        } else if ('organizations' in res.data && res.data.organizations) {
-          const orgData = res.data.organizations;
-          const pagination = res.data.pagination;
+          setOrganizations(res.data.data);
+          setTotalCount(res.data.data.length);
+          setTotalPages(Math.ceil(res.data.data.length / limit) || 1);
+        } else if ('organizations' in res.data.data && res.data.data.organizations) {
+          const orgData = res.data.data.organizations;
+          const pagination = res.data.data.pagination;
           setOrganizations(orgData);
           if (pagination) {
             setTotalCount(pagination.total || 0);
@@ -124,15 +140,22 @@ export default function OrganizationList() {
         }
       }
     } catch (error) {
+      if (isAbortError(error) || signal?.aborted) return;
       console.error('Failed to fetch organizations:', error);
-      toast.error('Failed to load organizations');
+      const message = getErrorMessage(error, 'Failed to load organizations');
+      setLoadError(message);
+      toast.error(message);
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) {
+        setIsLoading(false);
+      }
     }
   }, [debouncedSearch, statusFilter, page, limit]);
 
   useEffect(() => {
-    fetchOrganizations();
+    const controller = new AbortController();
+    void fetchOrganizations(controller.signal);
+    return () => controller.abort();
   }, [fetchOrganizations]);
 
   const handleConfirmSuspendToggle = async () => {
@@ -209,6 +232,15 @@ export default function OrganizationList() {
                   <Loader2 className="w-5 h-5 animate-spin text-amber-500" />
                   <span>Loading organizations...</span>
                 </div>
+              </div>
+            ) : loadError ? (
+              <div className="p-8 text-center space-y-3 md:col-span-2">
+                <AlertTriangle className="w-8 h-8 mx-auto text-destructive" />
+                <p className="font-semibold text-foreground">Unable to load organizations</p>
+                <p className="text-xs text-muted-foreground">{loadError}</p>
+                <Button variant="outline" size="sm" onClick={() => fetchOrganizations()}>
+                  <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Retry
+                </Button>
               </div>
             ) : organizations.length === 0 ? (
               <div className="p-8 text-center text-muted-foreground">
@@ -358,6 +390,19 @@ export default function OrganizationList() {
                       <div className="flex items-center justify-center gap-2">
                         <Loader2 className="w-5 h-5 animate-spin text-amber-500" />
                         <span>Loading organizations...</span>
+                      </div>
+                    </td>
+                  </tr>
+                ) : loadError ? (
+                  <tr>
+                    <td colSpan={6} className="p-12 text-center">
+                      <div className="space-y-3">
+                        <AlertTriangle className="w-8 h-8 mx-auto text-destructive" />
+                        <p className="font-semibold text-foreground">Unable to load organizations</p>
+                        <p className="text-xs text-muted-foreground">{loadError}</p>
+                        <Button variant="outline" size="sm" onClick={() => fetchOrganizations()}>
+                          <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Retry
+                        </Button>
                       </div>
                     </td>
                   </tr>

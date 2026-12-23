@@ -1,5 +1,8 @@
 import { memo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
+import { useHostel } from '@/contexts/HostelContext';
+import { api } from '@/lib/api';
 import { useNavigate } from 'react-router-dom';
 import { HostelSelector } from './HostelSelector';
 import { Bell, Settings, Menu } from 'lucide-react';
@@ -23,8 +26,27 @@ function AdminTopBarInner({
   isMenuOpen = false,
   showMenu = true,
 }: AdminTopBarProps) {
-  const { profile } = useAuth();
+  const { user, profile, isAdmin, isWarden } = useAuth();
+  const { selectedHostel } = useHostel();
   const navigate = useNavigate();
+  const canViewAlerts = !!(user && (isAdmin || isWarden || user.role === 'warden'));
+  const scopeKey = user?.organizationId || user?.id || 'anon';
+
+  const { data: alertCount = 0 } = useQuery({
+    queryKey: ['adminAlertsCount', scopeKey, selectedHostel || 'All'],
+    queryFn: async ({ signal }) => {
+      const response = await api.get('/students/alerts/count', {
+        params: { hostel: selectedHostel },
+        signal,
+      });
+      if (response.data?.success) {
+        return Number(response.data?.data?.count ?? response.data?.count ?? 0);
+      }
+      return 0;
+    },
+    staleTime: 60 * 1000,
+    enabled: canViewAlerts,
+  });
 
   return (
     <header className="h-14 sm:h-16 bg-card border-b border-border flex items-center justify-between px-3 sm:px-6 sticky top-0 z-20">
@@ -80,10 +102,12 @@ function AdminTopBarInner({
           whileHover={{ scale: 1.05 }}
           whileTap={{ scale: 0.95 }}
           className="relative p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
-          aria-label="Notifications"
+          aria-label={alertCount > 0 ? `Notifications (${alertCount} alerts)` : 'Notifications'}
         >
           <Bell className="w-5 h-5" />
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-card" />
+          {alertCount > 0 && (
+            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-card" />
+          )}
         </motion.button>
       </div>
     </header>

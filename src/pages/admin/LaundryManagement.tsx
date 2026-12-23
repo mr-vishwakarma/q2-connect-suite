@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -193,18 +193,28 @@ export default function LaundryManagement() {
     });
   };
 
-  const filteredBookings = bookings.filter((b) => {
+  const filteredBookings = useMemo(() => {
     const s = searchTerm.toLowerCase();
-    const name = b.student?.name?.toLowerCase() || '';
-    const room = b.student?.roomNo?.toLowerCase() || '';
-    const slot = b.timeSlot.toLowerCase();
-    return name.includes(s) || room.includes(s) || slot.includes(s);
-  });
+    if (!s) return bookings;
+    return bookings.filter((b) => {
+      const name = b.student?.name?.toLowerCase() || '';
+      const room = b.student?.roomNo?.toLowerCase() || '';
+      const slot = b.timeSlot.toLowerCase();
+      return name.includes(s) || room.includes(s) || slot.includes(s);
+    });
+  }, [bookings, searchTerm]);
 
-  const bookedSlotsCount = bookings.filter((b) => b.status === 'booked').length;
-  const maintenanceCount = bookings.filter((b) => b.status === 'maintenance').length;
-  const totalSlotsCapacity = (operatingHours.length || 16) * (config.capacityPerSlot || 1);
-  const availableCount = Math.max(0, totalSlotsCapacity - bookedSlotsCount - maintenanceCount);
+  const { bookedSlotsCount, maintenanceCount, totalSlotsCapacity, availableCount } = useMemo(() => {
+    const booked = bookings.filter((b) => b.status === 'booked').length;
+    const maintenance = bookings.filter((b) => b.status === 'maintenance').length;
+    const totalCap = (operatingHours.length || 16) * (config.capacityPerSlot || 1);
+    return {
+      bookedSlotsCount: booked,
+      maintenanceCount: maintenance,
+      totalSlotsCapacity: totalCap,
+      availableCount: Math.max(0, totalCap - booked - maintenance),
+    };
+  }, [bookings, operatingHours.length, config.capacityPerSlot]);
 
   return (
     <div className="space-y-6 animate-fade-in max-w-7xl mx-auto pb-10">

@@ -3,44 +3,63 @@ import { motion } from 'framer-motion';
 import {
   Building2,
   Users,
-  CreditCard,
   DollarSign,
   TrendingUp,
   Activity,
-  ArrowUpRight,
-  ShieldAlert,
   GitFork,
+  AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { superAdminService } from '@/services/api/superAdmin.service';
+import { StatCardsSkeleton } from '@/components/ui/dashboard-skeleton';
+import { Skeleton } from '@/components/ui/skeleton';
+import { api } from '@/lib/api';
 import { SuperAdminDashboardStats } from '@/types';
+import { getErrorMessage } from '@/utils/errorHandling';
 import { Link } from 'react-router-dom';
+
+function isAbortError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const err = error as { name?: string; code?: string };
+  return err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED';
+}
 
 export default function SuperAdminDashboard() {
   const [stats, setStats] = useState<SuperAdminDashboardStats | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const fetchStats = useCallback(async () => {
+  const fetchStats = useCallback(async (signal?: AbortSignal) => {
     try {
       setIsLoading(true);
-      setLoadError(false);
-      const res = await superAdminService.getDashboardStats();
-      if (res.success && res.data) {
-        setStats(res.data);
+      setLoadError(null);
+      const res = await api.get<{ success: boolean; data: SuperAdminDashboardStats }>(
+        '/super-admin/analytics/dashboard',
+        { signal }
+      );
+      if (signal?.aborted) return;
+      if (res.data?.success && res.data.data) {
+        setStats(res.data.data);
+      } else {
+        setLoadError('Unable to load platform metrics right now.');
       }
     } catch (error) {
+      if (isAbortError(error) || signal?.aborted) return;
       console.error('Failed to load dashboard stats:', error);
-      setLoadError(true);
+      setLoadError(getErrorMessage(error, 'Failed to load platform metrics.'));
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchStats();
+    const controller = new AbortController();
+    void fetchStats(controller.signal);
+    return () => controller.abort();
   }, [fetchStats]);
 
   const kpis = useMemo(() => [
@@ -87,11 +106,10 @@ export default function SuperAdminDashboard() {
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">Real-time health, tenant growth, and platform revenue metrics.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-          {loadError && (
-            <Button variant="outline" size="sm" onClick={fetchStats} className="min-h-[40px] sm:min-h-0">
-              Retry Metrics
-            </Button>
-          )}
+          <Button variant="outline" size="sm" onClick={() => fetchStats()} disabled={isLoading} className="min-h-[40px] sm:min-h-0">
+            <RefreshCw className={`w-4 h-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
           <Button asChild className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] bg-amber-500 hover:bg-amber-600 text-black font-semibold">
             <Link to="/super-admin/organizations">
               <Building2 className="w-4 h-4 mr-2" />
@@ -101,6 +119,66 @@ export default function SuperAdminDashboard() {
         </div>
       </div>
 
+      {loadError && stats && (
+        <div className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-destructive">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => fetchStats()} className="self-start sm:self-auto h-8 text-xs">
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {isLoading && !stats ? (
+        <div className="space-y-6">
+          <StatCardsSkeleton count={4} />
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <Card className="lg:col-span-2 border-border/60">
+              <CardHeader>
+                <Skeleton className="h-5 w-48" />
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+                  <Skeleton className="h-20 rounded-xl" />
+                  <Skeleton className="h-20 rounded-xl" />
+                  <Skeleton className="h-20 rounded-xl" />
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
+                  <Skeleton className="h-9" />
+                  <Skeleton className="h-9" />
+                  <Skeleton className="h-9" />
+                  <Skeleton className="h-9" />
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="border-border/60">
+              <CardHeader>
+                <Skeleton className="h-5 w-36" />
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <Skeleton key={i} className="h-14 rounded-lg" />
+                ))}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      ) : loadError && !stats ? (
+        <Card className="border-destructive/30 bg-card">
+          <CardContent className="p-8 sm:p-10 text-center space-y-3">
+            <AlertTriangle className="w-8 h-8 text-destructive mx-auto" />
+            <h2 className="text-base font-semibold text-foreground">Unable to load dashboard metrics</h2>
+            <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">{loadError}</p>
+            <Button onClick={() => fetchStats()} size="sm" variant="outline">
+              <RefreshCw className="w-4 h-4 mr-2" />
+              Retry Metrics
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <>
       {/* KPI Cards Grid (1-col <380px, 2-col 380px–1023px, 4-col >=1024px) */}
       <div className="grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {kpis.map((kpi, index) => {
@@ -145,16 +223,20 @@ export default function SuperAdminDashboard() {
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
               <div className="p-3.5 sm:p-4 rounded-xl bg-secondary/50 border border-border/50">
-                <span className="text-xs text-muted-foreground block">Collection Efficiency</span>
-                <span className="text-xl font-bold text-emerald-400">98.4%</span>
+                <span className="text-xs text-muted-foreground block">Trial Organizations</span>
+                <span className="text-xl font-bold text-amber-400">{stats?.trialOrganizations ?? '--'}</span>
               </div>
               <div className="p-3.5 sm:p-4 rounded-xl bg-secondary/50 border border-border/50">
-                <span className="text-xs text-muted-foreground block">Trial Conversion Rate</span>
-                <span className="text-xl font-bold text-amber-400">74.2%</span>
+                <span className="text-xs text-muted-foreground block">Suspended Organizations</span>
+                <span className="text-xl font-bold text-rose-400">{stats?.suspendedOrganizations ?? '--'}</span>
               </div>
               <div className="p-3.5 sm:p-4 rounded-xl bg-secondary/50 border border-border/50 min-[380px]:col-span-2 sm:col-span-1">
-                <span className="text-xs text-muted-foreground block">Platform Uptime</span>
-                <span className="text-xl font-bold text-blue-400">99.98%</span>
+                <span className="text-xs text-muted-foreground block">Active Tenant Rate</span>
+                <span className="text-xl font-bold text-emerald-400">
+                  {stats && stats.totalOrganizations > 0
+                    ? `${Math.round((stats.activeOrganizations / stats.totalOrganizations) * 100)}%`
+                    : '--'}
+                </span>
               </div>
             </div>
 
@@ -212,6 +294,8 @@ export default function SuperAdminDashboard() {
           </CardContent>
         </Card>
       </div>
+        </>
+      )}
     </div>
   );
 }

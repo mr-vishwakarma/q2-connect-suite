@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
   BedDouble,
@@ -9,6 +10,7 @@ import {
   Clock,
   Loader2,
   MapPin,
+  RefreshCw,
   ShieldCheck,
   Utensils,
 } from 'lucide-react';
@@ -23,35 +25,56 @@ import {
   PublicHostelItem,
   publicDirectoryService,
 } from '@/services/api/publicDirectory.service';
+import { getErrorMessage } from '@/utils/errorHandling';
+
+function isAbortError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const err = error as { name?: string; code?: string };
+  return err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED';
+}
 
 export default function HostelPublicDetail() {
   const { slug = '' } = useParams<{ slug: string }>();
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [hostel, setHostel] = useState<PublicHostelItem | null>(null);
   const [related, setRelated] = useState<PublicHostelItem[]>([]);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     setLoading(true);
     setNotFound(false);
+    setLoadError(null);
     publicDirectoryService
-      .getHostelDetail(slug)
+      .getHostelDetail(slug, { signal: controller.signal })
       .then((res) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setHostel(res.hostel);
         setRelated(res.relatedHostels || []);
       })
-      .catch(() => {
-        if (active) setNotFound(true);
+      .catch((err: unknown) => {
+        if (isAbortError(err) || controller.signal.aborted) return;
+        const status =
+          typeof err === 'object' && err !== null
+            ? (err as { response?: { status?: number } }).response?.status
+            : undefined;
+        setHostel(null);
+        setRelated([]);
+        if (status === 404 || status === 400) {
+          setNotFound(true);
+        } else {
+          setLoadError(getErrorMessage(err, 'Unable to load hostel details right now. Please try again.'));
+        }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [slug]);
+  }, [slug, retryNonce]);
 
   const title = hostel
     ? `${hostel.name}${hostel.city ? ` in ${hostel.city}` : ''} — Verified Hostel | Hosteliq`
@@ -126,6 +149,28 @@ export default function HostelPublicDetail() {
             <Loader2 className="w-7 h-7 animate-spin text-[#E8503A]" />
             <p className="text-xs text-slate-500">Loading verified hostel details...</p>
           </div>
+        ) : loadError ? (
+          <Card className="bg-white border-rose-200 rounded-2xl">
+            <CardContent className="p-8 text-center space-y-4">
+              <AlertTriangle className="w-10 h-10 text-rose-500 mx-auto" />
+              <h1 className="text-xl font-bold text-slate-950">Unable to Load Hostel Profile</h1>
+              <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto">
+                {loadError}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <Button
+                  type="button"
+                  onClick={() => setRetryNonce((n) => n + 1)}
+                  className="rounded-full bg-[#E8503A] hover:bg-[#D43F2A] text-white text-xs gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Try Again
+                </Button>
+                <Button asChild variant="outline" className="rounded-full text-xs">
+                  <Link to="/hostels">Browse All Hostels</Link>
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
         ) : notFound || !hostel ? (
           <Card className="bg-white border-slate-200 rounded-2xl">
             <CardContent className="p-8 text-center space-y-4">

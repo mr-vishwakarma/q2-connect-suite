@@ -1,5 +1,5 @@
 import { InlineSkeletonList } from '@/components/ui/dashboard-skeleton';
-import { useEffect, useState, useCallback, lazy, Suspense } from 'react';
+import { useEffect, useState, useCallback, useMemo, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
 import { useAuth } from '@/hooks/useAuth';
@@ -165,12 +165,24 @@ export default function MessOff() {
     if (url) window.open(url, '_blank');
   };
 
-  const chartData = [
-    { name: 'Approved', value: requests.filter(r => r.status === 'approved').length, color: '#22c55e' },
-    { name: 'Pending', value: requests.filter(r => r.status === 'pending').length, color: '#facc15' },
-    { name: 'Returned', value: requests.filter(r => r.status === 'returned').length, color: '#3b82f6' },
-    { name: 'Rejected', value: requests.filter(r => r.status === 'rejected').length, color: '#ef4444' },
-  ].filter(d => d.value > 0);
+  const chartData = useMemo(() => {
+    let approved = 0;
+    let pending = 0;
+    let returned = 0;
+    let rejected = 0;
+    for (const r of requests) {
+      if (r.status === 'approved') approved += 1;
+      else if (r.status === 'pending') pending += 1;
+      else if (r.status === 'returned') returned += 1;
+      else if (r.status === 'rejected') rejected += 1;
+    }
+    return [
+      { name: 'Approved', value: approved, color: '#22c55e' },
+      { name: 'Pending', value: pending, color: '#facc15' },
+      { name: 'Returned', value: returned, color: '#3b82f6' },
+      { name: 'Rejected', value: rejected, color: '#ef4444' },
+    ].filter((d) => d.value > 0);
+  }, [requests]);
 
   if (loading) {
     return (

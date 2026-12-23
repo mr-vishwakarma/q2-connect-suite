@@ -16,34 +16,29 @@ export function HeroBackground({
   altText = 'Modern hostel lounge interior with minimalist architecture, comfortable seating, warm lighting and indoor plants',
   overlayOpacity = 0.12,
 }: HeroBackgroundProps) {
-  // Triple-guarded image source resolution: prop -> imported asset -> public asset
-  const resolvedSrc = imageSrc || defaultHeroLounge || '/assets/hero-modern-lounge.jpg';
+  const resolvedSrc = imageSrc || defaultHeroLounge;
 
   return (
     <div
-      className="absolute inset-0 w-full h-full select-none pointer-events-none overflow-hidden bg-cover bg-center bg-no-repeat bg-[#2A2624]"
-      style={{
-        backgroundImage: `url(${resolvedSrc})`,
-      }}
+      className="absolute inset-0 w-full h-full select-none pointer-events-none overflow-hidden bg-[#2A2624]"
     >
       {/* 
         Native HTML <img> element:
         - Must have "absolute inset-0" to take exact dimensions without being hidden by stacking context
         - z-0 ensures it stays behind overlays (z-[1]) and on top of container background
-        - decoding="sync" / fetchPriority="high" ensures instant frame-0 rendering
+        - decoding="sync" / fetchpriority="high" ensures instant frame-0 rendering without React 18 prop warning
       */}
       <img
         src={resolvedSrc}
         alt={altText}
         loading="eager"
-        fetchPriority="high"
+        {...({ fetchpriority: 'high' } as Record<string, string>)}
         decoding="sync"
         className="absolute inset-0 w-full h-full object-cover object-center z-0"
         onError={(e) => {
-          // If the bundled path ever fails, seamlessly fall back to public asset
           const target = e.currentTarget;
-          if (target.src !== '/assets/hero-modern-lounge.jpg') {
-            target.src = '/assets/hero-modern-lounge.jpg';
+          if (target.src !== defaultHeroLounge) {
+            target.src = defaultHeroLounge;
           }
         }}
       />

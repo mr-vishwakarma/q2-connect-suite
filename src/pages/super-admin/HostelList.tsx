@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import {
   GitFork,
   Search,
@@ -18,13 +18,21 @@ import { Badge } from '@/components/ui/badge';
 import { superAdminService, HostelDirectoryItem } from '@/services/api/superAdmin.service';
 import { HostelMetricsData } from '@/types';
 import { toast } from 'react-toastify';
-
+import { getErrorMessage } from '@/utils/errorHandling';
 import { useDebounce } from '@/hooks/useDebounce';
+
+function isAbortError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const err = error as { name?: string; code?: string };
+  return err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED';
+}
 
 export default function HostelList() {
   const [hostels, setHostels] = useState<HostelDirectoryItem[]>([]);
   const [metrics, setMetrics] = useState<HostelMetricsData | null>(null);
+  const [metricsError, setMetricsError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearch = useDebounce(searchTerm, 300);
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -32,26 +40,32 @@ export default function HostelList() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pagination, setPagination] = useState({ total: 0, totalPages: 1, limit: 20 });
 
-  const fetchMetrics = useCallback(async () => {
+  const fetchMetrics = useCallback(async (signal?: AbortSignal) => {
     try {
+      setMetricsError(null);
       const res = await superAdminService.getHostelMetrics();
+      if (signal?.aborted) return;
       if (res.success && res.data) {
         setMetrics(res.data);
       }
     } catch (error) {
+      if (isAbortError(error) || signal?.aborted) return;
       console.error('Failed to load hostel metrics:', error);
+      setMetricsError(getErrorMessage(error, 'Failed to load hostel metrics.'));
     }
   }, []);
 
   const fetchHostels = useCallback(async (page = 1, signal?: AbortSignal) => {
     try {
       setIsLoading(true);
+      setLoadError(null);
       const params: { organizationId?: string; status?: string; genderType?: string; search?: string; page?: number; limit?: number } = { page, limit: 20 };
       if (statusFilter !== 'ALL') params.status = statusFilter;
       if (genderFilter !== 'ALL') params.genderType = genderFilter;
-      if (debouncedSearch) params.search = debouncedSearch;
+      if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
 
       const res = await superAdminService.getHostels(params, { signal });
+      if (signal?.aborted) return;
       if (res.success && res.data) {
         if (Array.isArray(res.data)) {
           setHostels(res.data);
@@ -64,26 +78,31 @@ export default function HostelList() {
         }
       }
     } catch (error: unknown) {
-      const isCanceled =
-        typeof error === 'object' &&
-        error !== null &&
-        ((error as { name?: string }).name === 'CanceledError' ||
-          (error as { code?: string }).code === 'ERR_CANCELED');
-      if (isCanceled) return;
+      if (isAbortError(error) || signal?.aborted) return;
       console.error('Failed to load hostels:', error);
-      toast.error('Failed to load hostels');
+      const message = getErrorMessage(error, 'Failed to load hostels');
+      setLoadError(message);
+      toast.error(message);
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) {
+        setIsLoading(false);
+      }
     }
   }, [statusFilter, genderFilter, debouncedSearch]);
 
   useEffect(() => {
-    fetchMetrics();
+    const controller = new AbortController();
+    void fetchMetrics(controller.signal);
+    return () => controller.abort();
   }, [fetchMetrics]);
 
   useEffect(() => {
+    setCurrentPage(1);
+  }, [statusFilter, genderFilter, debouncedSearch]);
+
+  useEffect(() => {
     const controller = new AbortController();
-    fetchHostels(currentPage, controller.signal);
+    void fetchHostels(currentPage, controller.signal);
     return () => {
       controller.abort();
     };
@@ -92,21 +111,6 @@ export default function HostelList() {
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
   };
-
-  const filteredHostels = useMemo(() => {
-    return hostels.filter((h) => {
-      if (!searchTerm) return true;
-      const term = searchTerm.toLowerCase();
-      return (
-        (h.name && h.name.toLowerCase().includes(term)) ||
-        (h.code && h.code.toLowerCase().includes(term)) ||
-        (typeof h.organizationId === 'object' &&
-          h.organizationId !== null &&
-          h.organizationId.name?.toLowerCase().includes(term)) ||
-        (h.address && h.address.toLowerCase().includes(term))
-      );
-    });
-  }, [hostels, searchTerm]);
 
   return (
     <div className="space-y-6">
@@ -131,6 +135,14 @@ export default function HostelList() {
       </div>
 
       {/* Metrics Row */}
+      {metricsError && (
+        <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/30 flex items-center justify-between gap-2 text-xs">
+          <span className="text-destructive">{metricsError}</span>
+          <Button variant="outline" size="sm" onClick={() => fetchMetrics()} className="h-7 text-xs">
+            Retry Metrics
+          </Button>
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="bg-card/50 border-border/60">
           <CardContent className="p-5 flex items-center justify-between">
@@ -198,10 +210,7 @@ export default function HostelList() {
           <Input
             placeholder="Search hostels by name, code, tenant or city..."
             value={searchTerm}
-            onChange={(e) => {
-              setSearchTerm(e.target.value);
-              setCurrentPage(1);
-            }}
+            onChange={(e) => setSearchTerm(e.target.value)}
             className="pl-9 bg-card"
           />
         </form>
@@ -247,13 +256,21 @@ export default function HostelList() {
                 Loading global hostel directory...
               </div>
             </div>
-          ) : filteredHostels.length === 0 ? (
+          ) : loadError ? (
+            <div className="px-4 py-10 text-center space-y-3 text-sm md:col-span-2">
+              <AlertTriangle className="w-8 h-8 text-destructive mx-auto" />
+              <p className="text-destructive font-medium">{loadError}</p>
+              <Button variant="outline" size="sm" onClick={() => fetchHostels(currentPage)}>
+                <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Retry
+              </Button>
+            </div>
+          ) : hostels.length === 0 ? (
             <div className="px-4 py-10 text-center text-muted-foreground text-sm">
               <AlertTriangle className="w-8 h-8 text-amber-500 mx-auto mb-2 opacity-60" />
               No hostels found matching your criteria.
             </div>
           ) : (
-            filteredHostels.map((hostel) => {
+            hostels.map((hostel) => {
               const capacity = hostel.capacity || 0;
               const occupied = hostel.occupiedCount || 0;
               const occupancyPercent = capacity > 0 ? Math.min(100, Math.round((occupied / capacity) * 100)) : 0;
@@ -368,7 +385,19 @@ export default function HostelList() {
                     </div>
                   </td>
                 </tr>
-              ) : filteredHostels.length === 0 ? (
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={6} className="px-5 py-12 text-center text-sm">
+                    <div className="space-y-3">
+                      <AlertTriangle className="w-8 h-8 text-destructive mx-auto" />
+                      <p className="text-destructive font-medium">{loadError}</p>
+                      <Button variant="outline" size="sm" onClick={() => fetchHostels(currentPage)}>
+                        <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Retry
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ) : hostels.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-5 py-12 text-center text-muted-foreground">
                     <AlertTriangle className="w-8 h-8 text-amber-500 mx-auto mb-2 opacity-60" />
@@ -376,7 +405,7 @@ export default function HostelList() {
                   </td>
                 </tr>
               ) : (
-                filteredHostels.map((hostel) => {
+                hostels.map((hostel) => {
                   const capacity = hostel.capacity || 0;
                   const occupied = hostel.occupiedCount || 0;
                   const occupancyPercent = capacity > 0 ? Math.min(100, Math.round((occupied / capacity) * 100)) : 0;

@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import type { Socket } from 'socket.io-client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { api, getSocket } from '@/lib/api';
@@ -63,7 +64,8 @@ export function NotificationBell() {
   useEffect(() => {
     if (!user) return;
 
-    const socket = getSocket();
+    let cancelled = false;
+    let activeSocket: Socket | null = null;
 
     const handleNewNotification = (notification: BackendNotification) => {
       const newNotif: Notification = {
@@ -77,10 +79,15 @@ export function NotificationBell() {
       qc.setQueryData<Notification[]>(queryKey, (prev = []) => [newNotif, ...prev]);
     };
 
-    socket.on('notification', handleNewNotification);
+    void getSocket().then((socket) => {
+      if (cancelled) return;
+      activeSocket = socket;
+      socket.on('notification', handleNewNotification);
+    });
 
     return () => {
-      socket.off('notification', handleNewNotification);
+      cancelled = true;
+      activeSocket?.off('notification', handleNewNotification);
     };
   }, [user, qc, queryKey]);
 

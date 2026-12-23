@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
-import { ShieldAlert, RefreshCw, Search, Filter } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { RefreshCw, Search, AlertTriangle } from 'lucide-react';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -12,14 +12,22 @@ import {
   PaginationPrevious,
 } from '@/components/ui/pagination';
 import { InlineSkeletonList } from '@/components/ui/dashboard-skeleton';
-import { superAdminService } from '@/services/api/superAdmin.service';
-import { AuditLogItem } from '@/types';
+import { api } from '@/lib/api';
+import { AuditLogItem, PaginationMeta } from '@/types';
 import { useDebounce } from '@/hooks/useDebounce';
 import { formatDateTimeSafe } from '@/utils/dateUtils';
+import { getErrorMessage } from '@/utils/errorHandling';
+
+function isAbortError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const err = error as { name?: string; code?: string };
+  return err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED';
+}
 
 export default function AuditLogsView() {
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalLogs, setTotalLogs] = useState(0);
@@ -27,36 +35,51 @@ export default function AuditLogsView() {
   const debouncedSearch = useDebounce(searchTerm, 300);
   const [actionFilter, setActionFilter] = useState('ALL');
 
-  const fetchLogs = useCallback(async (targetPage: number) => {
+  const fetchLogs = useCallback(async (targetPage: number, signal?: AbortSignal) => {
     try {
       setIsLoading(true);
+      setLoadError(null);
       const params: { organizationId?: string; action?: string; search?: string; page?: number; limit?: number } = { page: targetPage, limit: 25 };
       if (actionFilter !== 'ALL') params.action = actionFilter;
       if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
 
-      const res = await superAdminService.getAuditLogs(params);
-      if (res.success && res.data) {
-        if (Array.isArray(res.data)) {
-          setLogs(res.data);
-          setTotalLogs(res.data.length);
+      const res = await api.get<{
+        success: boolean;
+        data: { logs: AuditLogItem[]; pagination?: PaginationMeta } | AuditLogItem[];
+      }>('/super-admin/audit-logs', { params, signal });
+      if (signal?.aborted) return;
+      if (res.data?.success && res.data.data) {
+        if (Array.isArray(res.data.data)) {
+          setLogs(res.data.data);
+          setTotalLogs(res.data.data.length);
           setTotalPages(1);
-        } else if (res.data.logs) {
-          setLogs(res.data.logs);
-          if (res.data.pagination) {
-            setTotalPages(res.data.pagination.totalPages || 1);
-            setTotalLogs(res.data.pagination.total || res.data.logs.length);
+        } else if (res.data.data.logs) {
+          setLogs(res.data.data.logs);
+          if (res.data.data.pagination) {
+            setTotalPages(res.data.data.pagination.totalPages || 1);
+            setTotalLogs(res.data.data.pagination.total || res.data.data.logs.length);
           }
         }
       }
     } catch (error) {
+      if (isAbortError(error) || signal?.aborted) return;
       console.error('Failed to fetch audit logs:', error);
+      setLoadError(getErrorMessage(error, 'Failed to load compliance audit logs.'));
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) {
+        setIsLoading(false);
+      }
     }
   }, [actionFilter, debouncedSearch]);
 
   useEffect(() => {
-    fetchLogs(page);
+    setPage(1);
+  }, [debouncedSearch, actionFilter]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchLogs(page, controller.signal);
+    return () => controller.abort();
   }, [page, fetchLogs]);
 
   return (
@@ -81,20 +104,14 @@ export default function AuditLogsView() {
           <Input
             placeholder="Search by actor, action, or entity..."
             value={searchTerm}
-            onChange={(e) => {
-              setSearchTerm(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => setSearchTerm(e.target.value)}
             className="pl-9 bg-card"
           />
         </div>
 
         <select
           value={actionFilter}
-          onChange={(e) => {
-            setActionFilter(e.target.value);
-            setPage(1);
-          }}
+          onChange={(e) => setActionFilter(e.target.value)}
           className="w-full sm:w-auto h-10 px-3 rounded-md bg-card border border-border text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
         >
           <option value="ALL">All Actions</option>
@@ -114,6 +131,14 @@ export default function AuditLogsView() {
             {isLoading ? (
               <div className="p-4">
                 <InlineSkeletonList rows={5} />
+              </div>
+            ) : loadError ? (
+              <div className="text-center py-10 px-4 space-y-3 text-sm">
+                <AlertTriangle className="w-7 h-7 text-destructive mx-auto" />
+                <p className="text-destructive font-medium">{loadError}</p>
+                <Button variant="outline" size="sm" onClick={() => fetchLogs(page)}>
+                  <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Retry
+                </Button>
               </div>
             ) : logs.length === 0 ? (
               <div className="text-center py-10 px-4 text-sm text-muted-foreground">
@@ -164,6 +189,18 @@ export default function AuditLogsView() {
                   <tr>
                     <td colSpan={5} className="p-6">
                       <InlineSkeletonList rows={5} />
+                    </td>
+                  </tr>
+                ) : loadError ? (
+                  <tr>
+                    <td colSpan={5} className="text-center py-12 px-4 text-sm">
+                      <div className="space-y-3">
+                        <AlertTriangle className="w-7 h-7 text-destructive mx-auto" />
+                        <p className="text-destructive font-medium">{loadError}</p>
+                        <Button variant="outline" size="sm" onClick={() => fetchLogs(page)}>
+                          <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Retry
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ) : logs.length === 0 ? (

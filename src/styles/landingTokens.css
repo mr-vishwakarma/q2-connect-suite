@@ -18,8 +18,18 @@
   --hl-obsidian: #080c12;
 }
 
+@font-face {
+  font-family: 'Barlow Condensed Fallback';
+  src: local('Arial Narrow Bold'), local('Arial Narrow'), local('Helvetica Neue Condensed Bold'), local('Liberation Sans Narrow');
+  font-weight: 700 800;
+  size-adjust: 92%;
+  ascent-override: 98%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
 .landing-display-heading {
-  font-family: 'Barlow Condensed', 'Inter', system-ui, sans-serif;
+  font-family: 'Barlow Condensed', 'Barlow Condensed Fallback', 'Arial Narrow', 'Inter', system-ui, sans-serif;
   font-weight: 800;
   letter-spacing: -0.015em;
   line-height: 0.96;

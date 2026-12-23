@@ -1,5 +1,7 @@
 import { InlineSkeletonList } from '@/components/ui/dashboard-skeleton';
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import axios from 'axios';
+import type { Socket } from 'socket.io-client';
 import { useHostel } from '@/contexts/HostelContext';
 import { useAuth } from '@/hooks/useAuth';
 import { api, getSocket } from '@/lib/api';
@@ -32,7 +34,7 @@ import {
   PaginationPrevious,
 } from '@/components/ui/pagination';
 import { toast } from 'react-toastify';
-import { Bell, Plus, Trash2, Send, Users, AlertTriangle, Info, CheckCircle } from 'lucide-react';
+import { Bell, Trash2, Send, Users, AlertTriangle, Info, CheckCircle, AlertCircle, RefreshCw } from 'lucide-react';
 import { format } from 'date-fns';
 
 interface Notification {
@@ -50,6 +52,14 @@ interface Student {
   name: string;
   username: string;
   user_id: string;
+}
+
+interface StudentApiItem {
+  _id?: string;
+  id?: string;
+  name?: string;
+  username?: string;
+  userId?: { _id?: string } | string | null;
 }
 
 interface NotificationApiRecord {
@@ -70,6 +80,7 @@ export default function Notifications() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalNotifications, setTotalNotifications] = useState(0);
@@ -80,17 +91,31 @@ export default function Notifications() {
     type: 'info',
     recipient: 'all',
   });
+  const notifAbortRef = useRef<AbortController | null>(null);
+  const studentsAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setPage(1);
+  }, [selectedHostel]);
 
   const fetchNotifications = useCallback(async (targetPage = page) => {
+    notifAbortRef.current?.abort();
+    const controller = new AbortController();
+    notifAbortRef.current = controller;
+
     try {
       setLoading(true);
-      const response = await api.get('/notifications', { 
-        params: { 
+      setLoadError(null);
+      const response = await api.get('/notifications', {
+        params: {
           hostel: selectedHostel,
           page: targetPage,
           limit: 20,
-        } 
+        },
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
+
       if (response.data?.success) {
         const rawData = response.data.data || [];
         const formatted = (rawData as NotificationApiRecord[]).map((n) => ({
@@ -104,24 +129,45 @@ export default function Notifications() {
           created_at: n.createdAt,
         }));
         setNotifications(formatted);
-        if (response.data.totalPages !== undefined) {
-          setTotalPages(response.data.totalPages || 1);
-          setTotalNotifications(response.data.total || formatted.length);
-        }
+        setTotalPages(response.data.totalPages || 1);
+        setTotalNotifications(response.data.total ?? formatted.length);
       }
     } catch (error) {
+      if (axios.isCancel(error) || controller.signal.aborted) return;
       console.error('Error fetching notifications:', error);
+      setLoadError('Failed to load notifications. Please try again.');
       setNotifications([]);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   }, [selectedHostel, page]);
 
   const fetchStudents = useCallback(async () => {
+    studentsAbortRef.current?.abort();
+    const controller = new AbortController();
+    studentsAbortRef.current = controller;
+
     try {
-      const response = await api.get('/students', { params: { hostel: selectedHostel } });
-      setStudents(response.data?.data || []);
+      const response = await api.get('/students', {
+        params: { hostel: selectedHostel, limit: 100 },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+
+      const rawList = Array.isArray(response.data?.data) ? response.data.data : [];
+      const mapped: Student[] = (rawList as StudentApiItem[])
+        .map((s) => ({
+          id: s._id || s.id || '',
+          name: s.name || 'Unnamed',
+          username: s.username || '',
+          user_id: typeof s.userId === 'object' && s.userId ? (s.userId._id || '') : (typeof s.userId === 'string' ? s.userId : ''),
+        }))
+        .filter((s) => Boolean(s.id));
+      setStudents(mapped);
     } catch (err) {
+      if (axios.isCancel(err) || controller.signal.aborted) return;
       console.error('Unexpected error:', err);
       setStudents([]);
     }
@@ -129,23 +175,43 @@ export default function Notifications() {
 
   useEffect(() => {
     if (user && hasStaffAccess) {
-      fetchNotifications();
+      fetchNotifications(page);
+    }
+    return () => {
+      notifAbortRef.current?.abort();
+    };
+  }, [user, hasStaffAccess, page, fetchNotifications]);
+
+  useEffect(() => {
+    if (user && hasStaffAccess) {
       fetchStudents();
     }
-  }, [user, hasStaffAccess, selectedHostel, fetchNotifications, fetchStudents]);
+    return () => {
+      studentsAbortRef.current?.abort();
+    };
+  }, [user, hasStaffAccess, fetchStudents]);
 
-  // Real-time updates
+  // Real-time updates (getSocket() resolves asynchronously to Socket)
   useEffect(() => {
     if (!user || !hasStaffAccess) return;
-    const socket = getSocket();
-    if (!socket.connected) {
-      socket.connect();
-    }
-    
-    socket.on('notifications-updated', fetchNotifications);
+    let cancelled = false;
+    let activeSocket: Socket | null = null;
+    const handleNotificationsUpdated = () => {
+      void fetchNotifications();
+    };
+
+    void getSocket().then((socket) => {
+      if (cancelled) return;
+      activeSocket = socket;
+      if (!socket.connected) {
+        socket.connect();
+      }
+      socket.on('notifications-updated', handleNotificationsUpdated);
+    });
 
     return () => {
-      socket.off('notifications-updated', fetchNotifications);
+      cancelled = true;
+      activeSocket?.off('notifications-updated', handleNotificationsUpdated);
     };
   }, [user, hasStaffAccess, selectedHostel, fetchNotifications]);
 
@@ -272,7 +338,16 @@ export default function Notifications() {
             <CardTitle className="text-foreground">Sent Notifications</CardTitle>
           </CardHeader>
           <CardContent>
-            {loading ? (
+            {loadError ? (
+              <div className="py-8 flex flex-col items-center justify-center gap-3 text-center">
+                <AlertCircle className="w-8 h-8 text-destructive" />
+                <p className="text-sm text-destructive">{loadError}</p>
+                <Button type="button" variant="outline" size="sm" onClick={() => fetchNotifications(page)} className="gap-1.5">
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Retry
+                </Button>
+              </div>
+            ) : loading ? (
               <div className="py-8"><InlineSkeletonList rows={5} /></div>
             ) : notifications.length === 0 ? (
               <div className="text-center py-8 text-muted-foreground">
@@ -336,21 +411,13 @@ export default function Notifications() {
                   <PaginationContent>
                     <PaginationItem>
                       <PaginationPrevious
-                        onClick={() => {
-                          const prev = Math.max(1, page - 1);
-                          setPage(prev);
-                          fetchNotifications(prev);
-                        }}
+                        onClick={() => setPage((prev) => Math.max(1, prev - 1))}
                         className={page === 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
                       />
                     </PaginationItem>
                     <PaginationItem>
                       <PaginationNext
-                        onClick={() => {
-                          const next = Math.min(totalPages, page + 1);
-                          setPage(next);
-                          fetchNotifications(next);
-                        }}
+                        onClick={() => setPage((prev) => Math.min(totalPages, prev + 1))}
                         className={page === totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
                       />
                     </PaginationItem>
