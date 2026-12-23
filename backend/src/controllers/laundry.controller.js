@@ -139,11 +139,24 @@ exports.getAvailableSlots = async (req, res) => {
       .sort({ timeSlot: 1, machineNumber: 1, _id: 1 })
       .lean();
 
-    // Compute remaining slots and statuses
+    // Index bookings by timeSlot in O(B) instead of O(S * B) repeated filtering
+    const bookingsBySlot = new Map();
+    for (const b of bookings) {
+      if (!bookingsBySlot.has(b.timeSlot)) {
+        bookingsBySlot.set(b.timeSlot, []);
+      }
+      bookingsBySlot.get(b.timeSlot).push(b);
+    }
+
+    // Compute remaining slots and statuses in O(S)
     const slotSummaries = operatingHours.map((slot) => {
-      const slotBookings = bookings.filter((b) => b.timeSlot === slot);
-      const isMaintenance = slotBookings.some((b) => b.status === 'maintenance');
-      const bookedCount = slotBookings.filter((b) => b.status === 'booked').length;
+      const slotBookings = bookingsBySlot.get(slot) || [];
+      let isMaintenance = false;
+      let bookedCount = 0;
+      for (const b of slotBookings) {
+        if (b.status === 'maintenance') isMaintenance = true;
+        else if (b.status === 'booked') bookedCount++;
+      }
       const capacity = config.capacityPerSlot;
       const availableCapacity = isMaintenance ? 0 : Math.max(0, capacity - bookedCount);
       const isFull = availableCapacity <= 0;
@@ -360,6 +373,12 @@ exports.bookSlot = async (req, res) => {
       data: populated,
     });
   } catch (error) {
+    if (error && error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: 'This laundry slot or machine was just booked, or you already have an active booking for this date.',
+      });
+    }
     console.error('bookSlot error:', error);
     res.status(500).json({ success: false, message: error.message });
   }
@@ -517,6 +536,12 @@ exports.adminBlockSlot = async (req, res) => {
 
     return res.status(201).json({ success: true, message: 'Slot blocked for maintenance', data: blocked });
   } catch (error) {
+    if (error && error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: 'This slot already has an active booking or maintenance block.',
+      });
+    }
     res.status(500).json({ success: false, message: error.message });
   }
 };

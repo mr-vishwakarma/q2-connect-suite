@@ -15,7 +15,6 @@ const emailSuppressionSchema = new mongoose.Schema(
       unique: true,
       lowercase: true,
       trim: true,
-      index: true,
     },
     reason: {
       type: String,
@@ -42,7 +41,5 @@ const emailSuppressionSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
-
-emailSuppressionSchema.index({ email: 1, reason: 1 });
 
 module.exports = mongoose.model('EmailSuppression', emailSuppressionSchema);

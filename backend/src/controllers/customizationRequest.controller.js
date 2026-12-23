@@ -5,6 +5,7 @@ const Notification = require('../models/Notification');
 const User = require('../models/User');
 const { logAuditAction } = require('../middleware/audit.middleware');
 const { parsePagination, getPaginationMeta } = require('../utils/pagination');
+const { escapeRegex } = require('../utils/escapeRegex');
 const { sanitizePlainText } = require('../services/registrationValidation.service');
 
 const ALLOWED_TRANSITIONS = {
@@ -281,12 +282,14 @@ const listAllRequestsSuperAdmin = async (req, res) => {
       filter.organizationId = req.query.organizationId;
     }
     if (req.query.search && String(req.query.search).trim()) {
-      const q = String(req.query.search).trim();
-      filter.$or = [
-        { requestCode: { $regex: q, $options: 'i' } },
-        { title: { $regex: q, $options: 'i' } },
-        { description: { $regex: q, $options: 'i' } },
-      ];
+      const safeSearch = escapeRegex(req.query.search);
+      if (safeSearch) {
+        filter.$or = [
+          { requestCode: { $regex: safeSearch, $options: 'i' } },
+          { title: { $regex: safeSearch, $options: 'i' } },
+          { description: { $regex: safeSearch, $options: 'i' } },
+        ];
+      }
     }
 
     const { page, limit, skip } = parsePagination(req.query, 20);

@@ -104,21 +104,17 @@ async function listCourses({ organizationId = null, search = '', category = '', 
     filter.category = String(category).trim();
   }
   if (search && String(search).trim()) {
-    const safeRegex = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    filter.$and = [
-      {
-        $or: [
-          { courseName: safeRegex },
-          { abbreviation: safeRegex },
-          { category: safeRegex },
-        ],
-      },
-    ];
+    const trimmedSearch = String(search).trim().slice(0, 100);
+    filter.$text = { $search: trimmedSearch };
   }
 
-  const courses = await CourseCatalog.find(filter)
-    .sort({ sortOrder: 1, category: 1, courseName: 1 })
-    .lean();
+  const query = CourseCatalog.find(filter);
+  if (filter.$text) {
+    query.sort({ score: { $meta: 'textScore' }, sortOrder: 1, category: 1, courseName: 1 });
+  } else {
+    query.sort({ sortOrder: 1, category: 1, courseName: 1 });
+  }
+  const courses = await query.lean();
 
   const categoriesMap = new Map();
   for (const c of courses) {
@@ -146,6 +142,20 @@ async function findCourseById(courseId, organizationId = null) {
       ? [{ isSystemDefault: true, organizationId: null }, { isSystemDefault: false, organizationId }]
       : [{ isSystemDefault: true, organizationId: null }],
   }).lean();
+}
+
+async function findCoursesByIds(courseIds = [], organizationId = null) {
+  await ensureDefaultCoursesSeeded();
+  const uniqueIds = [...new Set((courseIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
+  if (uniqueIds.length === 0) return new Map();
+  const docs = await CourseCatalog.find({
+    courseId: { $in: uniqueIds },
+    isActive: true,
+    $or: organizationId
+      ? [{ isSystemDefault: true, organizationId: null }, { isSystemDefault: false, organizationId }]
+      : [{ isSystemDefault: true, organizationId: null }],
+  }).lean();
+  return new Map(docs.map((d) => [d.courseId, d]));
 }
 
 async function upsertSystemCourse(payload) {
@@ -189,5 +199,6 @@ module.exports = {
   ensureDefaultCoursesSeeded,
   listCourses,
   findCourseById,
+  findCoursesByIds,
   upsertSystemCourse,
 };

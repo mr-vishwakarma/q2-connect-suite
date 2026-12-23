@@ -6,13 +6,11 @@ const adminOtpSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
-      index: true,
     },
     organizationId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
       required: true,
-      index: true,
     },
     hostelId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -23,7 +21,6 @@ const adminOtpSchema = new mongoose.Schema(
       type: String,
       enum: ['CREATE_SECONDARY_ADMIN', 'DELETE_SECONDARY_ADMIN', 'DEACTIVATE_SECONDARY_ADMIN'],
       required: true,
-      index: true,
     },
     targetAdminId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -57,7 +54,6 @@ const adminOtpSchema = new mongoose.Schema(
     isConsumed: {
       type: Boolean,
       default: false,
-      index: true,
     },
     resendCooldownUntil: {
       type: Date,

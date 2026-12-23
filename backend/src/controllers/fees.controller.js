@@ -34,7 +34,7 @@ function applyScopedHostelQuery(query, req) {
 // @route   GET /api/fees/dashboard
 const getFeeManagementDashboard = async (req, res) => {
   try {
-    const { hostel, page = 1, limit = 100, sortBy = 'roomNo', sortOrder = 'asc' } = req.query;
+    const { hostel, page = 1, limit = 100, sortBy = 'roomNo', sortOrder = 'asc', search = '', status = '', month = '' } = req.query;
     const data = await feeService.getDashboardData({
       hostel,
       organizationId: req.tenant?.organizationId,
@@ -42,6 +42,9 @@ const getFeeManagementDashboard = async (req, res) => {
       limit,
       sortBy,
       sortOrder,
+      search,
+      status,
+      month,
     });
 
     return res.status(200).json({
@@ -476,16 +479,6 @@ const generateMonthlyFees = async (req, res) => {
       query.hostel = { $in: req.tenant.hostelAccess };
     }
 
-    const students = await Student.find(query).select('_id hostel hostelId organizationId fees validDate startDate').lean();
-    if (students.length === 0) {
-      return res.status(200).json({
-        success: true,
-        message: 'No active students found for fee generation',
-        created: 0,
-        skipped: 0,
-      });
-    }
-
     const MONTHS = [
       'january', 'february', 'march', 'april', 'may', 'june',
       'july', 'august', 'september', 'october', 'november', 'december'
@@ -498,48 +491,82 @@ const generateMonthlyFees = async (req, res) => {
       targetY = parseInt(monthParts[1], 10);
     }
 
-    // High-performance batched bulkWrite with $setOnInsert: 1 round-trip instead of N sequential writes
-    const bulkOps = students.map((student) => {
-      let derivedDueDate = student.validDate || new Date();
-      if (student.startDate) {
-        if (targetM >= 0 && !isNaN(targetY)) {
-          const joinD = new Date(student.startDate);
-          if (!isNaN(joinD.getTime())) {
-            const diffMonths = (targetY - joinD.getFullYear()) * 12 + (targetM - joinD.getMonth());
-            derivedDueDate = calculateCycleDueDate(student.startDate, Math.max(0, diffMonths));
+    // Stream active students via cursor and flush chunked bulkWrite batches to bound RAM usage
+    const BATCH_SIZE = 500;
+    const cursor = Student.find(query)
+      .select('_id hostel hostelId organizationId fees validDate startDate')
+      .lean()
+      .cursor({ batchSize: BATCH_SIZE });
+
+    let bulkOps = [];
+    let created = 0;
+    let skipped = 0;
+    let processed = 0;
+
+    const flushBatch = async () => {
+      if (bulkOps.length === 0) return;
+      const writeResult = await Fee.bulkWrite(bulkOps, { ordered: false });
+      created += writeResult.upsertedCount || 0;
+      skipped += writeResult.matchedCount || 0;
+      bulkOps = [];
+    };
+
+    try {
+      for await (const student of cursor) {
+        processed++;
+        let derivedDueDate = student.validDate || new Date();
+        if (student.startDate) {
+          if (targetM >= 0 && !isNaN(targetY)) {
+            const joinD = new Date(student.startDate);
+            if (!isNaN(joinD.getTime())) {
+              const diffMonths = (targetY - joinD.getFullYear()) * 12 + (targetM - joinD.getMonth());
+              derivedDueDate = calculateCycleDueDate(student.startDate, Math.max(0, diffMonths));
+            }
+          } else {
+            derivedDueDate = calculateCycleDueDate(student.startDate, 0);
           }
-        } else {
-          derivedDueDate = calculateCycleDueDate(student.startDate, 0);
+        }
+
+        bulkOps.push({
+          updateOne: {
+            filter: {
+              studentId: student._id,
+              month,
+            },
+            update: {
+              $setOnInsert: {
+                studentId: student._id,
+                organizationId: student.organizationId || req.tenant?.organizationId || null,
+                hostelId: student.hostelId || null,
+                hostel: student.hostel || 'Q2',
+                month,
+                amount: student.fees || 0,
+                paidAmount: 0,
+                status: 'unpaid',
+                dueDate: derivedDueDate,
+              },
+            },
+            upsert: true,
+          },
+        });
+
+        if (bulkOps.length >= BATCH_SIZE) {
+          await flushBatch();
         }
       }
+      await flushBatch();
+    } finally {
+      await cursor.close().catch(() => {});
+    }
 
-      return {
-        updateOne: {
-          filter: {
-            studentId: student._id,
-            month,
-          },
-          update: {
-            $setOnInsert: {
-              studentId: student._id,
-              organizationId: student.organizationId || req.tenant?.organizationId || null,
-              hostelId: student.hostelId || null,
-              hostel: student.hostel || 'Q2',
-              month,
-              amount: student.fees || 0,
-              paidAmount: 0,
-              status: 'unpaid',
-              dueDate: derivedDueDate,
-            },
-          },
-          upsert: true,
-        },
-      };
-    });
-
-    const writeResult = await Fee.bulkWrite(bulkOps, { ordered: false });
-    const created = writeResult.upsertedCount || 0;
-    const skipped = writeResult.matchedCount || 0;
+    if (processed === 0) {
+      return res.status(200).json({
+        success: true,
+        message: 'No active students found for fee generation',
+        created: 0,
+        skipped: 0,
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -739,11 +766,7 @@ const { startSafeTransaction } = require('../utils/transaction');
 // @desc    Record a fee payment (handles fees, fee_payments, security_deposits, and students table)
 // @route   POST /api/fees/collect
 const collectPayment = async (req, res) => {
-  const tx = await startSafeTransaction();
-  const session = tx.session;
-  const withSession = (q) => (session ? q.session(session) : q);
-  const sessionOpts = session ? { session, ordered: true } : { ordered: true };
-
+  let tx = null;
   let idempotencyKey = null;
   let orgId = null;
 
@@ -761,13 +784,11 @@ const collectPayment = async (req, res) => {
         : undefined;
 
     if (!studentId || !month || receivedAmount === undefined || receivedAmount === null || !paymentMode) {
-      await tx.abort();
       return res.status(400).json({ success: false, message: 'Missing required fields: studentId, month, receivedAmount, paymentMode' });
     }
 
     const numReceived = Number(receivedAmount);
     if (isNaN(numReceived) || numReceived <= 0) {
-      await tx.abort();
       return res.status(400).json({ success: false, message: 'Received amount must be greater than zero' });
     }
 
@@ -775,29 +796,10 @@ const collectPayment = async (req, res) => {
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
     if (!isSuperAdmin && !orgId) {
-      await tx.abort();
       return res.status(403).json({ success: false, message: 'Organization tenant context required' });
     }
 
-    // Idempotency check: prevent duplicate financial charges on network retry
-    if (idempotencyKey) {
-      const existingPayment = await withSession(FeePayment.findOne({
-        idempotencyKey,
-        ...(orgId ? { organizationId: orgId } : {})
-      }));
-
-      if (existingPayment) {
-        await tx.abort();
-        return res.status(200).json({
-          success: true,
-          data: existingPayment,
-          idempotent: true,
-          message: 'Payment already recorded successfully (idempotent response)'
-        });
-      }
-    }
-
-    // Verify student belongs to this tenant
+    // Run read-only pre-checks BEFORE opening MongoDB transaction locks
     const studentQuery = { _id: studentId };
     if (!isSuperAdmin) {
       studentQuery.organizationId = orgId || new mongoose.Types.ObjectId();
@@ -805,20 +807,49 @@ const collectPayment = async (req, res) => {
       studentQuery.organizationId = orgId;
     }
 
-    const student = await withSession(Student.findOne(studentQuery));
+    const [existingIdemPayment, student] = await Promise.all([
+      idempotencyKey
+        ? FeePayment.findOne({
+            idempotencyKey,
+            ...(orgId ? { organizationId: orgId } : {}),
+          }).lean()
+        : Promise.resolve(null),
+      Student.findOne(studentQuery).lean(),
+    ]);
+
+    if (existingIdemPayment) {
+      return res.status(200).json({
+        success: true,
+        data: existingIdemPayment,
+        idempotent: true,
+        message: 'Payment already recorded successfully (idempotent response)'
+      });
+    }
+
     if (!student) {
-      await tx.abort();
       return res.status(404).json({ success: false, message: 'Student not found in this organization' });
     }
     const actualHostel = student.hostel || hostel;
 
-    // Calculate authoritative payable breakdown
-    const breakdown = await feeService.calculatePayableFee({
-      studentId: student._id,
-      hostelId: student.hostelId,
-      feeMonth: month,
-      organizationId: orgId,
-    });
+    const Hostel = require('../models/Hostel');
+    const Organization = require('../models/Organization');
+
+    const [breakdown, preCheckFee, hostelDoc, organizationDoc] = await Promise.all([
+      feeService.calculatePayableFee({
+        studentId: student._id,
+        hostelId: student.hostelId,
+        feeMonth: month,
+        organizationId: orgId,
+      }),
+      Fee.findOne({ studentId, month, ...(orgId ? { organizationId: orgId } : {}) }).lean(),
+      student.hostelId
+        ? Hostel.findById(student.hostelId).lean()
+        : Hostel.findOne({
+            ...(orgId ? { organizationId: orgId } : {}),
+            $or: [{ code: actualHostel }, { name: actualHostel }],
+          }).lean(),
+      orgId ? Organization.findById(orgId).lean() : Promise.resolve(null),
+    ]);
 
     const explicitFeeAmount = amount !== undefined && amount !== null ? Number(amount) : null;
     const numAmount = student.fees > 0 ? Number(student.fees) : (Number(amount) || breakdown.baseFee);
@@ -826,22 +857,18 @@ const collectPayment = async (req, res) => {
     const numDiscount = Number(discount) || 0;
     const numSecDeposit = Number(securityDeposit) || 0;
 
-    // If explicit fee amount was sent without explicit late fee, and receivedAmount matches base + deposit:
     if (explicitFeeAmount !== null && lateFee === undefined && Math.abs((explicitFeeAmount + numSecDeposit) - numReceived) < 0.01) {
       numLateFee = 0;
     }
 
-    // Validate security deposit liability
     if (numSecDeposit > 0) {
       if (breakdown.isDepositFullyPaid || breakdown.depositDue === 0) {
-        await tx.abort();
         return res.status(400).json({
           success: false,
           message: 'Security deposit has already been fully paid for this student and cannot be charged again.'
         });
       }
       if (numSecDeposit > breakdown.depositDue) {
-        await tx.abort();
         return res.status(400).json({
           success: false,
           message: `Security deposit amount (₹${numSecDeposit}) exceeds the outstanding deposit balance of ₹${breakdown.depositDue}.`
@@ -849,58 +876,42 @@ const collectPayment = async (req, res) => {
       }
     }
 
-    // Explicit allocation validation:
-    // If client specified an intended fee amount and security deposit amount,
-    // their sum (including late fee and discount on fee) must match the receivedAmount.
     const computedFeeTarget = explicitFeeAmount !== null
       ? Math.max(0, explicitFeeAmount + numLateFee - numDiscount)
       : Math.max(0, numAmount + numLateFee - numDiscount);
 
     if (explicitFeeAmount !== null && Math.abs((computedFeeTarget + numSecDeposit) - numReceived) > 0.01) {
-      await tx.abort();
       return res.status(400).json({
         success: false,
         message: `Allocation mismatch: received amount (₹${numReceived}) does not match the sum of fee allocation (₹${computedFeeTarget}) and security deposit (₹${numSecDeposit}).`
       });
     }
 
-    // Determine fee portion vs deposit portion
     const feeCore = Math.max(0, numReceived - numSecDeposit);
     const totalDue = Math.max(0, numAmount + numLateFee - numDiscount);
 
     if (Math.abs((feeCore + numSecDeposit) - numReceived) > 0.01) {
-      await tx.abort();
       return res.status(400).json({
         success: false,
         message: `Sum of fee allocation (₹${feeCore}) and deposit allocation (₹${numSecDeposit}) must equal total received amount (₹${numReceived}).`
       });
     }
 
-    // Check fee payment status
-    const feeFilter = { studentId, month };
-    if (orgId) feeFilter.organizationId = orgId;
-    let feeRow = await withSession(Fee.findOne(feeFilter));
-    if (feeRow && !feeRow.hostel && actualHostel) {
-      feeRow.hostel = actualHostel;
-    }
-
-    if (feeRow && feeRow.status === 'paid' && feeCore > 0) {
-      await tx.abort();
+    if (preCheckFee && preCheckFee.status === 'paid' && feeCore > 0) {
       return res.status(400).json({
         success: false,
         message: `Monthly fee for ${month} is already fully paid. Only outstanding security deposit can be collected.`
       });
     }
 
-    if (feeRow && feeRow.status === 'paid' && breakdown.depositDue === 0) {
-      await tx.abort();
+    if (preCheckFee && preCheckFee.status === 'paid' && breakdown.depositDue === 0) {
       return res.status(400).json({
         success: false,
         message: 'Both monthly fee and security deposit are already fully settled. No payment due.'
       });
     }
 
-    // Generate or validate distinct receipt numbers
+    // Generate or validate distinct receipt numbers BEFORE opening transaction
     let generatedFeeReceiptNo = null;
     if (feeCore > 0 && !receiptNo) {
       const branchCode = actualHostel ? actualHostel.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() : 'RCPT';
@@ -914,23 +925,23 @@ const collectPayment = async (req, res) => {
         generatedFeeReceiptNo = `RCPT-FEE-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`;
       }
     }
-    const feeReceiptNo = feeCore > 0
-      ? (receiptNo || generatedFeeReceiptNo)
-      : null;
+    const feeReceiptNo = feeCore > 0 ? (receiptNo || generatedFeeReceiptNo) : null;
     const depositReceiptNo = numSecDeposit > 0
       ? (reqDepositReceiptNo || (feeCore === 0 ? receiptNo : null) || `RCPT-DEP-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`)
       : null;
 
-    // Check duplicate receipt numbers within organization
-    if (orgId && feeReceiptNo) {
-      const existingReceipt = await withSession(FeePayment.findOne({
-        receiptNo: feeReceiptNo,
-        organizationId: orgId
-      }));
+    if (orgId && (feeReceiptNo || depositReceiptNo)) {
+      const [existingReceipt, existingDepositReceipt] = await Promise.all([
+        feeReceiptNo
+          ? FeePayment.findOne({ receiptNo: feeReceiptNo, organizationId: orgId }).lean()
+          : Promise.resolve(null),
+        depositReceiptNo
+          ? SecurityDeposit.findOne({ receiptNo: depositReceiptNo, organizationId: orgId }).lean()
+          : Promise.resolve(null),
+      ]);
 
       if (existingReceipt) {
         if (idempotencyKey && existingReceipt.idempotencyKey === idempotencyKey) {
-          await tx.abort();
           return res.status(200).json({
             success: true,
             data: existingReceipt,
@@ -938,27 +949,39 @@ const collectPayment = async (req, res) => {
             message: 'Payment already recorded successfully (idempotent response)'
           });
         }
-        await tx.abort();
         return res.status(409).json({
           success: false,
           message: `Receipt number "${feeReceiptNo}" has already been issued.`
         });
       }
-    }
-
-    if (orgId && depositReceiptNo) {
-      const existingDepositReceipt = await withSession(SecurityDeposit.findOne({
-        receiptNo: depositReceiptNo,
-        organizationId: orgId
-      }));
 
       if (existingDepositReceipt) {
-        await tx.abort();
         return res.status(409).json({
           success: false,
           message: `Security Deposit Receipt number "${depositReceiptNo}" has already been issued.`
         });
       }
+    }
+
+    // Open transaction ONLY for the authoritative atomic writes
+    tx = await startSafeTransaction();
+    const session = tx.session;
+    const withSession = (q) => (session ? q.session(session) : q);
+    const sessionOpts = session ? { session, ordered: true } : { ordered: true };
+
+    const feeFilter = { studentId, month };
+    if (orgId) feeFilter.organizationId = orgId;
+    let feeRow = await withSession(Fee.findOne(feeFilter));
+    if (feeRow && !feeRow.hostel && actualHostel) {
+      feeRow.hostel = actualHostel;
+    }
+
+    if (feeRow && feeRow.status === 'paid' && feeCore > 0) {
+      await tx.abort();
+      return res.status(400).json({
+        success: false,
+        message: `Monthly fee for ${month} is already fully paid. Only outstanding security deposit can be collected.`
+      });
     }
 
     // 1. Ensure or update monthly fee row
@@ -994,10 +1017,63 @@ const collectPayment = async (req, res) => {
     }
 
     const now = new Date();
-
-    // 2. Create the FeePayment record (tracks fee allocation + cross-reference to deposit receipt)
     const primaryReceiptNo = feeReceiptNo || depositReceiptNo;
+    let newPaidAmount = (feeRow.paidAmount || 0) + (feeCore > 0 ? feeCore : 0);
+
+    // Build receipt snapshot in memory (zero post-commit re-reads/rewrites)
+    const origin = req.get('origin') || `${req.protocol}://${req.get('host')}`;
+    const paymentId = new mongoose.Types.ObjectId();
+    const previouslyCollected = breakdown.securityDepositCollected || 0;
+    const totalPaidNow = previouslyCollected + numSecDeposit;
+    const isDepositSettled = numSecDeposit > 0 && totalPaidNow >= breakdown.securityDepositRequired;
+    const depositDocForSnapshot = numSecDeposit > 0
+      ? {
+          amount: breakdown.securityDepositRequired || student.securityDeposit || numSecDeposit,
+          paidAmount: totalPaidNow,
+          status: isDepositSettled ? 'collected' : 'pending',
+          collectedDate: now,
+          receiptNo: depositReceiptNo,
+        }
+      : null;
+
+    const receiptSnapshot = feeCore > 0 && primaryReceiptNo
+      ? receiptService.buildReceiptSnapshot({
+          payment: {
+            _id: paymentId,
+            studentId,
+            hostel: actualHostel,
+            month,
+            amount: feeCore,
+            lateFee: numLateFee,
+            discount: numDiscount,
+            securityDeposit: numSecDeposit,
+            paymentMode,
+            paymentDate: now,
+            receiptNo: primaryReceiptNo,
+            depositReceiptNo: depositReceiptNo || undefined,
+            adminName: req.user.name,
+            transactionId: transactionId || null,
+            bankName: bankName || null,
+          },
+          fee: {
+            ...(feeRow.toObject ? feeRow.toObject() : feeRow),
+            amount: numAmount,
+            lateFee: numLateFee,
+            discount: numDiscount,
+            paidAmount: newPaidAmount,
+            receiptNo: feeReceiptNo,
+          },
+          student,
+          hostel: hostelDoc,
+          organization: organizationDoc,
+          baseUrl: origin,
+          depositDoc: depositDocForSnapshot,
+        })
+      : null;
+
+    // 2. Create the FeePayment record with embedded immutable receiptSnapshot
     const payments = await FeePayment.create([{
+      _id: paymentId,
       feeId: feeRow._id,
       studentId,
       organizationId: orgId || null,
@@ -1018,6 +1094,7 @@ const collectPayment = async (req, res) => {
       notes: notes || null,
       transactionId: transactionId || null,
       bankName: bankName || null,
+      ...(receiptSnapshot ? { receiptSnapshot } : {}),
       ...(idempotencyKey ? { idempotencyKey } : {}),
     }], sessionOpts);
     const payment = payments[0];
@@ -1030,12 +1107,8 @@ const collectPayment = async (req, res) => {
         ...(orgId ? { organizationId: orgId } : {}),
       }));
 
-      const previouslyCollected = breakdown.securityDepositCollected || 0;
-      const totalPaidNow = previouslyCollected + numSecDeposit;
-      const isSettled = totalPaidNow >= breakdown.securityDepositRequired;
-
       if (pendingDeposit) {
-        pendingDeposit.status = isSettled ? 'collected' : 'pending';
+        pendingDeposit.status = isDepositSettled ? 'collected' : 'pending';
         if (!pendingDeposit.amount || pendingDeposit.amount < totalPaidNow) {
           pendingDeposit.amount = breakdown.securityDepositRequired || student.securityDeposit || totalPaidNow;
         }
@@ -1057,7 +1130,7 @@ const collectPayment = async (req, res) => {
           amount: breakdown.securityDepositRequired || student.securityDeposit || numSecDeposit,
           paidAmount: totalPaidNow,
           collectedDate: now,
-          status: isSettled ? 'collected' : 'pending',
+          status: isDepositSettled ? 'collected' : 'pending',
           paymentMode,
           receiptNo: depositReceiptNo,
           adminId: req.user._id,
@@ -1069,16 +1142,13 @@ const collectPayment = async (req, res) => {
     }
 
     // 4. Update Fee status and extend validDate if fee was collected
-    let newPaidAmount = feeRow.paidAmount || 0;
     if (feeCore > 0) {
-      newPaidAmount += feeCore;
       if (newPaidAmount >= totalDue) {
         await Fee.findByIdAndUpdate(
           feeRow._id,
           { status: 'paid', paidAmount: newPaidAmount, paidDate: now, receiptNo: feeReceiptNo },
           session ? { session } : undefined
         );
-        // Authoritatively extend validDate to the next billing cycle
         const currentValid = student?.validDate ? new Date(student.validDate) : new Date();
         const nextDue = new Date(Math.max(currentValid.getTime(), Date.now()));
         nextDue.setMonth(nextDue.getMonth() + 1);
@@ -1088,9 +1158,7 @@ const collectPayment = async (req, res) => {
           session ? { session } : undefined
         );
 
-        // Automatically resolve open fee payment alerts and reminders for this resident
         if (student?.userId) {
-          const Notification = require('../models/Notification');
           await Notification.updateMany(
             { userId: student.userId, title: { $regex: /fee|due|reminder/i }, isRead: false },
             { $set: { isRead: true } },
@@ -1158,21 +1226,6 @@ const collectPayment = async (req, res) => {
       notes,
     } : null;
 
-    let receiptSnapshot = null;
-    if (feeCore > 0 && primaryReceiptNo) {
-      try {
-        const origin = req.get('origin') || `${req.protocol}://${req.get('host')}`;
-        receiptSnapshot = await receiptService.getReceiptByNumber(primaryReceiptNo, {
-          user: req.user,
-          tenant: req.tenant,
-          isSuperAdmin,
-          baseUrl: origin,
-        });
-      } catch (snapErr) {
-        // Non-blocking fallback
-      }
-    }
-
     return res.status(200).json({
       success: true,
       data: {
@@ -1183,10 +1236,9 @@ const collectPayment = async (req, res) => {
       }
     });
   } catch (error) {
-    await tx.abort();
+    if (tx) await tx.abort();
     if (error.code === 11000 || error.code === 112 || (error.hasErrorLabel && error.hasErrorLabel('TransientTransactionError')) || (error.message && error.message.includes('Write conflict'))) {
       if (idempotencyKey) {
-        // Poll briefly for concurrent winning write or transaction commit
         for (let attempt = 0; attempt < 6; attempt++) {
           await new Promise((r) => setTimeout(r, 80));
           const existingPayment = await FeePayment.findOne({

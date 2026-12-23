@@ -15,10 +15,10 @@ const attendanceSchema = new mongoose.Schema(
 
 // Dominant Query Indexes
 attendanceSchema.index({ userId: 1, date: 1 }, { unique: true });
-attendanceSchema.index({ organizationId: 1, hostel: 1, date: -1 });
-attendanceSchema.index({ organizationId: 1, studentId: 1, date: -1 });
-attendanceSchema.index({ organizationId: 1, date: -1 });
-attendanceSchema.index({ organizationId: 1, date: 1, status: 1 });
+attendanceSchema.index({ organizationId: 1, hostel: 1, date: -1, _id: -1 });
+attendanceSchema.index({ organizationId: 1, studentId: 1, date: -1, _id: -1 });
+attendanceSchema.index({ organizationId: 1, date: -1, _id: -1 });
+attendanceSchema.index({ organizationId: 1, status: 1, date: 1 });
 attendanceSchema.index({ organizationId: 1, hostelId: 1, date: 1 });
 
 module.exports = mongoose.model('Attendance', attendanceSchema);

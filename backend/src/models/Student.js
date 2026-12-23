@@ -75,7 +75,6 @@ const studentSchema = new mongoose.Schema(
       type: String,
       enum: ['NOT_REQUIRED', 'PENDING', 'IN_PROGRESS', 'SUBMITTED', 'NEEDS_UPDATE'],
       default: 'NOT_REQUIRED',
-      index: true,
     },
     profileCompletionPercentage: {
       type: Number,
@@ -145,20 +144,27 @@ const studentSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-studentSchema.index({ organizationId: 1, studentCode: 1 });
+studentSchema.index(
+  { organizationId: 1, studentCode: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { studentCode: { $type: 'string' } },
+  }
+);
 studentSchema.index({ organizationId: 1, registrationFormVersion: 1 });
 studentSchema.index({ organizationId: 1, profileCompletionStatus: 1 });
-studentSchema.index({ organizationId: 1, createdAt: -1 });
 studentSchema.index({ organizationId: 1, hostelId: 1 });
-studentSchema.index({ organizationId: 1, isActive: 1, createdAt: -1 });
+studentSchema.index({ organizationId: 1, status: 1, hostelId: 1 });
+studentSchema.index({ hostelId: 1, isActive: 1 });
+studentSchema.index({ organizationId: 1, isActive: 1, createdAt: -1, _id: -1 });
+studentSchema.index({ organizationId: 1, hostel: 1, isActive: 1, createdAt: -1, _id: -1 });
 studentSchema.index({ organizationId: 1, hostel: 1, createdAt: -1 });
-studentSchema.index({ organizationId: 1, hostel: 1, isActive: 1 });
-studentSchema.index({ organizationId: 1, validDate: 1, isActive: 1 });
+studentSchema.index({ organizationId: 1, isActive: 1, validDate: 1, createdAt: -1 });
 studentSchema.index({ organizationId: 1, name: 1, phone: 1 });
-studentSchema.index({ hostel: 1 });
-studentSchema.index({ isActive: 1 });
-studentSchema.index({ hostel: 1, validDate: 1, isActive: 1 });
-studentSchema.index({ userId: 1, isActive: 1 });
+studentSchema.index(
+  { organizationId: 1, roomNo: 1, name: 1, _id: 1 },
+  { collation: { locale: 'en', numericOrdering: true } }
+);
 
 // Virtual: compute whether subscription is valid
 studentSchema.virtual('isValid').get(function () {

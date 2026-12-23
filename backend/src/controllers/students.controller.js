@@ -1,10 +1,12 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
+const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const Student = require('../models/Student');
 const Room = require('../models/Room');
 const Notification = require('../models/Notification');
 const RegistrationForm = require('../models/RegistrationForm');
+const InvoiceSequence = require('../models/InvoiceSequence');
 const { sendStudentCredentials, sendAdminNewStudentRegisteredNotification, getTrustedFrontendUrl } = require('../utils/email');
 const { addEmailJob } = require('../queues/queueManager');
 const studentService = require('../services/student.service');
@@ -197,16 +199,12 @@ const getStudent = async (req, res) => {
 // @route   POST /api/students
 // @access  Admin
 const createStudent = async (req, res) => {
-  const tx = await startSafeTransaction();
-  const session = tx.session;
-  const withSession = (q) => (session ? q.session(session) : q);
-  const sessionOpts = session ? { session, ordered: true } : { ordered: true };
-  
+  let tx = null;
+
   try {
     const { name, username, email, phone, parentPhone, guardian, roomNo, hostel, fees, startDate, validDate, password, initialFeePaid } = req.body;
 
     if (!name || !email) {
-      await tx.abort();
       return res.status(400).json({ success: false, message: 'name and email are required' });
     }
 
@@ -215,7 +213,6 @@ const createStudent = async (req, res) => {
 
     const orgId = req.organizationId || req.tenant?.organizationId || req.user?.activeOrganizationId;
     if (!orgId) {
-      await tx.abort();
       return res.status(403).json({
         success: false,
         code: 'TENANT_CONTEXT_REQUIRED',
@@ -223,13 +220,12 @@ const createStudent = async (req, res) => {
       });
     }
 
-    // Resolve hostelDoc canonically (strictly scoped to organizationId)
+    // Resolve hostelDoc canonically BEFORE opening DB transaction
     const Hostel = require('../models/Hostel');
     let hostelDoc = null;
     if (req.body.hostelId && mongoose.Types.ObjectId.isValid(req.body.hostelId)) {
-      hostelDoc = await withSession(Hostel.findOne({ _id: req.body.hostelId, organizationId: orgId }));
+      hostelDoc = await Hostel.findOne({ _id: req.body.hostelId, organizationId: orgId }).lean();
       if (!hostelDoc) {
-        await tx.abort();
         return res.status(403).json({
           success: false,
           code: 'HOSTEL_ACCESS_DENIED',
@@ -238,23 +234,22 @@ const createStudent = async (req, res) => {
       }
     }
     if (!hostelDoc && hostel) {
-      hostelDoc = await withSession(Hostel.findOne({ organizationId: orgId, code: hostel }));
+      hostelDoc = await Hostel.findOne({ organizationId: orgId, code: hostel }).lean();
       if (!hostelDoc) {
-        hostelDoc = await withSession(Hostel.findOne({ organizationId: orgId, name: hostel }));
+        hostelDoc = await Hostel.findOne({ organizationId: orgId, name: hostel }).lean();
       }
     }
 
     if (!hostelDoc) {
       const defaultHostelId = req.tenant?.hostelId || req.user.activeHostelId;
       if (defaultHostelId && mongoose.Types.ObjectId.isValid(defaultHostelId)) {
-        hostelDoc = await withSession(Hostel.findOne({ _id: defaultHostelId, organizationId: orgId }));
+        hostelDoc = await Hostel.findOne({ _id: defaultHostelId, organizationId: orgId }).lean();
       } else if (Array.isArray(req.user.hostels) && req.user.hostels.length > 0) {
-        hostelDoc = await withSession(Hostel.findOne({ organizationId: orgId, code: req.user.hostels[0] }));
+        hostelDoc = await Hostel.findOne({ organizationId: orgId, code: req.user.hostels[0] }).lean();
       }
     }
 
     if (hostelDoc && (hostelDoc.status === 'SUSPENDED' || hostelDoc.status === 'INACTIVE')) {
-      await tx.abort();
       return res.status(400).json({
         success: false,
         code: 'HOSTEL_SUSPENDED',
@@ -265,7 +260,6 @@ const createStudent = async (req, res) => {
     // Verify Admin has legitimate authority over this specific hostel branch in the database
     const isSuperAdmin = req.user.role === 'super_admin' || req.user.isSuperAdmin || req.tenant?.isSuperAdmin;
     if (!isSuperAdmin && (hostelDoc || hostel) && !assertHostelAccess(req, hostelDoc || hostel)) {
-      await tx.abort();
       return res.status(403).json({
         success: false,
         code: 'UNAUTHORIZED_BRANCH_ACCESS',
@@ -273,32 +267,59 @@ const createStudent = async (req, res) => {
       });
     }
 
-    // SaaS subscription limits on student capacity removed per policy (unlimited residents)
-
     const resolvedBranchCode = hostelDoc ? hostelDoc.code : (hostel || 'Q2');
 
-    const dynamicCustom = await resolveAndValidateStudentCustomSubmission({
-      organizationId: orgId,
-      hostelId: hostelDoc?._id || null,
-      requestedFormVersion: req.body.registrationFormVersion,
-      rawCustomFields: req.body.customFields,
-      rawCustomFieldFiles: req.body.customFieldFiles,
-      actorUserId: req.user._id,
-    });
+    // Run custom field validation, bcrypt hashing, and atomic studentCode generation OUTSIDE transaction
+    const [dynamicCustom, passwordHash, existingUserCheck] = await Promise.all([
+      resolveAndValidateStudentCustomSubmission({
+        organizationId: orgId,
+        hostelId: hostelDoc?._id || null,
+        requestedFormVersion: req.body.registrationFormVersion,
+        rawCustomFields: req.body.customFields,
+        rawCustomFieldFiles: req.body.customFieldFiles,
+        actorUserId: req.user._id,
+      }),
+      bcrypt.hash(finalPassword, 12),
+      User.findOne({ $or: [{ email: email.toLowerCase() }, { username: finalUsername }] })
+        .select('registrationStatus email')
+        .lean(),
+    ]);
+
+    if (existingUserCheck && !(existingUserCheck.registrationStatus === 'pending_approval' && existingUserCheck.email === email.toLowerCase())) {
+      return res.status(409).json({ success: false, message: 'Email or username already exists' });
+    }
+
+    // Generate atomic studentCode via InvoiceSequence counter (race-safe, outside tx)
+    let finalStudentCode = req.body.studentCode;
+    if (!finalStudentCode) {
+      const year = new Date(startDate || Date.now()).getFullYear();
+      const cleanHostel = resolvedBranchCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const seqRecord = await InvoiceSequence.findOneAndUpdate(
+        { organizationId: orgId, year, prefix: `STU-${cleanHostel}` },
+        { $inc: { seq: 1 } },
+        { new: true, upsert: true, setDefaultsOnInsert: true }
+      );
+      finalStudentCode = `${cleanHostel}S${year}${String(seqRecord.seq).padStart(3, '0')}`;
+    }
 
     // Generate secure single-use activation token for account setup
     const rawActivationToken = crypto.randomBytes(32).toString('hex');
     const hashedActivationToken = crypto.createHash('sha256').update(rawActivationToken).digest('hex');
     const activationExpires = new Date(Date.now() + 48 * 60 * 60 * 1000); // 48 hours
 
-    // Check for existing user/username
+    // Open transaction ONLY for coordinated multi-document writes
+    tx = await startSafeTransaction();
+    const session = tx.session;
+    const withSession = (q) => (session ? q.session(session) : q);
+    const sessionOpts = session ? { session, ordered: true } : { ordered: true };
+
     let user;
     const existingUser = await withSession(User.findOne({ $or: [{ email: email.toLowerCase() }, { username: finalUsername }] }));
     if (existingUser) {
       if (existingUser.registrationStatus === 'pending_approval' && existingUser.email === email.toLowerCase()) {
         existingUser.name = name;
         existingUser.username = finalUsername;
-        existingUser.password = finalPassword;
+        existingUser.password = passwordHash;
         existingUser.role = 'student';
         existingUser.registrationStatus = 'active';
         existingUser.status = 'ACTIVE';
@@ -317,12 +338,11 @@ const createStudent = async (req, res) => {
         return res.status(409).json({ success: false, message: 'Email or username already exists' });
       }
     } else {
-      // Create User account with temporary password & mustChangePassword
       const users = await User.create([{
         name,
         email: email.toLowerCase(),
         username: finalUsername,
-        password: finalPassword,
+        password: passwordHash,
         role: 'student',
         registrationStatus: 'active',
         status: 'ACTIVE',
@@ -335,15 +355,6 @@ const createStudent = async (req, res) => {
         activeOrganizationId: orgId || null,
       }], sessionOpts);
       user = users[0];
-    }
-
-    // Generate studentCode if not provided (e.g. Q2S2026001)
-    let finalStudentCode = req.body.studentCode;
-    if (!finalStudentCode) {
-      const year = new Date(startDate || Date.now()).getFullYear();
-      const count = await withSession(Student.countDocuments({ organizationId: orgId }));
-      const cleanHostel = resolvedBranchCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
-      finalStudentCode = `${cleanHostel}S${year}${String(count + 1).padStart(3, '0')}`;
     }
 
     const parsedSecurityDeposit = Number(req.body.securityDeposit) >= 0 ? Number(req.body.securityDeposit) : 0;
@@ -657,7 +668,7 @@ const createStudent = async (req, res) => {
       data: { user: user.toJSON(), student, receipts }
     });
   } catch (error) {
-    await tx.abort();
+    if (tx) await tx.abort();
     if (error.code === 11000) {
       return res.status(409).json({ success: false, message: 'A student or user with this email or username already exists' });
     }
@@ -1065,10 +1076,25 @@ const getPendingRegistrations = async (req, res) => {
       }
     }
 
-    const pendingUsers = await User.find(query).sort({ 'registrationDetails.submittedAt': -1, createdAt: -1 });
+    const { page, limit, skip } = parsePagination(req.query, 50);
+
+    const [total, pendingUsers] = await Promise.all([
+      User.countDocuments(query),
+      User.find(query)
+        .select('name email registrationDetails hostels createdAt registrationStatus')
+        .sort({ 'registrationDetails.submittedAt': -1, createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
+
     return res.status(200).json({
       success: true,
       count: pendingUsers.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit) || (total === 0 ? 0 : 1),
       data: pendingUsers.map((u) => ({
         id: u._id,
         name: u.name,
@@ -1168,10 +1194,7 @@ const rejectRegistration = async (req, res) => {
 // @route   POST /api/students/approve-and-register/:id
 // @access  Admin
 const approveAndRegisterStudent = async (req, res) => {
-  const tx = await startSafeTransaction();
-  const session = tx.session;
-  const sessionOpts = session ? { session, ordered: true } : { ordered: true };
-  const withSession = (q) => (session ? q.session(session) : q);
+  let tx = null;
 
   try {
     const { id } = req.params;
@@ -1200,39 +1223,64 @@ const approveAndRegisterStudent = async (req, res) => {
       userQuery.activeOrganizationId = orgId;
     }
 
+    // Pre-fetch, validate, pre-hash password, and allocate atomic studentCode BEFORE opening transaction
+    const preUser = await User.findOne(userQuery).lean();
+    if (!preUser) {
+      return res.status(404).json({ success: false, message: 'Applicant user not found in your organization' });
+    }
+
+    const finalEmail = (email || preUser.email || '').toLowerCase().trim();
+    const finalUsername = (username || finalEmail).toLowerCase().trim();
+    const finalPassword = password || finalEmail;
+    const finalHostel = hostel || preUser.registrationDetails?.hostel || preUser.hostels?.[0] || 'Q2';
+    const finalPhone = phone || preUser.registrationDetails?.phone || '';
+    const finalName = name || preUser.name || 'Resident';
+
+    const targetOrgId = orgId || req.tenant?.organizationId || req.user?.activeOrganizationId;
+    const Hostel = require('../models/Hostel');
+    const hostelDoc = await Hostel.findOne({ organizationId: targetOrgId, code: finalHostel }).lean();
+
+    const [dynamicCustom, passwordHash] = await Promise.all([
+      resolveAndValidateStudentCustomSubmission({
+        organizationId: targetOrgId,
+        hostelId: hostelDoc?._id || null,
+        requestedFormVersion: req.body.registrationFormVersion,
+        rawCustomFields: req.body.customFields,
+        rawCustomFieldFiles: req.body.customFieldFiles,
+        actorUserId: req.user._id,
+      }),
+      bcrypt.hash(finalPassword, 12),
+    ]);
+
+    // Generate atomic studentCode via InvoiceSequence counter outside tx
+    let finalStudentCode = req.body.studentCode;
+    if (!finalStudentCode) {
+      const year = new Date(startDate || Date.now()).getFullYear();
+      const cleanHostel = (finalHostel || 'Q2').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const seqRecord = await InvoiceSequence.findOneAndUpdate(
+        { organizationId: targetOrgId, year, prefix: `STU-${cleanHostel}` },
+        { $inc: { seq: 1 } },
+        { new: true, upsert: true, setDefaultsOnInsert: true }
+      );
+      finalStudentCode = `${cleanHostel}S${year}${String(seqRecord.seq).padStart(3, '0')}`;
+    }
+
+    tx = await startSafeTransaction();
+    const session = tx.session;
+    const sessionOpts = session ? { session, ordered: true } : { ordered: true };
+    const withSession = (q) => (session ? q.session(session) : q);
+
     const user = await withSession(User.findOne(userQuery));
     if (!user) {
       await tx.abort();
       return res.status(404).json({ success: false, message: 'Applicant user not found in your organization' });
     }
 
-
-    const finalEmail = (email || user.email || '').toLowerCase().trim();
-    // User ID, Email, and Password default to Google authentication email if not provided
-    const finalUsername = (username || finalEmail).toLowerCase().trim();
-    const finalPassword = password || finalEmail;
-    const finalHostel = hostel || user.registrationDetails?.hostel || user.hostels?.[0] || 'Q2';
-    const finalPhone = phone || user.registrationDetails?.phone || '';
-    const finalName = name || user.name || 'Resident';
-
-    const targetOrgId = orgId || req.tenant?.organizationId || req.user?.activeOrganizationId;
-    const Hostel = require('../models/Hostel');
-    const hostelDoc = await withSession(Hostel.findOne({ organizationId: targetOrgId, code: finalHostel }));
-
-    const dynamicCustom = await resolveAndValidateStudentCustomSubmission({
-      organizationId: targetOrgId,
-      hostelId: hostelDoc?._id || null,
-      requestedFormVersion: req.body.registrationFormVersion,
-      rawCustomFields: req.body.customFields,
-      rawCustomFieldFiles: req.body.customFieldFiles,
-      actorUserId: req.user._id,
-    });
-
     // Update user properties
     user.name = finalName;
     user.email = finalEmail;
     user.username = finalUsername;
-    user.password = finalPassword;
+    user.password = passwordHash;
     user.role = 'student';
     user.registrationStatus = 'active';
     user.hostels = [finalHostel];
@@ -1257,14 +1305,6 @@ const approveAndRegisterStudent = async (req, res) => {
 
     // Check if a Student profile already exists for this user
     let student = await withSession(Student.findOne({ userId: user._id }));
-    // Generate studentCode if not provided
-    let finalStudentCode = req.body.studentCode;
-    if (!finalStudentCode) {
-      const year = new Date(startDate || Date.now()).getFullYear();
-      const count = await withSession(Student.countDocuments({ organizationId: orgId }));
-      const cleanHostel = (finalHostel || 'Q2').toUpperCase().replace(/[^A-Z0-9]/g, '');
-      finalStudentCode = `${cleanHostel}S${year}${String(count + 1).padStart(3, '0')}`;
-    }
 
     const { deriveBillingCycle } = require('../utils/billingCycle');
     const studentStartDate = startDate ? new Date(startDate) : (student?.startDate || new Date());
@@ -1592,7 +1632,7 @@ const approveAndRegisterStudent = async (req, res) => {
       data: { user: user.toJSON(), student, receipts },
     });
   } catch (error) {
-    await tx.abort();
+    if (tx) await tx.abort();
     console.error('approveAndRegisterStudent error:', error);
     if (error.code === 11000) {
       return res.status(409).json({ success: false, message: 'A student or user with this email or username already exists' });
@@ -1692,81 +1732,135 @@ const forceResendUnconfirmedStudents = async (req, res) => {
     }
 
     const MAX_BATCH_SIZE = 100;
-    const users = await User.find(userFilter).limit(MAX_BATCH_SIZE);
-    const emailUtils = require('../utils/email');
-    const results = [];
+    const users = await User.find(userFilter)
+      .select('_id email username')
+      .limit(MAX_BATCH_SIZE)
+      .lean();
+
+    if (users.length === 0) {
+      return res.status(200).json({
+        success: true,
+        message: 'Processed 0 unconfirmed students',
+        batchLimit: MAX_BATCH_SIZE,
+        processedCount: 0,
+        dispatchedCount: 0,
+        failedCount: 0,
+        results: [],
+      });
+    }
+
+    const userIds = users.map((u) => u._id);
+    const studentFilter = { userId: { $in: userIds } };
+    if (orgId) {
+      studentFilter.organizationId = orgId;
+    }
+    const students = await Student.find(studentFilter)
+      .select('_id userId name email username studentCode hostel')
+      .lean();
+    const studentByUserId = new Map(students.map((s) => [String(s.userId), s]));
+
+    const userOps = [];
+    const studentOps = [];
+    const emailPayloads = [];
+    const now = new Date();
+    const activationExpires = new Date(now.getTime() + 48 * 60 * 60 * 1000);
+    const loginLink = `${frontendUrl}/login?role=student`;
 
     for (const user of users) {
       if (!user.email || !user.email.includes('@')) continue;
-
-      const studentFilter = { userId: user._id };
-      if (orgId) {
-        studentFilter.organizationId = orgId;
-      }
-      const student = await Student.findOne(studentFilter);
+      const student = studentByUserId.get(String(user._id));
       if (!student) continue;
 
-      // Generate fresh activation token valid for 48 hours
       const rawActivationToken = crypto.randomBytes(32).toString('hex');
       const hashedActivationToken = crypto.createHash('sha256').update(rawActivationToken).digest('hex');
-      const activationExpires = new Date(Date.now() + 48 * 60 * 60 * 1000);
 
-      user.activationToken = hashedActivationToken;
-      user.activationExpires = activationExpires;
-      user.mustChangePassword = true;
-      await user.save({ validateBeforeSave: false });
+      userOps.push({
+        updateOne: {
+          filter: { _id: user._id },
+          update: {
+            $set: {
+              activationToken: hashedActivationToken,
+              activationExpires,
+              mustChangePassword: true,
+            },
+          },
+        },
+      });
 
-      const activationLink = `${frontendUrl}/reset-password?token=${rawActivationToken}&type=activation`;
-      const loginLink = `${frontendUrl}/login?role=student`;
-      const correlationId = `force-activation-${student._id}-${Date.now()}`;
+      studentOps.push({
+        updateOne: {
+          filter: { _id: student._id },
+          update: {
+            $set: {
+              welcomeEmailStatus: 'pending',
+              welcomeEmailError: null,
+            },
+          },
+        },
+      });
 
-      try {
-        await emailUtils.sendStudentWelcomeEmail({
+      emailPayloads.push({
+        student,
+        payload: {
           to: student.email.toLowerCase(),
           name: student.name,
+          studentName: student.name,
           username: student.username || user.username,
           studentCode: student.studentCode || student.username,
           hostel: student.hostel || 'Q2',
-          activationLink,
+          hostelName: student.hostel || 'Q2',
+          studentDocId: student._id.toString(),
+          activationLink: `${frontendUrl}/reset-password?token=${rawActivationToken}&type=activation`,
           loginLink,
-          correlationId,
-        });
-
-        student.welcomeEmailStatus = 'sent';
-        student.welcomeEmailSentAt = new Date();
-        student.welcomeEmailError = null;
-        await student.save({ validateBeforeSave: false });
-
-        results.push({
-          studentId: student._id,
-          name: student.name,
-          email: student.email,
-          studentCode: student.studentCode,
-          status: 'SENT',
-        });
-      } catch (sendErr) {
-        student.welcomeEmailStatus = 'failed';
-        student.welcomeEmailError = sendErr.message;
-        await student.save({ validateBeforeSave: false });
-
-        results.push({
-          studentId: student._id,
-          name: student.name,
-          email: student.email,
-          studentCode: student.studentCode,
-          status: 'FAILED',
-          error: sendErr.message,
-        });
-      }
+          correlationId: `force-activation-${student._id}-${Date.now()}`,
+        },
+      });
     }
+
+    if (userOps.length > 0) {
+      await Promise.all([
+        User.bulkWrite(userOps, { ordered: false }),
+        Student.bulkWrite(studentOps, { ordered: false }),
+      ]);
+    }
+
+    const results = await Promise.all(
+      emailPayloads.map(async ({ student, payload }) => {
+        try {
+          const jobRes = await addEmailJob('STUDENT_WELCOME_ACTIVATION', payload, {
+            jobId: `force-activation-${student._id}-${Date.now()}`,
+          });
+          return {
+            studentId: student._id,
+            name: student.name,
+            email: student.email,
+            studentCode: student.studentCode,
+            status: 'QUEUED',
+            jobId: jobRes?.jobId || null,
+          };
+        } catch (enqueueErr) {
+          return {
+            studentId: student._id,
+            name: student.name,
+            email: student.email,
+            studentCode: student.studentCode,
+            status: 'FAILED',
+            error: enqueueErr.message,
+          };
+        }
+      })
+    );
+
+    const queuedCount = results.filter((r) => r.status === 'QUEUED').length;
+    const failedCount = results.filter((r) => r.status === 'FAILED').length;
 
     return res.status(200).json({
       success: true,
-      message: `Processed ${results.length} unconfirmed students`,
+      message: `Queued ${queuedCount} unconfirmed student invitation email(s)`,
       batchLimit: MAX_BATCH_SIZE,
       processedCount: results.length,
-      dispatchedCount: results.filter((r) => r.status === 'SENT').length,
-      failedCount: results.filter((r) => r.status === 'FAILED').length,
+      dispatchedCount: queuedCount,
+      failedCount,
       results,
     });
   } catch (error) {
@@ -1981,7 +2075,7 @@ const saveOwnProfileCompletionDraft = async (req, res) => {
     }
 
     await student.save();
-    await markSubmittedCustomFieldsUsed(formDoc._id, Object.keys(validated.customFields || {}));
+    await markSubmittedCustomFieldsUsed(student.organizationId, Object.keys(validated.customFields || {}));
 
     return res.status(200).json({
       success: true,
@@ -2057,7 +2151,7 @@ const submitOwnProfileCompletion = async (req, res) => {
     }
 
     await student.save();
-    await markSubmittedCustomFieldsUsed(formDoc._id, Object.keys(validated.customFields || {}));
+    await markSubmittedCustomFieldsUsed(student.organizationId, Object.keys(validated.customFields || {}));
 
     await logAuditAction({
       req,

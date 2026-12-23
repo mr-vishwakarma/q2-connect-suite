@@ -42,11 +42,27 @@ const laundrySlotSchema = new mongoose.Schema({
   },
 }, { timestamps: true });
 
-// Prevent a student from booking more than 1 slot per day within an organization
-laundrySlotSchema.index({ organizationId: 1, student: 1, date: 1, status: 1 });
+// Prevent a student from booking more than 1 active slot per day within an organization
+laundrySlotSchema.index(
+  { organizationId: 1, student: 1, date: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: 'booked' },
+  }
+);
 
-// Prevent a machine in a hostel from being double-booked at the same time on the same date within an organization
-laundrySlotSchema.index({ organizationId: 1, hostel: 1, date: 1, timeSlot: 1, machineNumber: 1, status: 1 });
+// Prevent a machine in a hostel from being double-booked or booked during maintenance
+laundrySlotSchema.index(
+  { organizationId: 1, hostel: 1, date: 1, timeSlot: 1, machineNumber: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: { $in: ['booked', 'maintenance'] } },
+  }
+);
+
+// Student booking history & branch slot availability lookups
+laundrySlotSchema.index({ organizationId: 1, student: 1, date: -1, timeSlot: -1, _id: -1 });
+laundrySlotSchema.index({ organizationId: 1, hostel: 1, date: 1, status: 1 });
 laundrySlotSchema.index({ organizationId: 1, date: 1, status: 1 });
 
 module.exports = mongoose.model('LaundrySlot', laundrySlotSchema);

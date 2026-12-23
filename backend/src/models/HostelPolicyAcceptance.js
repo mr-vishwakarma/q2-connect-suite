@@ -10,7 +10,6 @@ const hostelPolicyAcceptanceSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Student',
       required: true,
-      index: true,
     },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -22,25 +21,21 @@ const hostelPolicyAcceptanceSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
       required: true,
-      index: true,
     },
     hostelId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Hostel',
       default: null,
-      index: true,
     },
     documentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'HostelPolicyDocument',
       required: true,
-      index: true,
     },
     versionId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'HostelPolicyVersion',
       required: true,
-      index: true,
     },
     category: {
       type: String,

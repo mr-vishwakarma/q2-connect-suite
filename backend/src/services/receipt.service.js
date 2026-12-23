@@ -325,7 +325,12 @@ const receiptService = {
     const [fee, student, hostel, organization, depositDoc] = await Promise.all([
       Fee.findById(payment.feeId).lean(),
       Student.findById(payment.studentId).lean(),
-      payment.hostelId ? Hostel.findById(payment.hostelId).lean() : Hostel.findOne({ name: payment.hostel }).lean(),
+      payment.hostelId
+        ? Hostel.findById(payment.hostelId).lean()
+        : Hostel.findOne({
+            ...(payment.organizationId ? { organizationId: payment.organizationId } : {}),
+            $or: [{ code: payment.hostel }, { name: payment.hostel }],
+          }).lean(),
       payment.organizationId ? Organization.findById(payment.organizationId).lean() : null,
       SecurityDeposit.findOne({ studentId: payment.studentId }).sort({ createdAt: -1 }).lean(),
     ]);
@@ -365,7 +370,12 @@ const receiptService = {
       const [fee, student, hostel, organization, depositDoc] = await Promise.all([
         Fee.findById(payment.feeId).lean(),
         Student.findById(payment.studentId).lean(),
-        payment.hostelId ? Hostel.findById(payment.hostelId).lean() : Hostel.findOne({ name: payment.hostel }).lean(),
+        payment.hostelId
+          ? Hostel.findById(payment.hostelId).lean()
+          : Hostel.findOne({
+              ...(payment.organizationId ? { organizationId: payment.organizationId } : {}),
+              $or: [{ code: payment.hostel }, { name: payment.hostel }],
+            }).lean(),
         payment.organizationId ? Organization.findById(payment.organizationId).lean() : null,
         SecurityDeposit.findOne({ studentId: payment.studentId }).sort({ createdAt: -1 }).lean(),
       ]);

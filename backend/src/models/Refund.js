@@ -10,18 +10,15 @@ const refundSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
       required: true,
-      index: true,
     },
     hostelId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Hostel',
-      index: true,
     },
     paymentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Payment',
       required: true,
-      index: true,
     },
     feeId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -54,7 +51,6 @@ const refundSchema = new mongoose.Schema(
       type: String,
       enum: ['REFUND_REQUESTED', 'REFUNDED', 'REFUND_FAILED'],
       default: 'REFUND_REQUESTED',
-      index: true,
     },
     reason: {
       type: String,

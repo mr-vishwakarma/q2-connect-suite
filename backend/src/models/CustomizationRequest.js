@@ -71,13 +71,11 @@ const customizationRequestSchema = new mongoose.Schema(
       unique: true,
       trim: true,
       uppercase: true,
-      index: true,
     },
     organizationId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
       required: true,
-      index: true,
     },
     hostelId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -131,7 +129,6 @@ const customizationRequestSchema = new mongoose.Schema(
       enum: REQUEST_STATUSES,
       default: 'draft',
       required: true,
-      index: true,
     },
     sensitiveDataDetails: {
       type: sensitiveDataSchema,

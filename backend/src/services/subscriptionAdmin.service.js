@@ -4,6 +4,7 @@ const Plan = require('../models/Plan');
 const Payment = require('../models/Payment');
 const Invoice = require('../models/Invoice');
 const VoucherRedemption = require('../models/VoucherRedemption');
+const { escapeRegex } = require('../utils/escapeRegex');
 const {
   getPublishedPlanOrFail,
   validatePlanAndCycle,
@@ -50,24 +51,27 @@ const subscriptionAdminService = {
     }
 
     if (query.search && String(query.search).trim()) {
-      const searchRegex = { $regex: String(query.search).trim(), $options: 'i' };
-      const [matchingOrgs, matchingPlans] = await Promise.all([
-        Organization.find({
-          $or: [{ name: searchRegex }, { slug: searchRegex }, { contactEmail: searchRegex }],
-        })
-          .select('_id')
-          .lean(),
-        Plan.find({ $or: [{ name: searchRegex }, { code: searchRegex }] })
-          .select('_id')
-          .lean(),
-      ]);
+      const safeSearch = escapeRegex(query.search);
+      if (safeSearch) {
+        const searchRegex = { $regex: safeSearch, $options: 'i' };
+        const [matchingOrgs, matchingPlans] = await Promise.all([
+          Organization.find({
+            $or: [{ name: searchRegex }, { slug: searchRegex }, { contactEmail: searchRegex }],
+          })
+            .select('_id')
+            .lean(),
+          Plan.find({ $or: [{ name: searchRegex }, { code: searchRegex }] })
+            .select('_id')
+            .lean(),
+        ]);
 
-      filter.$or = [
-        { organizationId: { $in: matchingOrgs.map((o) => o._id) } },
-        { planId: { $in: matchingPlans.map((p) => p._id) } },
-        { lastVoucherReference: searchRegex },
-        { 'pricingSnapshot.planName': searchRegex },
-      ];
+        filter.$or = [
+          { organizationId: { $in: matchingOrgs.map((o) => o._id) } },
+          { planId: { $in: matchingPlans.map((p) => p._id) } },
+          { lastVoucherReference: searchRegex },
+          { 'pricingSnapshot.planName': searchRegex },
+        ];
+      }
     }
 
     const [subscriptions, total] = await Promise.all([

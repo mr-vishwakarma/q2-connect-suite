@@ -11,13 +11,11 @@ const paymentAttemptSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
       required: true,
-      index: true,
     },
     paymentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Payment',
       required: true,
-      index: true,
     },
     providerOrderId: {
       type: String,

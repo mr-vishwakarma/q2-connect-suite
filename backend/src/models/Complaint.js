@@ -15,13 +15,10 @@ const complaintSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-complaintSchema.index({ organizationId: 1, status: 1 });
-complaintSchema.index({ organizationId: 1, createdAt: -1 });
+complaintSchema.index({ organizationId: 1, createdAt: -1, _id: -1 });
+complaintSchema.index({ organizationId: 1, status: 1, createdAt: -1, _id: -1 });
 complaintSchema.index({ organizationId: 1, userId: 1, createdAt: -1, _id: -1 });
 complaintSchema.index({ organizationId: 1, userId: 1, status: 1, createdAt: -1, _id: -1 });
 complaintSchema.index({ organizationId: 1, hostel: 1, createdAt: -1, _id: -1 });
-complaintSchema.index({ hostel: 1, status: 1 });
-complaintSchema.index({ hostel: 1, createdAt: -1 });
-complaintSchema.index({ userId: 1 });
 
 module.exports = mongoose.model('Complaint', complaintSchema);

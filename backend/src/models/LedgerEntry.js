@@ -11,7 +11,6 @@ const ledgerEntrySchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
       required: true,
-      index: true,
     },
     hostelId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -26,12 +25,10 @@ const ledgerEntrySchema = new mongoose.Schema(
     feeId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Fee',
-      index: true,
     },
     paymentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Payment',
-      index: true,
     },
     subscriptionId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -89,9 +86,9 @@ const ledgerEntrySchema = new mongoose.Schema(
 );
 
 // Compound indexes for high-volume reconciliation and tenant queries
-ledgerEntrySchema.index({ organizationId: 1, createdAt: -1 });
-ledgerEntrySchema.index({ organizationId: 1, source: 1, createdAt: -1 });
+ledgerEntrySchema.index({ organizationId: 1, createdAt: -1, _id: -1 });
+ledgerEntrySchema.index({ organizationId: 1, source: 1, createdAt: -1, _id: -1 });
 ledgerEntrySchema.index({ paymentId: 1, type: 1 });
-ledgerEntrySchema.index({ feeId: 1, createdAt: -1 });
+ledgerEntrySchema.index({ feeId: 1, createdAt: -1, _id: -1 });
 
 module.exports = mongoose.model('LedgerEntry', ledgerEntrySchema);

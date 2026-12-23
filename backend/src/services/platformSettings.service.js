@@ -194,14 +194,21 @@ const platformSettingsService = {
       }
     }
 
-    for (const item of keyValues) {
-      await PlatformSetting.findOneAndUpdate(
-        { key: item.key },
-        {
-          value: item.value,
-          updatedBy: actorUserId,
-        },
-        { upsert: true, new: true }
+    if (keyValues.length > 0) {
+      await PlatformSetting.bulkWrite(
+        keyValues.map((item) => ({
+          updateOne: {
+            filter: { key: item.key },
+            update: {
+              $set: {
+                value: item.value,
+                updatedBy: actorUserId,
+              },
+            },
+            upsert: true,
+          },
+        })),
+        { ordered: false }
       );
     }
 

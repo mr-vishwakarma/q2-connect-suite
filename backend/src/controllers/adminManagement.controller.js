@@ -7,6 +7,7 @@ const AdminOtp = require('../models/AdminOtp');
 const AuditLog = require('../models/AuditLog');
 const { sendAdminActionOtpEmail, sendSecondaryAdminWelcomeEmail, getTrustedFrontendUrl } = require('../utils/email');
 const { revokeAllUserSessions } = require('../services/session.service');
+const { startSafeTransaction } = require('../utils/transaction');
 
 /**
  * Helper: Check if user is Primary Admin for the given organization
@@ -92,15 +93,16 @@ const getAdmins = async (req, res) => {
 
     // Build tenant-isolated query
     let query = { role: 'admin' };
+    let orgMemberships = [];
 
     if (!req.tenant?.isSuperAdmin) {
-      // Find all memberships in this organization
-      const memberships = await Membership.find({
+      // Find all memberships in this organization (reused to eliminate N+1 Membership.exists calls)
+      orgMemberships = await Membership.find({
         organizationId: orgId,
         status: { $in: ['ACTIVE', 'INVITED'] },
       }).lean();
 
-      const memberUserIds = memberships.map((m) => m.userId);
+      const memberUserIds = orgMemberships.map((m) => m.userId);
 
       query.$or = [
         { activeOrganizationId: orgId },
@@ -111,7 +113,7 @@ const getAdmins = async (req, res) => {
       const requestedHostelId = req.headers['x-hostel-id'] || req.query?.hostelId;
       if (requestedHostelId && mongoose.Types.ObjectId.isValid(requestedHostelId)) {
         // Filter memberships that have access to this hostel or 'all'
-        const hostelMemberships = memberships.filter(
+        const hostelMemberships = orgMemberships.filter(
           (m) =>
             m.hostelAccess?.includes('all') ||
             m.hostelAccess?.some((h) => h.toString() === requestedHostelId.toString())
@@ -126,45 +128,63 @@ const getAdmins = async (req, res) => {
           ],
         };
       }
+    } else if (orgId) {
+      orgMemberships = await Membership.find({
+        organizationId: orgId,
+        role: 'ORGANIZATION_OWNER',
+      })
+        .select('userId role')
+        .lean();
     }
+
+    const ownerUserIds = new Set(
+      orgMemberships
+        .filter((m) => m.role === 'ORGANIZATION_OWNER' && m.userId)
+        .map((m) => String(m.userId))
+    );
+
+    const hasExplicitPagination = req.query?.page !== undefined || req.query?.limit !== undefined;
+    const page = Math.max(1, parseInt(req.query?.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query?.limit, 10) || 50));
+    const skip = (page - 1) * limit;
 
     const admins = await User.find(query)
       .select('-password -refreshTokens -activationToken -resetPasswordToken')
       .sort({ isPrimaryAdmin: -1, createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
       .lean();
 
-    // Map each admin to identify primary status definitively
-    const mapped = await Promise.all(
-      admins.map(async (u) => {
-        const isPrimary =
-          u.isPrimaryAdmin === true ||
-          u.email === 'abhi1006@q2connect.com' ||
-          u.username?.toLowerCase() === 'abhi1006' ||
-          (await Membership.exists({
-            userId: u._id,
-            organizationId: orgId,
-            role: 'ORGANIZATION_OWNER',
-          }));
+    const total = hasExplicitPagination
+      ? await User.countDocuments(query)
+      : admins.length;
 
-        return {
-          id: u._id.toString(),
-          user_id: u._id.toString(),
-          name: u.name,
-          username: u.username || u.name,
-          email: u.email,
-          phone: u.phone || '',
-          role: u.role,
-          status: u.status || (u.isActive ? 'ACTIVE' : 'DEACTIVATED'),
-          is_primary: Boolean(isPrimary),
-          isPrimaryAdmin: Boolean(isPrimary),
-          hostels: u.hostels || [],
-          invitationEmailStatus: u.invitationEmailStatus || (u.status === 'INVITED' ? 'pending' : 'sent'),
-          invitationEmailError: u.invitationEmailError || null,
-          invitationEmailSentAt: u.invitationEmailSentAt || null,
-          created_at: u.createdAt,
-        };
-      })
-    );
+    // Map each admin to identify primary status in O(1) via pre-fetched owner Set
+    const mapped = admins.map((u) => {
+      const isPrimary =
+        u.isPrimaryAdmin === true ||
+        u.email === 'abhi1006@q2connect.com' ||
+        u.username?.toLowerCase() === 'abhi1006' ||
+        ownerUserIds.has(String(u._id));
+
+      return {
+        id: u._id.toString(),
+        user_id: u._id.toString(),
+        name: u.name,
+        username: u.username || u.name,
+        email: u.email,
+        phone: u.phone || '',
+        role: u.role,
+        status: u.status || (u.isActive ? 'ACTIVE' : 'DEACTIVATED'),
+        is_primary: Boolean(isPrimary),
+        isPrimaryAdmin: Boolean(isPrimary),
+        hostels: u.hostels || [],
+        invitationEmailStatus: u.invitationEmailStatus || (u.status === 'INVITED' ? 'pending' : 'sent'),
+        invitationEmailError: u.invitationEmailError || null,
+        invitationEmailSentAt: u.invitationEmailSentAt || null,
+        created_at: u.createdAt,
+      };
+    });
 
     // Primary admins first
     mapped.sort((a, b) => (b.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0));
@@ -172,6 +192,12 @@ const getAdmins = async (req, res) => {
     return res.status(200).json({
       success: true,
       data: mapped,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit) || (total === 0 ? 0 : 1),
+      },
       isCallerPrimaryAdmin: Boolean(isCallerPrimary),
     });
   } catch (error) {
@@ -389,38 +415,59 @@ const verifyCreateAdmin = async (req, res) => {
 
     // Compare hash securely with constant-time equality
     const submittedHash = crypto.createHash('sha256').update(cleanOtp).digest('hex');
-    const isMatch = crypto.timingSafeEqual(
-      Buffer.from(submittedHash, 'hex'),
-      Buffer.from(otpRecord.otpHash, 'hex')
-    );
+    const submittedBuf = Buffer.from(submittedHash, 'hex');
+    const expectedBuf = Buffer.from(otpRecord.otpHash || '', 'hex');
+    const isMatch =
+      submittedBuf.length === expectedBuf.length &&
+      submittedBuf.length > 0 &&
+      crypto.timingSafeEqual(submittedBuf, expectedBuf);
 
     if (!isMatch) {
-      otpRecord.attempts += 1;
-      const remaining = otpRecord.maxAttempts - otpRecord.attempts;
-      if (remaining <= 0) {
-        otpRecord.isConsumed = true;
+      const updatedOtp = await AdminOtp.findOneAndUpdate(
+        { _id: otpRecord._id, isConsumed: false },
+        { $inc: { attempts: 1 } },
+        { new: true }
+      );
+      const currentAttempts = updatedOtp?.attempts ?? otpRecord.attempts + 1;
+      const remaining = otpRecord.maxAttempts - currentAttempts;
+      if (remaining <= 0 && updatedOtp) {
+        await AdminOtp.updateOne({ _id: otpRecord._id }, { $set: { isConsumed: true } });
       }
-      await otpRecord.save();
 
       await logAdminAuditEvent({
         req,
         action: 'OTP_VERIFICATION_FAILED',
-        description: `Invalid OTP attempt for create admin (${remaining} attempts remaining)`,
+        description: `Invalid OTP attempt for create admin (${Math.max(0, remaining)} attempts remaining)`,
         result: 'FAILURE',
       });
 
       return res.status(400).json({
         success: false,
-        message: `Invalid verification code. ${remaining} attempt(s) remaining.`,
+        message: `Invalid verification code. ${Math.max(0, remaining)} attempt(s) remaining.`,
         attemptsRemaining: Math.max(0, remaining),
       });
     }
 
-    // OTP is valid: Mark consumed atomically
-    otpRecord.isConsumed = true;
-    await otpRecord.save();
+    // Atomic single-use OTP consumption to prevent TOCTOU race conditions
+    const consumedOtp = await AdminOtp.findOneAndUpdate(
+      {
+        _id: otpRecord._id,
+        isConsumed: false,
+        expiresAt: { $gt: new Date() },
+        attempts: { $lt: otpRecord.maxAttempts },
+      },
+      { $set: { isConsumed: true } },
+      { new: true }
+    );
 
-    const { name, username, email, phone, hostelId } = otpRecord.payload;
+    if (!consumedOtp) {
+      return res.status(400).json({
+        success: false,
+        message: 'Verification code has already been used or expired. Please request a new code.',
+      });
+    }
+
+    const { name, username, email, phone, hostelId } = consumedOtp.payload;
 
     // Double check email/username uniqueness before creation
     const doubleCheck = await User.findOne({
@@ -452,33 +499,53 @@ const verifyCreateAdmin = async (req, res) => {
     // (Permanent password will be securely chosen by admin via single-use activation link)
     const randomTempPassword = crypto.randomBytes(24).toString('hex') + 'A1!';
 
-    const newAdmin = await User.create({
-      name: name.trim(),
-      username: username.trim(),
-      email: email.toLowerCase().trim(),
-      phone: phone ? phone.trim() : '',
-      password: randomTempPassword,
-      role: 'admin',
-      isPrimaryAdmin: false, // Non-negotiable: Secondary Admin only
-      isSuperAdmin: false,
-      activeOrganizationId: orgId,
-      activeHostelId: assignedHostel ? assignedHostel._id : null,
-      hostels: assignedHostel ? [assignedHostel.code] : ['MAIN'],
-      status: 'INVITED',
-      isActive: true,
-      mustChangePassword: true,
-      activationToken: hashedActivationToken,
-      activationExpires,
-    });
+    const tx = await startSafeTransaction();
+    let newAdmin;
+    try {
+      const createdAdmins = await User.create(
+        [
+          {
+            name: name.trim(),
+            username: username.trim(),
+            email: email.toLowerCase().trim(),
+            phone: phone ? phone.trim() : '',
+            password: randomTempPassword,
+            role: 'admin',
+            isPrimaryAdmin: false, // Non-negotiable: Secondary Admin only
+            isSuperAdmin: false,
+            activeOrganizationId: orgId,
+            activeHostelId: assignedHostel ? assignedHostel._id : null,
+            hostels: assignedHostel ? [assignedHostel.code] : ['MAIN'],
+            status: 'INVITED',
+            isActive: true,
+            mustChangePassword: true,
+            activationToken: hashedActivationToken,
+            activationExpires,
+          },
+        ],
+        tx.options
+      );
+      newAdmin = createdAdmins[0];
 
-    // Create Membership in tenant organization
-    await Membership.create({
-      userId: newAdmin._id,
-      organizationId: orgId,
-      role: 'HOSTEL_ADMIN',
-      hostelAccess: assignedHostel ? [assignedHostel._id.toString()] : ['all'],
-      status: 'ACTIVE',
-    });
+      // Create Membership in tenant organization atomically with User
+      await Membership.create(
+        [
+          {
+            userId: newAdmin._id,
+            organizationId: orgId,
+            role: 'HOSTEL_ADMIN',
+            hostelAccess: assignedHostel ? [assignedHostel._id.toString()] : ['all'],
+            status: 'ACTIVE',
+          },
+        ],
+        tx.options
+      );
+
+      await tx.commit();
+    } catch (txErr) {
+      await tx.abort();
+      throw txErr;
+    }
 
     // Dispatch welcome email directly via SMTP (single-use activation link, no plaintext password)
     const frontendUrl = getTrustedFrontendUrl(req);
@@ -771,29 +838,50 @@ const verifyDeleteAdmin = async (req, res) => {
     }
 
     const submittedHash = crypto.createHash('sha256').update(cleanOtp).digest('hex');
-    const isMatch = crypto.timingSafeEqual(
-      Buffer.from(submittedHash, 'hex'),
-      Buffer.from(otpRecord.otpHash, 'hex')
-    );
+    const submittedBuf = Buffer.from(submittedHash, 'hex');
+    const expectedBuf = Buffer.from(otpRecord.otpHash || '', 'hex');
+    const isMatch =
+      submittedBuf.length === expectedBuf.length &&
+      submittedBuf.length > 0 &&
+      crypto.timingSafeEqual(submittedBuf, expectedBuf);
 
     if (!isMatch) {
-      otpRecord.attempts += 1;
-      const remaining = otpRecord.maxAttempts - otpRecord.attempts;
-      if (remaining <= 0) {
-        otpRecord.isConsumed = true;
+      const updatedOtp = await AdminOtp.findOneAndUpdate(
+        { _id: otpRecord._id, isConsumed: false },
+        { $inc: { attempts: 1 } },
+        { new: true }
+      );
+      const currentAttempts = updatedOtp?.attempts ?? otpRecord.attempts + 1;
+      const remaining = otpRecord.maxAttempts - currentAttempts;
+      if (remaining <= 0 && updatedOtp) {
+        await AdminOtp.updateOne({ _id: otpRecord._id }, { $set: { isConsumed: true } });
       }
-      await otpRecord.save();
 
       return res.status(400).json({
         success: false,
-        message: `Invalid verification code. ${remaining} attempt(s) remaining.`,
+        message: `Invalid verification code. ${Math.max(0, remaining)} attempt(s) remaining.`,
         attemptsRemaining: Math.max(0, remaining),
       });
     }
 
-    // Mark OTP consumed
-    otpRecord.isConsumed = true;
-    await otpRecord.save();
+    // Atomic single-use OTP consumption to prevent TOCTOU race conditions
+    const consumedOtp = await AdminOtp.findOneAndUpdate(
+      {
+        _id: otpRecord._id,
+        isConsumed: false,
+        expiresAt: { $gt: new Date() },
+        attempts: { $lt: otpRecord.maxAttempts },
+      },
+      { $set: { isConsumed: true } },
+      { new: true }
+    );
+
+    if (!consumedOtp) {
+      return res.status(400).json({
+        success: false,
+        message: 'Verification code has already been used or expired. Please request a new code.',
+      });
+    }
 
     // Revalidate target admin state
     const target = await User.findById(targetAdminId);
@@ -830,18 +918,27 @@ const verifyDeleteAdmin = async (req, res) => {
       }
     }
 
-    // Perform deactivation (soft-delete with session revocation + tokenVersion increment)
-    target.status = 'DEACTIVATED';
-    target.isActive = false;
-    target.refreshTokens = [];
-    await target.save();
-    await revokeAllUserSessions(target._id, 'ADMIN_DEACTIVATED');
+    // Perform deactivation + membership suspension atomically
+    const tx = await startSafeTransaction();
+    try {
+      target.status = 'DEACTIVATED';
+      target.isActive = false;
+      target.refreshTokens = [];
+      await target.save(tx.options);
 
-    // Suspend organization membership
-    await Membership.updateMany(
-      { userId: target._id, organizationId: orgId },
-      { $set: { status: 'SUSPENDED' } }
-    );
+      await Membership.updateMany(
+        { userId: target._id, organizationId: orgId },
+        { $set: { status: 'SUSPENDED' } },
+        tx.options
+      );
+
+      await tx.commit();
+    } catch (txErr) {
+      await tx.abort();
+      throw txErr;
+    }
+
+    await revokeAllUserSessions(target._id, 'ADMIN_DEACTIVATED');
 
     await logAdminAuditEvent({
       req,

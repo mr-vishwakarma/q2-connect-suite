@@ -15,6 +15,7 @@ const settingsSchema = new mongoose.Schema({
 
 // Ensure unique settings document per organization + hostel
 settingsSchema.index({ organizationId: 1, hostel: 1 }, { unique: true });
+settingsSchema.index({ organizationId: 1, hostelId: 1 }, { sparse: true });
 
 module.exports = mongoose.model('Settings', settingsSchema);
 

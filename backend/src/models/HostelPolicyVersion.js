@@ -11,25 +11,21 @@ const hostelPolicyVersionSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'HostelPolicyDocument',
       required: true,
-      index: true,
     },
     organizationId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
       required: true,
-      index: true,
     },
     hostelId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Hostel',
       default: null,
-      index: true,
     },
     category: {
       type: String,
       enum: ['TERMS_AND_CONDITIONS', 'RULES_AND_REGULATIONS', 'HOSTEL_POLICIES'],
       required: true,
-      index: true,
     },
     versionNumber: {
       type: Number,
@@ -56,7 +52,6 @@ const hostelPolicyVersionSchema = new mongoose.Schema(
       type: String,
       enum: ['DRAFT', 'PROCESSING', 'REVIEW_REQUIRED', 'PUBLISHED', 'SUPERSEDED', 'ARCHIVED'],
       default: 'DRAFT',
-      index: true,
     },
     sourceType: {
       type: String,

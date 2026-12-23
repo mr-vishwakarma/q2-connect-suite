@@ -6,6 +6,7 @@ const Fee = require('../models/Fee');
 const Complaint = require('../models/Complaint');
 const Suggestion = require('../models/Suggestion');
 const MessRequest = require('../models/MessRequest');
+const AuthSession = require('../models/AuthSession');
 const { getStats } = require('../middleware/requestLogger.middleware');
 
 const getAnalytics = async (req, res) => {
@@ -43,11 +44,24 @@ const getAnalytics = async (req, res) => {
       MessRequest.countDocuments(orgFilter)
     ]);
 
-    // Calculate active sessions (proxy based on users with refreshTokens)
-    const activeSessions = await User.countDocuments({
-      ...userFilter,
-      refreshTokens: { $exists: true, $not: { $size: 0 } }
-    });
+    // Calculate active sessions using indexed AuthSession collection instead of unindexed User.refreshTokens
+    const now = new Date();
+    let activeSessions = 0;
+    if (userFilter.activeOrganizationId) {
+      const tenantUserIds = await User.distinct('_id', userFilter);
+      activeSessions = tenantUserIds.length > 0
+        ? await AuthSession.countDocuments({
+            userId: { $in: tenantUserIds },
+            revokedAt: null,
+            absoluteExpiresAt: { $gt: now },
+          })
+        : 0;
+    } else {
+      activeSessions = await AuthSession.countDocuments({
+        revokedAt: null,
+        absoluteExpiresAt: { $gt: now },
+      });
+    }
 
     // Login Activity (simulated from user creation/login for this tenant)
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);

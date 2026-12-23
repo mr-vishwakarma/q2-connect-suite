@@ -636,6 +636,10 @@ const superAdminController = {
       });
       return await reportExportService.streamReportToCsv(type, req.query, res);
     } catch (error) {
+      if (res.headersSent) {
+        if (!res.writableEnded) res.end();
+        return;
+      }
       return res.status(500).json({ success: false, message: error.message });
     }
   },

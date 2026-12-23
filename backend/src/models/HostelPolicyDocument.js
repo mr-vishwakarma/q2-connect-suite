@@ -14,7 +14,6 @@ const hostelPolicyDocumentSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Organization',
       required: true,
-      index: true,
     },
     // Null indicates organization-level default inherited by all branches.
     // Non-null indicates branch-specific override.
@@ -22,7 +21,6 @@ const hostelPolicyDocumentSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Hostel',
       default: null,
-      index: true,
     },
     category: {
       type: String,

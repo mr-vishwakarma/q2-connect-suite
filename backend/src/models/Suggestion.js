@@ -15,12 +15,10 @@ const suggestionSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-suggestionSchema.index({ organizationId: 1, status: 1 });
-suggestionSchema.index({ organizationId: 1, createdAt: -1 });
+suggestionSchema.index({ organizationId: 1, createdAt: -1, _id: -1 });
+suggestionSchema.index({ organizationId: 1, status: 1, createdAt: -1, _id: -1 });
 suggestionSchema.index({ organizationId: 1, userId: 1, createdAt: -1, _id: -1 });
 suggestionSchema.index({ organizationId: 1, userId: 1, status: 1, createdAt: -1, _id: -1 });
 suggestionSchema.index({ organizationId: 1, hostel: 1, createdAt: -1, _id: -1 });
-suggestionSchema.index({ hostel: 1 });
-suggestionSchema.index({ userId: 1 });
 
 module.exports = mongoose.model('Suggestion', suggestionSchema);

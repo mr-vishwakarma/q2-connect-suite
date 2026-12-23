@@ -1,6 +1,7 @@
 const Hostel = require('../models/Hostel');
 const Room = require('../models/Room');
 const Student = require('../models/Student');
+const { escapeRegex } = require('../utils/escapeRegex');
 
 const hostelAdminService = {
   async getAllHostelsPaginated(query = {}) {
@@ -23,13 +24,16 @@ const hostelAdminService = {
     }
 
     if (query.search) {
-      const searchRegex = { $regex: query.search.trim(), $options: 'i' };
-      filter.$or = [
-        { name: searchRegex },
-        { code: searchRegex },
-        { address: searchRegex },
-        { wardenName: searchRegex },
-      ];
+      const safeSearch = escapeRegex(query.search);
+      if (safeSearch) {
+        const searchRegex = { $regex: safeSearch, $options: 'i' };
+        filter.$or = [
+          { name: searchRegex },
+          { code: searchRegex },
+          { address: searchRegex },
+          { wardenName: searchRegex },
+        ];
+      }
     }
 
     const [hostels, total] = await Promise.all([
