@@ -512,8 +512,11 @@ const organizationService = {
             state: data.state || '',
             pincode: data.pincode || '',
             country: data.country || 'India',
-            aadhaarNumber: data.aadhaarNumber || '',
-            aadhaarDocument: data.aadhaarDocument || '',
+            // KYC fields remain optional on the backend API to stay compatible with
+            // programmatic onboarding scripts (e.g. test_hostel_onboarding_warden.js);
+            // mandatory 12-digit Aadhaar + document upload is enforced in the Super Admin UI wizard.
+            aadhaarNumber: data.aadhaarNumber ? String(data.aadhaarNumber).trim() : '',
+            aadhaarDocument: data.aadhaarDocument ? String(data.aadhaarDocument).trim() : '',
             gstin: data.gstin || '',
             pan: data.pan || '',
             orgType: data.orgType || 'Multi-Branch Chain',

@@ -700,7 +700,7 @@ export default function ConnectWithUs() {
           if (!open) setLegalModal(null);
         }}
       >
-        <DialogContent className="bg-[#12131d] border border-white/[0.12] text-zinc-100 max-w-lg rounded-2xl">
+        <DialogContent className="w-[calc(100vw-1rem)] max-h-[90dvh] overflow-y-auto bg-[#12131d] border border-white/[0.12] text-zinc-100 max-w-lg rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-white text-lg">
               {legalModal === 'terms' ? 'Hostel IQ Terms of Service' : 'Hostel IQ Privacy Policy'}
