@@ -10,6 +10,9 @@ const notificationSchema = new mongoose.Schema(
     message: { type: String, required: true },
     type: { type: String, enum: ['info', 'warning', 'success', 'error'], default: 'info' },
     isRead: { type: Boolean, default: false },
+    entityType: { type: String, trim: true, default: null },
+    entityId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    actionUrl: { type: String, trim: true, default: null },
   },
   { timestamps: true }
 );

@@ -60,8 +60,10 @@ const userSchema = new mongoose.Schema(
     lockUntil: { type: Date, default: null },
 
     // Google OAuth & Hybrid Auth
-    googleId: { type: String, sparse: true },
+    googleId: { type: String, sparse: true, unique: true },
     authProvider: { type: String, enum: ['local', 'google', 'both'], default: 'local' },
+    lastLoginAt: { type: Date, default: null },
+    lastLoginMethod: { type: String, enum: ['password', 'google', 'impersonation', null], default: null },
 
     // Resident Registration & Admin Approval Workflow
     registrationStatus: {
@@ -132,6 +134,14 @@ userSchema.methods.toJSON = function () {
   const obj = this.toObject();
   delete obj.password;
   delete obj.refreshTokens;
+  delete obj.resetPasswordToken;
+  delete obj.resetPasswordExpires;
+  delete obj.activeResetTokens;
+  delete obj.activationToken;
+  delete obj.activationExpires;
+  delete obj.googleId;
+  delete obj.failedLoginAttempts;
+  delete obj.lockUntil;
   return obj;
 };
 

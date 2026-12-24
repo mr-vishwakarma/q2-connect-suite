@@ -28,6 +28,7 @@
     "test:deliverability": "node src/scripts/test_deliverability_suite.js",
     "test:policies": "node src/scripts/test_policy_acceptance_suite.js",
     "test": "node src/scripts/test_p0_security.js",
+    "test:unit": "node --test tests/*.test.js",
     "seed:super-admin": "node src/scripts/bootstrapSuperAdmin.js",
     "bootstrap:super-admin": "node src/scripts/bootstrapSuperAdmin.js",
     "test:superadmin": "node src/scripts/test_super_admin_bootstrap.js"
