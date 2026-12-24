@@ -7,6 +7,7 @@ const Organization = require('../models/Organization');
 const InvoiceSequence = require('../models/InvoiceSequence');
 const SecurityDeposit = require('../models/SecurityDeposit');
 const { CANONICAL_FRONTEND_URL } = require('../config/domains');
+const { assertHostelAccess } = require('../utils/assertHostelAccess');
 
 /**
  * Normalizes month strings like "2025-10" or "October 2025"
@@ -300,12 +301,10 @@ const receiptService = {
         throw err;
       }
 
-      if (tenant?.hostelAccess && !tenant.hostelAccess.includes('all')) {
-        if (payment.hostel && !tenant.hostelAccess.includes(payment.hostel)) {
-          const err = new Error('Access denied: Branch scope restriction');
-          err.statusCode = 403;
-          throw err;
-        }
+      if (!assertHostelAccess({ user, tenant }, payment)) {
+        const err = new Error('Access denied: Branch scope restriction');
+        err.statusCode = 403;
+        throw err;
       }
     } else {
       payment = await FeePayment.findOne({ receiptNo }).lean();

@@ -651,22 +651,42 @@ export function DynamicRegistrationRenderer({
   );
 }
 
+interface CustomResponsesViewerFile {
+  fieldId: string;
+  fileId: string;
+  url: string;
+  fileName?: string;
+  name?: string;
+  mimeType?: string;
+  size?: number;
+  collectionStage?: CollectionStage;
+}
+
 interface CustomResponsesViewerProps {
   studentId: string;
   registrationFormVersion?: number | null;
   title?: string;
   subtitle?: string;
   statusBadge?: ReactNode;
+  customFields?: Record<string, unknown>;
+  profileCustomFields?: Record<string, unknown>;
   snapshots?: Array<{
     fieldId: string;
     label: string;
     type: string;
     sectionTitle?: string;
     collectionStage?: CollectionStage;
-    value: unknown;
+    value?: unknown;
     confidential?: boolean;
   }>;
-  files?: CustomFileAttachment[];
+  files?: CustomResponsesViewerFile[];
+}
+
+function humanizeFieldKey(key: string): string {
+  return key
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .trim();
 }
 
 export function StudentCustomResponsesViewer({
@@ -675,12 +695,69 @@ export function StudentCustomResponsesViewer({
   title = 'Additional Registration Information',
   subtitle,
   statusBadge,
+  customFields,
+  profileCustomFields,
   snapshots = [],
   files = [],
 }: CustomResponsesViewerProps) {
   const [openingFileId, setOpeningFileId] = useState<string | null>(null);
 
-  if ((!snapshots || snapshots.length === 0) && (!files || files.length === 0)) {
+  const stage1Map = customFields && typeof customFields === 'object' ? customFields : {};
+  const stage2Map = profileCustomFields && typeof profileCustomFields === 'object' ? profileCustomFields : {};
+
+  const seenFieldIds = new Set<string>();
+  const resolvedSnapshots: Array<{
+    fieldId: string;
+    label: string;
+    type: string;
+    sectionTitle?: string;
+    collectionStage?: CollectionStage;
+    value?: unknown;
+    confidential?: boolean;
+  }> = [];
+
+  for (const snap of snapshots || []) {
+    if (!snap || !snap.fieldId) continue;
+    seenFieldIds.add(snap.fieldId);
+    const stage = snap.collectionStage === 'PROFILE_COMPLETION' ? 'PROFILE_COMPLETION' : 'REGISTRATION';
+    const primaryMap = stage === 'PROFILE_COMPLETION' ? stage2Map : stage1Map;
+    const secondaryMap = stage === 'PROFILE_COMPLETION' ? stage1Map : stage2Map;
+    const resolvedVal =
+      snap.value !== undefined
+        ? snap.value
+        : Object.prototype.hasOwnProperty.call(primaryMap, snap.fieldId)
+          ? primaryMap[snap.fieldId]
+          : Object.prototype.hasOwnProperty.call(secondaryMap, snap.fieldId)
+            ? secondaryMap[snap.fieldId]
+            : undefined;
+    resolvedSnapshots.push({ ...snap, value: resolvedVal });
+  }
+
+  for (const [k, v] of Object.entries(stage1Map)) {
+    if (seenFieldIds.has(k)) continue;
+    seenFieldIds.add(k);
+    resolvedSnapshots.push({
+      fieldId: k,
+      label: humanizeFieldKey(k),
+      type: typeof v === 'boolean' ? 'yes_no' : 'short_text',
+      collectionStage: 'REGISTRATION',
+      value: v,
+    });
+  }
+
+  for (const [k, v] of Object.entries(stage2Map)) {
+    if (seenFieldIds.has(k)) continue;
+    seenFieldIds.add(k);
+    resolvedSnapshots.push({
+      fieldId: k,
+      label: humanizeFieldKey(k),
+      type: typeof v === 'boolean' ? 'yes_no' : 'short_text',
+      collectionStage: 'PROFILE_COMPLETION',
+      value: v,
+    });
+  }
+
+  if (resolvedSnapshots.length === 0 && (!files || files.length === 0)) {
     return null;
   }
 
@@ -712,11 +789,19 @@ export function StudentCustomResponsesViewer({
     }
     if (Array.isArray(val)) {
       return val
-        .map((item) => (typeof item === 'object' && item !== null && 'name' in item ? String((item as { name: string }).name) : String(item)))
+        .map((item) => {
+          if (typeof item === 'object' && item !== null) {
+            const obj = item as { fileName?: string; name?: string };
+            return String(obj.fileName || obj.name || '');
+          }
+          return String(item);
+        })
+        .filter(Boolean)
         .join(', ');
     }
-    if (typeof val === 'object' && 'name' in (val as Record<string, unknown>)) {
-      return String((val as { name: string }).name);
+    if (typeof val === 'object') {
+      const obj = val as { fileName?: string; name?: string };
+      if (obj.fileName || obj.name) return String(obj.fileName || obj.name);
     }
     return String(val);
   };
@@ -740,9 +825,9 @@ export function StudentCustomResponsesViewer({
         </div>
       </div>
 
-      {snapshots.length > 0 && (
+      {resolvedSnapshots.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {snapshots.map((snap) => (
+          {resolvedSnapshots.map((snap) => (
             <div
               key={snap.fieldId}
               className="p-2.5 rounded-lg border border-border bg-secondary/20 space-y-0.5"
@@ -767,24 +852,27 @@ export function StudentCustomResponsesViewer({
         <div className="space-y-1.5">
           <span className="text-[11px] font-medium text-muted-foreground">Uploaded Documents</span>
           <div className="flex flex-wrap gap-2">
-            {files.map((f) => (
-              <Button
-                key={f.fileId}
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={openingFileId === f.fileId}
-                onClick={() => handleOpenFile(f.fileId)}
-                className="h-8 text-xs gap-1.5"
-              >
-                {openingFileId === f.fileId ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <ExternalLink className="w-3.5 h-3.5 text-primary" />
-                )}
-                <span className="max-w-[180px] truncate">{f.name}</span>
-              </Button>
-            ))}
+            {files.map((f) => {
+              const displayName = f.fileName || f.name || 'document';
+              return (
+                <Button
+                  key={f.fileId}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={openingFileId === f.fileId}
+                  onClick={() => handleOpenFile(f.fileId)}
+                  className="h-8 text-xs gap-1.5"
+                >
+                  {openingFileId === f.fileId ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ExternalLink className="w-3.5 h-3.5 text-primary" />
+                  )}
+                  <span className="max-w-[180px] truncate">{displayName}</span>
+                </Button>
+              );
+            })}
           </div>
         </div>
       )}

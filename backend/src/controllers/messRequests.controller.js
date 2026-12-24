@@ -8,7 +8,7 @@ const { assertHostelAccess, getScopedHostelFilter } = require('../utils/assertHo
 
 const getMessRequests = async (req, res) => {
   try {
-    const { hostel, status, page = 1, limit = 20 } = req.query;
+    const { hostel, status, studentId, page = 1, limit = 20 } = req.query;
     const query = {};
 
     const orgId = req.organizationId || req.tenant?.organizationId;
@@ -27,6 +27,25 @@ const getMessRequests = async (req, res) => {
     if (req.user.role === 'student') {
       query.userId = req.user._id;
     } else {
+      if (studentId) {
+        if (!mongoose.Types.ObjectId.isValid(studentId)) {
+          return res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Invalid studentId format' });
+        }
+        const targetStudent = await Student.findOne({
+          _id: studentId,
+          ...(!isSuperAdmin ? { organizationId: orgId } : (orgId ? { organizationId: orgId } : {})),
+        })
+          .select('_id userId hostel hostelId')
+          .lean();
+        if (!targetStudent) {
+          return res.status(404).json({ success: false, message: 'Student not found in your organization' });
+        }
+        if (!isSuperAdmin && !assertHostelAccess(req, targetStudent)) {
+          return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+        }
+        query.$and = query.$and || [];
+        query.$and.push({ $or: [{ studentId: targetStudent._id }, { userId: targetStudent.userId }] });
+      }
       if (hostel && hostel !== 'All') {
         if (!isSuperAdmin && !assertHostelAccess(req, hostel)) {
           return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
@@ -116,6 +135,9 @@ const createMessRequest = async (req, res) => {
 };
 
 const updateMessRequest = async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Invalid mess request ID format' });
+  }
   const tx = await startSafeTransaction();
   const session = tx.session;
   const sessionOpts = session ? { session, ordered: true } : { ordered: true };

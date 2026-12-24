@@ -390,6 +390,13 @@ const createFee = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Student not found in your organization' });
     }
 
+    if (!isSuperAdmin && !assertHostelAccess(req, student)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
+    if (hostel && hostel !== student.hostel && !isSuperAdmin && !assertHostelAccess(req, hostel)) {
+      return res.status(403).json({ success: false, message: 'Access denied for target hostel branch' });
+    }
+
     const Hostel = require('../models/Hostel');
     const hostelDoc = await Hostel.findOne({ organizationId: orgId, code: hostel || student.hostel });
 
@@ -429,6 +436,12 @@ const updateFee = async (req, res) => {
       feeQuery.organizationId = orgId || new mongoose.Types.ObjectId();
     } else if (orgId) {
       feeQuery.organizationId = orgId;
+    }
+
+    const existingFee = await Fee.findOne(feeQuery).lean();
+    if (!existingFee) return res.status(404).json({ success: false, message: 'Fee not found in your organization' });
+    if (!isSuperAdmin && !assertHostelAccess(req, existingFee)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
 
     const fee = await Fee.findOneAndUpdate(
@@ -740,7 +753,7 @@ const getSecurityDeposits = async (req, res) => {
     const [total, deposits] = await Promise.all([
       SecurityDeposit.countDocuments(query),
       SecurityDeposit.find(query)
-        .populate('studentId', 'name username room')
+        .populate('studentId', 'name username roomNo')
         .sort({ collectedDate: -1, createdAt: -1 })
         .skip(skip)
         .limit(limitAmount)
