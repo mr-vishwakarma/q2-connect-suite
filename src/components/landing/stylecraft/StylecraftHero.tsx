@@ -1,4 +1,4 @@
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowUpRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { HeroBackground } from './HeroBackground';
@@ -12,6 +12,7 @@ export interface StylecraftHeroProps {
 
 export function StylecraftHero({ imageSrc, onConnect }: StylecraftHeroProps) {
   const navigate = useNavigate();
+  const shouldReduceMotion = useReducedMotion();
   const activeImage = imageSrc || defaultHeroLounge;
 
   const handleConnect = () => {
@@ -24,7 +25,7 @@ export function StylecraftHero({ imageSrc, onConnect }: StylecraftHeroProps) {
 
   return (
     <section
-      className="relative w-full h-full flex-1 rounded-[16px] sm:rounded-[24px] md:rounded-[30px] overflow-hidden flex flex-col justify-between min-h-[460px] sm:min-h-[580px] md:min-h-[640px] shadow-[inset_0_0_80px_rgba(0,0,0,0.3)]"
+      className="relative w-full h-full flex-1 rounded-[16px] sm:rounded-[24px] md:rounded-[30px] overflow-hidden flex flex-col justify-between min-h-[420px] sm:min-h-[520px] md:min-h-[600px] shadow-[inset_0_0_80px_rgba(0,0,0,0.3)]"
       aria-label="Hostel IQ Platform Introduction"
     >
       {/* 1. Configurable Hero Background Image & Atmospheric Lighting */}
@@ -34,48 +35,52 @@ export function StylecraftHero({ imageSrc, onConnect }: StylecraftHeroProps) {
       <StylecraftNavbar onConnect={handleConnect} />
 
       {/* 3. Centered Editorial Headline, Supporting Text & Compact Rounded CTA */}
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center text-center px-4 sm:px-8 md:px-12 py-6 sm:py-12 md:py-16 max-w-4xl mx-auto my-auto">
+      <div className="relative z-10 flex-1 flex flex-col items-center justify-center text-center px-4 sm:px-8 md:px-12 py-6 sm:py-10 md:py-14 max-w-4xl mx-auto my-auto">
         <motion.div
-          initial={{ opacity: 0, y: 16 }}
+          initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: shouldReduceMotion ? 0 : 0.6, ease: [0.16, 1, 0.3, 1] }}
           className="space-y-3 sm:space-y-4 md:space-y-5"
         >
           {/* Main Headline with multi-stage shadow for effortless readability against the warm room */}
-          <h1 className="text-2xl xs:text-3xl sm:text-5xl md:text-6xl lg:text-[64px] font-bold text-white tracking-tight leading-[1.12] drop-shadow-[0_3px_12px_rgba(0,0,0,0.8)] filter drop-shadow-[0_8px_32px_rgba(0,0,0,0.5)] font-sans">
+          <h1 className="text-[28px] xs:text-[34px] sm:text-5xl md:text-6xl lg:text-[64px] font-bold text-white tracking-tight leading-[1.08] drop-shadow-[0_3px_12px_rgba(0,0,0,0.8)] filter drop-shadow-[0_8px_32px_rgba(0,0,0,0.5)] font-sans">
             A Smarter Way to Manage <br className="hidden sm:inline" />
             Your Hostel
           </h1>
 
           {/* Supporting Description */}
-          <p className="text-xs sm:text-base md:text-lg text-white font-medium max-w-2xl mx-auto leading-relaxed drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] px-2">
+          <p className="text-[13px] xs:text-sm sm:text-base md:text-lg text-white font-medium max-w-2xl mx-auto leading-relaxed drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] px-1 sm:px-2">
             One platform for managing hostel operations, students, rooms and payments.
           </p>
         </motion.div>
 
-        {/* Compact Signature Rounded CTA Pill (Exact style of the reference screenshot) */}
+        {/* Compact Signature Rounded CTA Pill */}
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
+          transition={{
+            duration: shouldReduceMotion ? 0 : 0.6,
+            delay: shouldReduceMotion ? 0 : 0.15,
+            ease: [0.16, 1, 0.3, 1],
+          }}
           className="mt-6 sm:mt-8 md:mt-10"
         >
           <button
             onClick={handleConnect}
             type="button"
-            className="group inline-flex items-center gap-3.5 pl-6 pr-2.5 py-2 sm:py-2.5 bg-[#E8503A] hover:bg-[#D43F2A] text-white rounded-full font-semibold text-xs sm:text-sm tracking-wide shadow-xl shadow-[#E8503A]/30 hover:shadow-2xl hover:shadow-[#E8503A]/40 hover:scale-[1.03] active:scale-[0.98] transition-all duration-300 focus:outline-none focus:ring-2 focus:ring-[#E8503A]/60"
+            className="group inline-flex items-center gap-3.5 pl-6 pr-2.5 py-2 sm:py-2.5 bg-[#E8503A] hover:bg-[#D43F2A] text-white rounded-full font-semibold text-xs sm:text-sm tracking-wide shadow-xl shadow-[#E8503A]/30 hover:shadow-2xl hover:shadow-[#E8503A]/40 hover:scale-[1.03] active:scale-[0.98] transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black/40"
             aria-label="Connect With Us"
           >
             <span>Connect With Us</span>
-            <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white text-[#E8503A] flex items-center justify-center transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shadow-sm">
-              <ArrowUpRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
+            <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white text-[#E8503A] flex items-center justify-center transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shadow-sm landing-cta-arrow">
+              <ArrowUpRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" aria-hidden="true" />
             </span>
           </button>
         </motion.div>
       </div>
 
       {/* Bottom spacer for aesthetic vertical equilibrium */}
-      <div className="h-[40px] sm:h-[60px] pointer-events-none" />
+      <div className="h-[32px] sm:h-[48px] md:h-[60px] pointer-events-none" />
     </section>
   );
 }

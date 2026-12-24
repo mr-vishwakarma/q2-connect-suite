@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 import defaultHeroLounge from '@/assets/hero-modern-lounge.jpg';
 
 export interface HeroBackgroundProps {
@@ -17,31 +19,46 @@ export function HeroBackground({
   overlayOpacity = 0.12,
 }: HeroBackgroundProps) {
   const resolvedSrc = imageSrc || defaultHeroLounge;
+  const shouldReduceMotion = useReducedMotion();
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const { scrollYProgress } = useScroll({
+    target: wrapperRef,
+    offset: ['start start', 'end start'],
+  });
+
+  const y = useTransform(scrollYProgress, [0, 1], ['-2%', '6%']);
+  const scale = useTransform(scrollYProgress, [0, 1], [1.05, 1.1]);
 
   return (
     <div
+      ref={wrapperRef}
       className="absolute inset-0 w-full h-full select-none pointer-events-none overflow-hidden bg-[#2A2624]"
     >
-      {/* 
-        Native HTML <img> element:
-        - Must have "absolute inset-0" to take exact dimensions without being hidden by stacking context
-        - z-0 ensures it stays behind overlays (z-[1]) and on top of container background
-        - decoding="sync" / fetchpriority="high" ensures instant frame-0 rendering without React 18 prop warning
+      {/*
+        Subtle scroll-linked parallax wrapper (disabled under reduced motion).
+        Slightly oversized scale ensures vertical drift never reveals background edges.
       */}
-      <img
-        src={resolvedSrc}
-        alt={altText}
-        loading="eager"
-        {...({ fetchpriority: 'high' } as Record<string, string>)}
-        decoding="sync"
-        className="absolute inset-0 w-full h-full object-cover object-center z-0"
-        onError={(e) => {
-          const target = e.currentTarget;
-          if (target.src !== defaultHeroLounge) {
-            target.src = defaultHeroLounge;
-          }
-        }}
-      />
+      <motion.div
+        className="absolute inset-0 w-full h-full z-0 will-change-transform"
+        style={shouldReduceMotion ? undefined : { y, scale }}
+      >
+        <img
+          src={resolvedSrc}
+          alt={altText}
+          width={1024}
+          height={540}
+          loading="eager"
+          {...({ fetchpriority: 'high' } as Record<string, string>)}
+          decoding="sync"
+          className="absolute inset-0 w-full h-full object-cover object-center"
+          onError={(e) => {
+            const target = e.currentTarget;
+            if (target.src !== defaultHeroLounge) {
+              target.src = defaultHeroLounge;
+            }
+          }}
+        />
+      </motion.div>
 
       {/* Subtle top vignette for navbar contrast (subtle, non-intrusive) */}
       <div className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-black/40 via-black/15 to-transparent z-[1]" />

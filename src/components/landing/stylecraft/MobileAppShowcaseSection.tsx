@@ -59,7 +59,7 @@ const DEMO_KPIS: readonly DemoKpi[] = [
     iconTone: 'text-[#FF986D] bg-[#FF986D]/15',
   },
   {
-    value: '91.8%',
+    value: '91.1%',
     label: 'Occupied',
     icon: DoorOpen,
     iconTone: 'text-rose-400 bg-rose-500/15',
@@ -189,13 +189,16 @@ export function MobileAppShowcaseSection() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 sm:gap-6 pt-5 border-t border-slate-800/80 max-w-md">
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-3 sm:gap-6 pt-5 border-t border-slate-800/80 max-w-md">
             {FEATURE_FACTS.map((fact) => (
-              <div key={fact.stat} className="min-w-0">
-                <p className="font-display font-extrabold text-xl xs:text-2xl sm:text-3xl text-white tracking-tight leading-none">
+              <div
+                key={fact.stat}
+                className="min-w-0 flex items-baseline justify-between gap-3 min-[420px]:block"
+              >
+                <p className="font-display font-extrabold text-xl xs:text-2xl sm:text-3xl text-white tracking-tight leading-none shrink-0">
                   {fact.stat}
                 </p>
-                <p className="text-[11px] sm:text-xs text-slate-400 leading-snug mt-1.5">
+                <p className="text-[11px] sm:text-xs text-slate-400 leading-snug min-[420px]:mt-1.5 text-right min-[420px]:text-left">
                   {fact.caption}
                 </p>
               </div>
@@ -217,7 +220,7 @@ export function MobileAppShowcaseSection() {
         >
           <div className="relative w-full flex flex-col sm:flex-row items-center justify-center lg:justify-end gap-4 sm:gap-0 mx-auto lg:mx-0">
             {/* Glowing 3D hostel cluster positioned beside the phone bezel without obstructing UI (hidden on extra-narrow <640px phones) */}
-            <div className="hidden sm:flex items-end justify-center w-44 md:w-52 lg:w-56 xl:w-60 aspect-square shrink-0 sm:-mr-6 lg:-mr-5 z-0 pointer-events-none select-none self-center sm:mt-16">
+            <div className="hidden sm:flex items-end justify-center w-40 md:w-40 lg:w-44 xl:w-60 aspect-square shrink-0 sm:-mr-6 md:-mr-8 lg:-mr-6 xl:-mr-5 z-0 pointer-events-none select-none self-center sm:mt-16">
               <img
                 src={mobileWardenCluster}
                 alt="3D glowing glass hostel building, gold room key, rupee coin, and bunk bed for mobile warden management"
@@ -230,7 +233,7 @@ export function MobileAppShowcaseSection() {
             </div>
 
             {/* Realistic Dark Phone Bezel */}
-            <div className="w-full max-w-[350px] sm:max-w-[368px] shrink-0 rounded-[36px] border-[6px] border-slate-800/90 bg-[#0D1117] ring-1 ring-white/10 shadow-[0_30px_80px_-15px_rgba(0,0,0,0.85)] overflow-hidden relative z-10">
+            <div className="w-full max-w-[330px] sm:max-w-[348px] xl:max-w-[368px] shrink rounded-[36px] border-[6px] border-slate-800/90 bg-[#0D1117] ring-1 ring-white/10 shadow-[0_30px_80px_-15px_rgba(0,0,0,0.85)] overflow-hidden relative z-10">
               {/* Top Phone Status Bar */}
               <div className="flex items-center justify-between px-5 pt-3 pb-2 text-slate-200">
                 <span className="text-[11px] font-semibold tabular-nums">09:41</span>
@@ -276,7 +279,7 @@ export function MobileAppShowcaseSection() {
                 </div>
 
                 <div
-                  className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2"
+                  className="grid grid-cols-2 gap-2"
                   aria-label="Sample hostel KPI metrics (Demo Preview)"
                 >
                   {DEMO_KPIS.map((kpi) => {
@@ -329,33 +332,54 @@ export function MobileAppShowcaseSection() {
                     return (
                       <button
                         key={tab.id}
+                        id={`mobile-qa-tab-${tab.id}`}
                         type="button"
                         role="tab"
                         aria-selected={isActive}
+                        aria-controls="mobile-quick-action-panel"
                         onClick={() => setActiveTab(tab.id)}
-                        className={`rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
+                        className={`relative rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF986D] ${
                           isActive
-                            ? 'bg-white/15 text-white border border-white/25'
+                            ? 'text-white'
                             : 'bg-white/[0.04] text-slate-400 border border-white/[0.08] hover:text-slate-200'
                         }`}
                       >
-                        {tab.label}
+                        {isActive && (
+                          <motion.span
+                            layoutId="mobile-quick-action-tab"
+                            transition={
+                              shouldReduceMotion
+                                ? { duration: 0 }
+                                : { type: 'spring', stiffness: 420, damping: 34 }
+                            }
+                            className="absolute inset-0 rounded-full bg-white/15 border border-white/25"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="relative z-10">{tab.label}</span>
                       </button>
                     );
                   })}
                 </div>
 
-                <div className="space-y-2">
+                <div
+                  id="mobile-quick-action-panel"
+                  role="tabpanel"
+                  aria-labelledby={`mobile-qa-tab-${activeTab}`}
+                  className="space-y-2"
+                >
                   {QUICK_ACTIONS.map((action) => {
                     const Icon = action.icon;
                     const highlighted = action.category === activeTab;
                     return (
-                      <div
+                      <button
                         key={action.id}
-                        className={`flex items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-colors ${
+                        type="button"
+                        onClick={() => setActiveTab(action.category)}
+                        className={`w-full text-left flex items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF986D] ${
                           highlighted
-                            ? 'border-white/20 bg-white/[0.07]'
-                            : 'border-white/[0.06] bg-white/[0.03]'
+                            ? 'border-white/25 bg-white/[0.09] shadow-sm'
+                            : 'border-white/[0.06] bg-white/[0.03] hover:border-white/15 hover:bg-white/[0.06]'
                         }`}
                       >
                         <div
@@ -371,7 +395,7 @@ export function MobileAppShowcaseSection() {
                             {action.subtitle}
                           </p>
                         </div>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>

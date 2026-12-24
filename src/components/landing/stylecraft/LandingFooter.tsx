@@ -24,10 +24,10 @@ export function LandingFooter() {
   return (
     <footer className="w-full bg-white border-t border-slate-200/80 text-slate-600">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-12 sm:py-16">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-8 lg:gap-10">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-8 lg:gap-10">
           {/* Column 1: Brand */}
-          <div className="col-span-2 sm:col-span-3 lg:col-span-1 space-y-3">
-            <Link to="/" className="inline-flex items-center gap-2.5 group" aria-label="Hostel IQ Home">
+          <div className="col-span-2 sm:col-span-4 lg:col-span-1 space-y-3">
+            <Link to="/" className="inline-flex items-center gap-2.5 group rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2" aria-label="Hostel IQ Home">
               <img
                 src="/hosteliq-logo.png"
                 alt="Hostel IQ Logo"
@@ -47,27 +47,33 @@ export function LandingFooter() {
           </div>
 
           {/* Column 2: Platform */}
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-950">
               Platform
             </h3>
-            <ul className="space-y-2 text-xs">
+            <ul className="space-y-0.5 text-xs">
               <li>
                 <Link
                   to="/#platform"
                   onClick={(e) => handleSectionScroll(e, 'platform')}
-                  className="hover:text-slate-950 transition-colors"
+                  className="landing-footer-link py-1 hover:text-slate-950 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded"
                 >
                   Platform
                 </Link>
               </li>
               <li>
-                <Link to="/hostel-management-system" className="hover:text-slate-950 transition-colors">
+                <Link
+                  to="/hostel-management-system"
+                  className="landing-footer-link py-1 hover:text-slate-950 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded"
+                >
                   Hostel Management System
                 </Link>
               </li>
               <li>
-                <Link to="/hostels" className="hover:text-slate-950 transition-colors">
+                <Link
+                  to="/hostels"
+                  className="landing-footer-link py-1 hover:text-slate-950 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded"
+                >
                   Hostels Near Me (India)
                 </Link>
               </li>
@@ -75,28 +81,40 @@ export function LandingFooter() {
           </div>
 
           {/* Column 3: Company */}
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-950">
               Company
             </h3>
-            <ul className="space-y-2 text-xs">
+            <ul className="space-y-0.5 text-xs">
               <li>
-                <Link to="/about" className="hover:text-slate-950 transition-colors">
+                <Link
+                  to="/about"
+                  className="landing-footer-link py-1 hover:text-slate-950 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded"
+                >
                   About Hosteliq
                 </Link>
               </li>
               <li>
-                <Link to="/our-team" className="hover:text-slate-950 transition-colors">
+                <Link
+                  to="/our-team"
+                  className="landing-footer-link py-1 hover:text-slate-950 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded"
+                >
                   Our Team
                 </Link>
               </li>
               <li>
-                <Link to="/contact" className="hover:text-slate-950 transition-colors">
+                <Link
+                  to="/contact"
+                  className="landing-footer-link py-1 hover:text-slate-950 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded"
+                >
                   Contact
                 </Link>
               </li>
               <li>
-                <Link to="/connect" className="hover:text-slate-950 transition-colors">
+                <Link
+                  to="/connect"
+                  className="landing-footer-link py-1 hover:text-slate-950 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded"
+                >
                   Connect With Us
                 </Link>
               </li>
@@ -104,13 +122,16 @@ export function LandingFooter() {
           </div>
 
           {/* Column 4: Account */}
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-950">
               Account
             </h3>
-            <ul className="space-y-2 text-xs">
+            <ul className="space-y-0.5 text-xs">
               <li>
-                <Link to="/login" className="hover:text-slate-950 transition-colors">
+                <Link
+                  to="/login"
+                  className="landing-footer-link py-1 hover:text-slate-950 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded"
+                >
                   Login
                 </Link>
               </li>
@@ -118,16 +139,16 @@ export function LandingFooter() {
           </div>
 
           {/* Column 5: Legal */}
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-950">
               Legal
             </h3>
-            <ul className="space-y-2 text-xs">
+            <ul className="space-y-0.5 text-xs">
               <li>
                 <button
                   type="button"
                   onClick={() => setLegalModal('privacy')}
-                  className="hover:text-slate-950 transition-colors text-left"
+                  className="landing-footer-link py-1 hover:text-slate-950 transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded"
                 >
                   Privacy Policy
                 </button>
@@ -136,7 +157,7 @@ export function LandingFooter() {
                 <button
                   type="button"
                   onClick={() => setLegalModal('terms')}
-                  className="hover:text-slate-950 transition-colors text-left"
+                  className="landing-footer-link py-1 hover:text-slate-950 transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded"
                 >
                   Terms &amp; Conditions
                 </button>
@@ -151,7 +172,7 @@ export function LandingFooter() {
           <p>&copy; {new Date().getFullYear()} Hosteliq. All rights reserved.</p>
           <a
             href="mailto:hosteliq6@gmail.com"
-            className="hover:text-slate-900 transition-colors"
+            className="landing-footer-link py-1 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 rounded"
           >
             hosteliq6@gmail.com
           </a>
