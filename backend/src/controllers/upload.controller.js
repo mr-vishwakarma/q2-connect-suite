@@ -73,6 +73,15 @@ const UPLOAD_CATEGORIES = {
     folderPrefix: 'student-registrations',
     ownerModel: 'Student',
   },
+  SUPPORT_TICKET_ATTACHMENT: {
+    maxSizeBytes: 5 * 1024 * 1024, // 5 MB
+    allowedMimes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
+    allowedExtensions: ['.jpg', '.jpeg', '.png', '.webp', '.pdf'],
+    folderPrefix: 'support-attachments',
+    ownerModel: 'SupportTicket',
+    mediaCategory: 'SUPPORT_ATTACHMENT',
+    isPrivateFile: true,
+  },
   GENERAL_MEDIA: {
     maxSizeBytes: 10 * 1024 * 1024, // 10 MB
     allowedMimes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
@@ -331,6 +340,7 @@ const authorizeUpload = async (req, res) => {
       params: {
         fileName: uniqueFileName,
         folder: tenantFolderPath,
+        isPrivateFile: Boolean(config.isPrivateFile),
         tags: [`tenant:${organizationId}`, `cat:${category}`, `user:${req.user._id}`],
       },
       constraints: {
@@ -430,6 +440,8 @@ const confirmUpload = async (req, res) => {
       });
     }
 
+    const mediaCategory = config.mediaCategory || category;
+
     // 2. Persist MediaMetadata
     const mediaDoc = await MediaMetadata.create({
       organizationId,
@@ -441,7 +453,7 @@ const confirmUpload = async (req, res) => {
       fileName: path.basename(String(fileName || `${fileId.trim()}.jpg`)),
       size,
       mimeType,
-      category,
+      category: mediaCategory,
       ownerId: resourceId || req.user._id,
       ownerModel: config.ownerModel,
       status: 'CONFIRMED',
@@ -570,6 +582,22 @@ const uploadFile = async (req, res) => {
     // Strictly derive folder from authoritative tenant context (ignore req.body.folder)
     const safeOrgId = String(organizationId || 'global').replace(/[^a-zA-Z0-9_-]/g, '');
     const categoryConfig = UPLOAD_CATEGORIES[req.body?.category];
+    if (categoryConfig) {
+      if (Number(req.file.size || 0) > categoryConfig.maxSizeBytes) {
+        return res.status(400).json({
+          success: false,
+          message: `File size exceeds maximum allowed limit of ${(categoryConfig.maxSizeBytes / 1024 / 1024).toFixed(1)} MB for category ${req.body.category}.`,
+        });
+      }
+      if (!categoryConfig.allowedMimes.includes(detectedMime) || !categoryConfig.allowedExtensions.includes(ext)) {
+        return res.status(400).json({
+          success: false,
+          message: `File type '${detectedMime}' is not allowed for category ${req.body.category}.`,
+        });
+      }
+    }
+    const mediaCategory = categoryConfig ? (categoryConfig.mediaCategory || req.body.category) : 'GENERAL_MEDIA';
+    const isPrivateFile = Boolean(categoryConfig?.isPrivateFile);
     const safeFolderPrefix = categoryConfig ? categoryConfig.folderPrefix : 'uploads';
     const folder = `/q2-connect/orgs/${safeOrgId}/${safeFolderPrefix}`;
     const rawBaseName = path.basename(String(req.body?.fileName || req.file.originalname || `upload${ext}`));
@@ -591,10 +619,12 @@ const uploadFile = async (req, res) => {
           uploadedBy: req.user._id,
           fileId: mockResult.fileId,
           url: mockResult.url,
+          filePath: `${folder}/${fileName}`,
           fileName,
           mimeType: detectedMime,
           size: req.file.size,
-          category: categoryConfig ? req.body.category : 'GENERAL_MEDIA',
+          category: mediaCategory,
+          ownerModel: categoryConfig?.ownerModel || undefined,
           status: 'CONFIRMED',
           confirmedAt: new Date(),
         }).catch(() => {});
@@ -606,12 +636,17 @@ const uploadFile = async (req, res) => {
     // Memory-Safe Stream Pipeline: Stream directly from temporary disk file to ImageKit
     const fileStream = fs.createReadStream(tempPath);
 
-    const result = await uploadToImageKit({
+    const uploadPayload = {
       file: fileStream,
       fileName,
       folder,
       useUniqueFileName: true,
-    });
+    };
+    if (isPrivateFile) {
+      uploadPayload.isPrivateFile = true;
+    }
+
+    const result = await uploadToImageKit(uploadPayload);
 
     if (organizationId) {
       await MediaMetadata.create({
@@ -619,10 +654,12 @@ const uploadFile = async (req, res) => {
         uploadedBy: req.user._id,
         fileId: result.fileId,
         url: result.url,
+        filePath: result.filePath || `${folder}/${result.name || fileName}`,
         fileName: result.name,
         mimeType: detectedMime,
         size: result.size,
-        category: categoryConfig ? req.body.category : 'GENERAL_MEDIA',
+        category: mediaCategory,
+        ownerModel: categoryConfig?.ownerModel || undefined,
         status: 'CONFIRMED',
         confirmedAt: new Date(),
       }).catch(() => {});

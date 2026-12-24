@@ -17,6 +17,7 @@ import {
   Receipt,
   CreditCard,
   SlidersHorizontal,
+  LifeBuoy,
 } from 'lucide-react';
 
 export const ADMIN_NAV_LINKS = [
@@ -37,6 +38,7 @@ export const ADMIN_NAV_LINKS = [
   { to: '/admin/suggestions', icon: Lightbulb, label: 'Suggestions', featureKey: 'complaints', allowWarden: true },
   { to: '/admin/notifications', icon: Bell, label: 'Notifications', featureKey: 'notifications', allowWarden: true },
   { to: '/admin/alerts', icon: AlertTriangle, label: 'Alert', featureKey: 'fee_management', allowWarden: true },
+  { to: '/admin/support', icon: LifeBuoy, label: 'Support', allowWarden: true },
   { to: '/admin/admin-management', icon: Shield, label: 'Admin Management', allowWarden: false },
   { to: '/admin/settings', icon: Settings, label: 'Settings', allowWarden: false },
 ] as const;

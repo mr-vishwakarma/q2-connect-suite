@@ -205,6 +205,30 @@ async function processEmailJob(job) {
       return { success: true, recipient: payload.to };
     }
 
+    case 'SUPPORT_TICKET_CREATED': {
+      if (!payload.to || !payload.ticketNumber) {
+        throw new UnrecoverableError('Missing required support ticket created fields (to, ticketNumber)');
+      }
+      await emailUtils.sendSupportTicketCreatedEmail(payload);
+      return { success: true, recipient: payload.to };
+    }
+
+    case 'SUPPORT_TICKET_REPLY': {
+      if (!payload.to || !payload.ticketNumber) {
+        throw new UnrecoverableError('Missing required support ticket reply fields (to, ticketNumber)');
+      }
+      await emailUtils.sendSupportTicketReplyEmail(payload);
+      return { success: true, recipient: payload.to };
+    }
+
+    case 'SUPPORT_TICKET_STATUS_CHANGED': {
+      if (!payload.to || !payload.ticketNumber || !payload.toStatus) {
+        throw new UnrecoverableError('Missing required support ticket status fields (to, ticketNumber, toStatus)');
+      }
+      await emailUtils.sendSupportTicketStatusChangedEmail(payload);
+      return { success: true, recipient: payload.to };
+    }
+
     default:
       throw new UnrecoverableError(`Unrecognized email job type: ${jobType}`);
   }
