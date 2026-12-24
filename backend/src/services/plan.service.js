@@ -143,10 +143,28 @@ function normalizeAllowedBillingCycles(cycles) {
   return normalized.length > 0 ? normalized : ['MONTHLY', 'YEARLY'];
 }
 
-async function invalidatePlanCaches() {
-  // Note: prefix invalidation clears in-process L1; explicit public catalog key clears Redis L2 without KEYS scan
+async function invalidatePlanCaches(planId = null) {
+  // Note: invalidatePrefix clears in-process L1 only. To prevent stale Redis L2
+  // `plan:entitlements:<orgId>` entries across instances WITHOUT using Redis KEYS scans,
+  // explicitly unlink affected tenant entitlement keys via Subscription.distinct('organizationId').
   cacheService.invalidatePrefix('plan:entitlements:');
-  await cacheService.invalidateKeys(cacheService.CACHE_KEYS.publicPlans());
+  const explicitKeys = [cacheService.CACHE_KEYS.publicPlans()];
+
+  if (planId && require('mongoose').connection.readyState === 1) {
+    try {
+      const affectedOrgIds = await Subscription.distinct('organizationId', { planId });
+      for (const orgId of affectedOrgIds) {
+        if (orgId) {
+          explicitKeys.push(cacheService.CACHE_KEYS.orgEntitlements(orgId));
+          explicitKeys.push(cacheService.CACHE_KEYS.registrationEntitlement(orgId));
+        }
+      }
+    } catch {
+      // Non-fatal: L2 entries also expire naturally via bounded TTL jitter
+    }
+  }
+
+  await cacheService.invalidateKeys(...explicitKeys);
 }
 
 const planService = {
@@ -270,7 +288,7 @@ const planService = {
     }
 
     const plan = await Plan.findByIdAndUpdate(id, updateOp, { new: true, runValidators: true });
-    await invalidatePlanCaches();
+    await invalidatePlanCaches(id);
     return plan;
   },
 
@@ -286,12 +304,12 @@ const planService = {
         { status: 'ARCHIVED', isActive: false },
         { new: true }
       );
-      await invalidatePlanCaches();
+      await invalidatePlanCaches(id);
       return archived;
     }
 
     const plan = await Plan.findByIdAndDelete(id);
-    await invalidatePlanCaches();
+    await invalidatePlanCaches(id);
     return plan;
   },
 };

@@ -4,6 +4,8 @@ const Complaint = require('../models/Complaint');
 const Suggestion = require('../models/Suggestion');
 const Room = require('../models/Room');
 const MenuRating = require('../models/MenuRating');
+const Organization = require('../models/Organization');
+const { sanitizeTimezone, getStartOfTodayUtc, formatDateKeyUtcToTz } = require('../utils/timezone');
 
 exports.getAdminDashboard = async (req, res) => {
   try {
@@ -28,8 +30,18 @@ exports.getAdminDashboard = async (req, res) => {
     const studentMatch = { isActive: { $ne: false }, ...filter };
 
 
+    let tenantTimezone = sanitizeTimezone(null);
+    if (orgId && mongoose.connection.readyState === 1) {
+      try {
+        const orgDoc = await Organization.findById(orgId).select('settings.timezone').lean();
+        tenantTimezone = sanitizeTimezone(orgDoc?.settings?.timezone);
+      } catch {
+        tenantTimezone = sanitizeTimezone(null);
+      }
+    }
+
     const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startOfToday = getStartOfTodayUtc(tenantTimezone, now);
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const sixtyDaysAgo = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
@@ -89,7 +101,7 @@ exports.getAdminDashboard = async (req, res) => {
               { $match: { createdAt: { $gte: sevenDaysAgo } } },
               {
                 $group: {
-                  _id: { $dateToString: { format: '%b %d', date: '$createdAt' } },
+                  _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: tenantTimezone } },
                   value: { $sum: 1 },
                 },
               },
@@ -169,17 +181,23 @@ exports.getAdminDashboard = async (req, res) => {
     const totalSuggestions = suggestionFacet.total?.[0]?.count || 0;
     const lastMonthSuggestions = suggestionFacet.lastMonth?.[0]?.count || 0;
 
-    // Build complete 7-day timeline (ensuring no missing days in chart)
+    // Build complete 7-day timeline in tenant IANA timezone (ensuring no missing days in chart)
     const complaintsDataMap = new Map();
     complaintsAgg.forEach(item => complaintsDataMap.set(item.name, item.value));
 
+    const labelFormatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: tenantTimezone,
+      month: 'short',
+      day: '2-digit',
+    });
     const complaintsData = [];
     for (let i = 6; i >= 0; i--) {
       const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000);
-      const name = d.toLocaleDateString('en-US', { month: 'short', day: '2-digit' });
+      const key = formatDateKeyUtcToTz(d, tenantTimezone).dateKey;
+      const name = labelFormatter.format(d);
       complaintsData.push({
         name,
-        value: complaintsDataMap.get(name) || 0
+        value: complaintsDataMap.get(key) || complaintsDataMap.get(name) || 0
       });
     }
 

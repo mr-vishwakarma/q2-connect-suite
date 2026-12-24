@@ -1,4 +1,5 @@
 const PlatformSetting = require('../models/PlatformSetting');
+const { sanitizeTimezone } = require('../utils/timezone');
 
 const DEFAULT_PLATFORM_SETTINGS = [
   {
@@ -32,9 +33,16 @@ const DEFAULT_PLATFORM_SETTINGS = [
   {
     key: 'default_timezone',
     category: 'general',
-    value: 'Asia/Kolkata (IST)',
-    description: 'Platform standard timezone',
+    value: 'Asia/Kolkata',
+    description: 'Platform standard IANA timezone',
     isPublic: true,
+  },
+  {
+    key: 'enforce_mfa',
+    category: 'security',
+    value: false,
+    description: 'Require email OTP MFA verification for Super Admin sign-ins',
+    isPublic: false,
   },
   {
     key: 'max_login_attempts',
@@ -129,7 +137,7 @@ const platformSettingsService = {
         supportEmail: map['support_email'] || 'hosteliq6@gmail.com',
         supportPhone: map['support_phone'] || '+91 9876543210',
         defaultCurrency: map['default_currency'] || 'INR',
-        defaultTimezone: map['default_timezone'] || 'Asia/Kolkata (IST)',
+        defaultTimezone: sanitizeTimezone(map['default_timezone']),
         allowSelfRegistration: map['allow_self_registration'] !== false,
       },
       security: {
@@ -172,12 +180,13 @@ const platformSettingsService = {
         if (payload.general.supportEmail !== undefined) keyValues.push({ key: 'support_email', value: payload.general.supportEmail });
         if (payload.general.supportPhone !== undefined) keyValues.push({ key: 'support_phone', value: payload.general.supportPhone });
         if (payload.general.defaultCurrency !== undefined) keyValues.push({ key: 'default_currency', value: payload.general.defaultCurrency });
-        if (payload.general.defaultTimezone !== undefined) keyValues.push({ key: 'default_timezone', value: payload.general.defaultTimezone });
+        if (payload.general.defaultTimezone !== undefined) keyValues.push({ key: 'default_timezone', value: sanitizeTimezone(payload.general.defaultTimezone) });
       }
       if (payload.security) {
         if (payload.security.maxLoginAttempts !== undefined) keyValues.push({ key: 'max_login_attempts', value: payload.security.maxLoginAttempts });
         if (payload.security.lockoutDurationMinutes !== undefined) keyValues.push({ key: 'lockout_duration_minutes', value: payload.security.lockoutDurationMinutes });
         if (payload.security.jwtExpiryHours !== undefined) keyValues.push({ key: 'jwt_expiry_hours', value: payload.security.jwtExpiryHours });
+        if (payload.security.enforceMfaForSuperAdmin !== undefined) keyValues.push({ key: 'enforce_mfa', value: Boolean(payload.security.enforceMfaForSuperAdmin) });
       }
       if (payload.trial) {
         if (payload.trial.defaultTrialDays !== undefined) keyValues.push({ key: 'trial_period_days', value: payload.trial.defaultTrialDays });

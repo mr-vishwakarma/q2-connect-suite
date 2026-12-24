@@ -7,12 +7,14 @@ const Complaint = require('../models/Complaint');
 const Suggestion = require('../models/Suggestion');
 const MessRequest = require('../models/MessRequest');
 const AuthSession = require('../models/AuthSession');
+const Organization = require('../models/Organization');
 const { getStats } = require('../middleware/requestLogger.middleware');
+const { sanitizeTimezone } = require('../utils/timezone');
 
 const getAnalytics = async (req, res) => {
   try {
     const orgId = req.organizationId || req.tenant?.organizationId;
-    const isSuperAdmin = req.tenant?.isSuperAdmin;
+    const isSuperAdmin = req.tenant?.isSuperAdmin === true;
 
     const orgFilter = {};
     const userFilter = {};
@@ -24,6 +26,16 @@ const getAnalytics = async (req, res) => {
     } else if (orgId) {
       orgFilter.organizationId = orgId;
       userFilter.activeOrganizationId = orgId;
+    }
+
+    let tenantTimezone = sanitizeTimezone(null);
+    if (orgId && mongoose.connection.readyState === 1) {
+      try {
+        const orgDoc = await Organization.findById(orgId).select('settings.timezone').lean();
+        tenantTimezone = sanitizeTimezone(orgDoc?.settings?.timezone);
+      } catch {
+        tenantTimezone = sanitizeTimezone(null);
+      }
     }
 
     const [
@@ -69,57 +81,59 @@ const getAnalytics = async (req, res) => {
       { $match: { ...userFilter, updatedAt: { $gte: thirtyDaysAgo } } },
       { 
         $group: { 
-          _id: { $dateToString: { format: "%Y-%m-%d", date: "$updatedAt" } }, 
+          _id: { $dateToString: { format: "%Y-%m-%d", date: "$updatedAt", timezone: tenantTimezone } }, 
           count: { $sum: 1 } 
         } 
       },
       { $sort: { _id: 1 } }
     ]);
 
-
-    // Memory Usage
-    const memory = process.memoryUsage();
-    const memoryStats = {
-      rss: Math.round(memory.rss / 1024 / 1024), // MB
-      heapTotal: Math.round(memory.heapTotal / 1024 / 1024), // MB
-      heapUsed: Math.round(memory.heapUsed / 1024 / 1024), // MB
-      external: Math.round(memory.external / 1024 / 1024), // MB
+    const responseData = {
+      timezone: tenantTimezone,
+      database: {
+        totalUsers,
+        totalStudents,
+        totalRooms,
+        totalFees,
+        totalComplaints,
+        totalSuggestions,
+        totalMessRequests
+      },
+      sessions: {
+        active: activeSessions,
+        recentLogins: recentLogins.map(r => ({ date: r._id, logins: r.count }))
+      }
     };
 
-    const apiStats = getStats();
+    // Global process resources and cross-tenant request stats are restricted strictly to Super Admins
+    if (isSuperAdmin) {
+      const memory = process.memoryUsage();
+      const apiStats = getStats();
+      responseData.system = {
+        memory: {
+          rss: Math.round(memory.rss / 1024 / 1024),
+          heapTotal: Math.round(memory.heapTotal / 1024 / 1024),
+          heapUsed: Math.round(memory.heapUsed / 1024 / 1024),
+          external: Math.round(memory.external / 1024 / 1024),
+        },
+        uptime: apiStats.uptimeSeconds,
+        platform: process.platform,
+        nodeVersion: process.version
+      };
+      responseData.api = {
+        totalRequests: apiStats.total,
+        errors: apiStats.errors,
+        byMethod: apiStats.byMethod,
+        byEndpoint: Object.entries(apiStats.byEndpoint)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 10)
+          .reduce((obj, [k, v]) => ({ ...obj, [k]: v }), {})
+      };
+    }
 
     return res.status(200).json({
       success: true,
-      data: {
-        database: {
-          totalUsers,
-          totalStudents,
-          totalRooms,
-          totalFees,
-          totalComplaints,
-          totalSuggestions,
-          totalMessRequests
-        },
-        sessions: {
-          active: activeSessions,
-          recentLogins: recentLogins.map(r => ({ date: r._id, logins: r.count }))
-        },
-        system: {
-          memory: memoryStats,
-          uptime: apiStats.uptimeSeconds,
-          platform: process.platform,
-          nodeVersion: process.version
-        },
-        api: {
-          totalRequests: apiStats.total,
-          errors: apiStats.errors,
-          byMethod: apiStats.byMethod,
-          byEndpoint: Object.entries(apiStats.byEndpoint)
-            .sort((a, b) => b[1] - a[1]) // Sort by count descending
-            .slice(0, 10) // Top 10 endpoints
-            .reduce((obj, [k, v]) => ({ ...obj, [k]: v }), {})
-        }
-      }
+      data: responseData
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
