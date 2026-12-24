@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
+import { ArrowRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import featureRoomsBedsImg from '@/assets/landing/feature-rooms-beds.jpg';
 import featureStudentRosterImg from '@/assets/landing/feature-student-roster.jpg';
@@ -35,7 +36,7 @@ const FEATURE_PILLARS: FeaturePillar[] = [
       '3D illustration of a wooden hostel bunk bed, room floor plan icons, availability pill, and room 101 key tag',
     cardSurfaceClass: 'bg-[#D3FC38] text-[#080D17]',
     wrapperShadowClass:
-      'drop-shadow-[0_10px_24px_rgba(10,13,20,0.06)] hover:drop-shadow-[0_18px_36px_rgba(10,13,20,0.12)]',
+      'drop-shadow-[0_10px_24px_rgba(10,13,20,0.06)] hover:drop-shadow-[0_18px_36px_rgba(10,13,20,0.12)] focus-within:drop-shadow-[0_18px_36px_rgba(10,13,20,0.12)]',
     topEdgeHex: '#D3FC38',
     focusOffsetClass: 'focus-visible:ring-offset-[#D3FC38]',
   },
@@ -50,12 +51,11 @@ const FEATURE_PILLARS: FeaturePillar[] = [
     image: featureStudentRosterImg,
     imageAlt:
       '3D illustration of a student hostel ID card, backpack, admission document scroll, and onboarding checklist',
-    cardSurfaceClass:
-      'bg-[linear-gradient(180deg,#3D7EF6_0%,#3D7EF6_48%,#4A86F7_66%,#4A86F7_100%)] text-[#080D17]',
+    cardSurfaceClass: 'bg-[#3D7EF6] text-[#080D17]',
     wrapperShadowClass:
-      'drop-shadow-[0_10px_24px_rgba(10,13,20,0.07)] hover:drop-shadow-[0_18px_36px_rgba(10,13,20,0.14)]',
+      'drop-shadow-[0_10px_24px_rgba(10,13,20,0.07)] hover:drop-shadow-[0_18px_36px_rgba(10,13,20,0.14)] focus-within:drop-shadow-[0_18px_36px_rgba(10,13,20,0.14)]',
     topEdgeHex: '#3D7EF6',
-    focusOffsetClass: 'focus-visible:ring-offset-[#4A86F7]',
+    focusOffsetClass: 'focus-visible:ring-offset-[#3D7EF6]',
   },
   {
     id: 'fees-payments',
@@ -70,7 +70,7 @@ const FEATURE_PILLARS: FeaturePillar[] = [
       '3D illustration of a verified Indian Rupee fee receipt, coin stacks, security deposit pouch, and card payment terminal',
     cardSurfaceClass: 'bg-[#FF986D] text-[#080D17]',
     wrapperShadowClass:
-      'drop-shadow-[0_10px_24px_rgba(10,13,20,0.06)] hover:drop-shadow-[0_18px_36px_rgba(10,13,20,0.12)]',
+      'drop-shadow-[0_10px_24px_rgba(10,13,20,0.06)] hover:drop-shadow-[0_18px_36px_rgba(10,13,20,0.12)] focus-within:drop-shadow-[0_18px_36px_rgba(10,13,20,0.12)]',
     topEdgeHex: '#FF986D',
     focusOffsetClass: 'focus-visible:ring-offset-[#FF986D]',
   },
@@ -88,7 +88,7 @@ const FEATURE_PILLARS: FeaturePillar[] = [
     cardSurfaceClass:
       'bg-white border border-slate-200/90 sm:border-0 text-[#080D17]',
     wrapperShadowClass:
-      'drop-shadow-[0_10px_26px_rgba(15,23,42,0.07)] hover:drop-shadow-[0_18px_38px_rgba(15,23,42,0.12)]',
+      'drop-shadow-[0_10px_26px_rgba(15,23,42,0.07)] hover:drop-shadow-[0_18px_38px_rgba(15,23,42,0.12)] focus-within:drop-shadow-[0_18px_38px_rgba(15,23,42,0.12)]',
     topEdgeHex: '#FFFFFF',
     focusOffsetClass: 'focus-visible:ring-offset-white',
   },
@@ -122,7 +122,7 @@ export function FeaturePillarsSection() {
           initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.25 }}
-          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: shouldReduceMotion ? 0 : 0.45, ease: [0.16, 1, 0.3, 1] }}
           className="max-w-2xl mb-10 sm:mb-12 space-y-3 sm:space-y-4"
         >
           <h2
@@ -145,13 +145,13 @@ export function FeaturePillarsSection() {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, amount: 0.15 }}
               transition={{
-                duration: 0.48,
+                duration: shouldReduceMotion ? 0 : 0.48,
                 delay: shouldReduceMotion ? 0 : idx * 0.06,
                 ease: [0.16, 1, 0.3, 1],
               }}
               className={cn(
                 'h-full transition-[filter,transform] duration-300',
-                !shouldReduceMotion && 'hover:-translate-y-1',
+                !shouldReduceMotion && 'hover:-translate-y-1 focus-within:-translate-y-1',
                 card.wrapperShadowClass
               )}
             >
@@ -202,11 +202,19 @@ export function FeaturePillarsSection() {
                     <Link
                       to={card.href}
                       className={cn(
-                        'inline-flex items-center justify-center rounded-full bg-[#0B0E14] hover:bg-[#171D29] text-white px-4 py-2 xl:px-3.5 text-xs font-semibold whitespace-nowrap shrink-0 landing-pill-cta focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#080D17] focus-visible:ring-offset-2',
+                        'group/cta inline-flex items-center justify-center gap-1.5 rounded-full bg-[#0B0E14] hover:bg-[#171D29] text-white px-4 py-2 xl:px-3.5 text-xs font-semibold whitespace-nowrap shrink-0 landing-pill-cta focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#080D17] focus-visible:ring-offset-2',
                         card.focusOffsetClass
                       )}
                     >
-                      {card.ctaLabel}
+                      <span>{card.ctaLabel}</span>
+                      <ArrowRight
+                        className={cn(
+                          'w-3.5 h-3.5 shrink-0 landing-cta-arrow',
+                          !shouldReduceMotion &&
+                            'transition-transform duration-200 group-hover/cta:translate-x-0.5 group-focus-visible/cta:translate-x-0.5'
+                        )}
+                        aria-hidden="true"
+                      />
                     </Link>
                     <span className="text-[11px] font-medium text-[#080D17]/85 leading-tight">
                       {card.microLabel}

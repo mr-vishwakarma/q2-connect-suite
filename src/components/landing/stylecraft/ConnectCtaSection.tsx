@@ -13,10 +13,10 @@ export function ConnectCtaSection() {
     >
       <div className="max-w-5xl mx-auto">
         <motion.div
-          initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 18 }}
-          whileInView={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+          initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.3 }}
-          transition={{ duration: 0.5 }}
+          transition={{ duration: shouldReduceMotion ? 0 : 0.5, ease: [0.16, 1, 0.3, 1] }}
           className="rounded-3xl bg-slate-950 text-white px-6 sm:px-12 py-12 sm:py-16 text-center shadow-[0_24px_60px_-15px_rgba(15,23,42,0.28)] relative overflow-hidden"
         >
           <div
@@ -38,12 +38,12 @@ export function ConnectCtaSection() {
               <Button
                 asChild
                 size="lg"
-                className="group h-auto rounded-full bg-[#E8503A] hover:bg-[#D43F2A] text-white pl-6 pr-2.5 py-2.5 text-sm font-semibold shadow-lg shadow-[#E8503A]/25 transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
+                className="group h-auto rounded-full bg-[#E8503A] hover:bg-[#D43F2A] text-white pl-6 pr-2.5 py-2.5 text-sm font-semibold shadow-lg shadow-[#E8503A]/25 transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
               >
                 <Link to="/connect" className="inline-flex items-center gap-3">
                   <span>Connect With Us</span>
-                  <span className="w-8 h-8 rounded-full bg-white text-[#E8503A] flex items-center justify-center transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
-                    <ArrowUpRight className="w-4 h-4 stroke-[2.5]" />
+                  <span className="w-8 h-8 rounded-full bg-white text-[#E8503A] flex items-center justify-center transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 landing-cta-arrow">
+                    <ArrowUpRight className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
                   </span>
                 </Link>
               </Button>

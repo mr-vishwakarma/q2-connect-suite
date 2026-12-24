@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 import {
   Users,
   MessageSquareWarning,
@@ -155,6 +155,13 @@ function getRowToneClasses(tone: SampleRow['tone']) {
 export function DashboardShowcaseSection() {
   const [activeTab, setActiveTab] = useState<LeftTabId>('overview');
   const shouldReduceMotion = useReducedMotion();
+  const stageRef = useRef<HTMLDivElement>(null);
+  const { scrollYProgress } = useScroll({
+    target: stageRef,
+    offset: ['start end', 'end start'],
+  });
+  const emblemParallaxUp = useTransform(scrollYProgress, [0, 1], [14, -14]);
+  const emblemParallaxDown = useTransform(scrollYProgress, [0, 1], [-12, 12]);
   const panelData = LEFT_PANEL_DATA[activeTab];
 
   return (
@@ -165,7 +172,10 @@ export function DashboardShowcaseSection() {
     >
       <div className="max-w-6xl mx-auto">
         {/* Visual Stage: Vibrant Purple Slab + Dual Elevated Dark Panels + 4 3D Emblems */}
-        <div className="relative mx-auto px-2 py-3 sm:px-6 sm:py-16 md:px-10 md:py-16 lg:px-24 lg:py-12 xl:px-28">
+        <div
+          ref={stageRef}
+          className="relative mx-auto px-2 py-3 sm:px-6 sm:py-16 md:px-10 md:py-16 lg:px-24 lg:py-12 xl:px-28"
+        >
           {/* Soft Vibrant Purple Backdrop Slab */}
           <div
             aria-hidden="true"
@@ -173,51 +183,71 @@ export function DashboardShowcaseSection() {
           />
 
           {/* 4 Glossy Hosteliq 3D Emblems Surrounding the Stage (hidden on narrow mobile < 640px) */}
-          <img
-            src={emblemHostelCube}
-            alt="3D glossy Hosteliq isometric hostel building emblem"
-            width={320}
-            height={320}
-            loading="lazy"
-            decoding="async"
-            className="hidden sm:block pointer-events-none select-none mix-blend-multiply ds-emblem-float ds-emblem-delay-1 absolute z-20 sm:top-0 sm:left-4 md:top-0 md:left-6 lg:top-4 lg:left-2 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
-          />
-          <img
-            src={emblemKeycardCube}
-            alt="3D glossy Hosteliq digital keycard access cube emblem"
-            width={320}
-            height={320}
-            loading="lazy"
-            decoding="async"
-            className="hidden sm:block pointer-events-none select-none mix-blend-multiply ds-emblem-float-alt ds-emblem-delay-2 absolute z-20 sm:bottom-0 sm:left-4 md:bottom-0 md:left-6 lg:bottom-4 lg:left-2 xl:bottom-6 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
-          />
-          <img
-            src={emblemSecurityPrism}
-            alt="3D glossy Hosteliq verified security shield prism emblem"
-            width={320}
-            height={320}
-            loading="lazy"
-            decoding="async"
-            className="hidden sm:block pointer-events-none select-none mix-blend-multiply ds-emblem-float ds-emblem-delay-3 absolute z-20 sm:top-0 sm:right-4 md:top-0 md:right-6 lg:top-2 lg:right-2 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
-          />
-          <img
-            src={emblemCoinBadge}
-            alt="3D glossy Hosteliq residency ledger coin badge emblem"
-            width={320}
-            height={320}
-            loading="lazy"
-            decoding="async"
-            className="hidden sm:block pointer-events-none select-none mix-blend-multiply ds-emblem-float-alt ds-emblem-delay-4 absolute z-20 sm:bottom-0 sm:right-4 md:bottom-0 md:right-6 lg:bottom-6 lg:right-2 xl:bottom-8 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
-          />
+          <motion.div
+            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-20 sm:top-0 sm:left-4 md:top-0 md:left-6 lg:top-4 lg:left-2"
+            style={shouldReduceMotion ? undefined : { y: emblemParallaxUp }}
+          >
+            <img
+              src={emblemHostelCube}
+              alt="3D glossy Hosteliq isometric hostel building emblem"
+              width={320}
+              height={320}
+              loading="lazy"
+              decoding="async"
+              className="mix-blend-multiply ds-emblem-float ds-emblem-delay-1 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
+            />
+          </motion.div>
+          <motion.div
+            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-20 sm:bottom-0 sm:left-4 md:bottom-0 md:left-6 lg:bottom-4 lg:left-2 xl:bottom-6"
+            style={shouldReduceMotion ? undefined : { y: emblemParallaxDown }}
+          >
+            <img
+              src={emblemKeycardCube}
+              alt="3D glossy Hosteliq digital keycard access cube emblem"
+              width={320}
+              height={320}
+              loading="lazy"
+              decoding="async"
+              className="mix-blend-multiply ds-emblem-float-alt ds-emblem-delay-2 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
+            />
+          </motion.div>
+          <motion.div
+            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-20 sm:top-0 sm:right-4 md:top-0 md:right-6 lg:top-2 lg:right-2"
+            style={shouldReduceMotion ? undefined : { y: emblemParallaxDown }}
+          >
+            <img
+              src={emblemSecurityPrism}
+              alt="3D glossy Hosteliq verified security shield prism emblem"
+              width={320}
+              height={320}
+              loading="lazy"
+              decoding="async"
+              className="mix-blend-multiply ds-emblem-float ds-emblem-delay-3 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
+            />
+          </motion.div>
+          <motion.div
+            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-20 sm:bottom-0 sm:right-4 md:bottom-0 md:right-6 lg:bottom-6 lg:right-2 xl:bottom-8"
+            style={shouldReduceMotion ? undefined : { y: emblemParallaxUp }}
+          >
+            <img
+              src={emblemCoinBadge}
+              alt="3D glossy Hosteliq residency ledger coin badge emblem"
+              width={320}
+              height={320}
+              loading="lazy"
+              decoding="async"
+              className="mix-blend-multiply ds-emblem-float-alt ds-emblem-delay-4 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
+            />
+          </motion.div>
 
           {/* Dual Floating Dark Dashboard Panels */}
           <div className="relative z-10 max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-5 lg:gap-7 items-start">
             {/* LEFT FLOATING PANEL (Lower-left offset on desktop) */}
             <motion.div
-              initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 20 }}
-              whileInView={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+              initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
+              whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, amount: 0.2 }}
-              transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+              transition={{ duration: shouldReduceMotion ? 0 : 0.5, ease: [0.16, 1, 0.3, 1] }}
               className="ds-dark-panel bg-[#0B0D12] border border-white/10 rounded-2xl shadow-2xl p-4 sm:p-5 text-white lg:mt-12 min-w-0"
             >
               {/* Top Interactive Mini-Tabs */}
@@ -237,13 +267,25 @@ export function DashboardShowcaseSection() {
                         aria-selected={isActive}
                         aria-controls="showcase-left-panel-body"
                         onClick={() => setActiveTab(tab.id)}
-                        className={`px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CFA8FF] ${
+                        className={`relative px-2.5 sm:px-3 py-1 rounded-full text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CFA8FF] ${
                           isActive
-                            ? 'bg-white text-[#0B0D12] font-semibold shadow-sm'
+                            ? 'text-[#0B0D12] font-semibold'
                             : 'text-slate-300 hover:text-white hover:bg-white/[0.06]'
                         }`}
                       >
-                        {tab.label}
+                        {isActive && (
+                          <motion.span
+                            layoutId="ds-active-tab"
+                            transition={
+                              shouldReduceMotion
+                                ? { duration: 0 }
+                                : { type: 'spring', stiffness: 420, damping: 34 }
+                            }
+                            className="absolute inset-0 rounded-full bg-white shadow-sm"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="relative z-10">{tab.label}</span>
                       </button>
                     );
                   })}
@@ -270,101 +312,122 @@ export function DashboardShowcaseSection() {
               </div>
 
               {/* Dynamic Tab Content */}
-              <div id="showcase-left-panel-body" role="tabpanel" className="space-y-3.5">
-                {/* 3 Compact Stat Tiles */}
-                <div className="grid grid-cols-1 min-[375px]:grid-cols-3 gap-2.5">
-                  {panelData.stats.map((stat) => {
-                    const Icon = stat.icon;
-                    return (
-                      <div
-                        key={stat.label}
-                        className="rounded-xl bg-white/[0.04] border border-white/[0.08] p-2.5 sm:p-3 flex flex-col justify-between gap-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="text-[10px] sm:text-[11px] font-medium text-slate-400 leading-tight">
-                            {stat.label}
+              <div id="showcase-left-panel-body" role="tabpanel">
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={activeTab}
+                    initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: -6 }}
+                    transition={{ duration: shouldReduceMotion ? 0 : 0.22, ease: [0.16, 1, 0.3, 1] }}
+                    className="space-y-3.5"
+                  >
+                    {/* 3 Compact Stat Tiles */}
+                    <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-2.5">
+                      {panelData.stats.map((stat) => {
+                        const Icon = stat.icon;
+                        return (
+                          <div
+                            key={stat.label}
+                            className="rounded-xl bg-white/[0.04] border border-white/[0.08] p-2.5 sm:p-3 flex flex-col justify-between gap-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-[10px] sm:text-[11px] font-medium text-slate-400 leading-tight">
+                                {stat.label}
+                              </span>
+                              <Icon className={`w-3.5 h-3.5 shrink-0 ${stat.accent}`} aria-hidden="true" />
+                            </div>
+                            <p className="text-lg sm:text-xl font-bold text-white tracking-tight tabular-nums">
+                              {stat.value}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Middle Context Strip (Occupancy bar on Overview OR sample rows on other tabs) */}
+                    {panelData.occupancyBar && (
+                      <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-slate-200">{panelData.occupancyBar.label}</span>
+                          <span className="font-semibold text-[#CFA8FF] tabular-nums">
+                            {panelData.occupancyBar.percent}
                           </span>
-                          <Icon className={`w-3.5 h-3.5 shrink-0 ${stat.accent}`} aria-hidden="true" />
                         </div>
-                        <p className="text-lg sm:text-xl font-bold text-white tracking-tight tabular-nums">
-                          {stat.value}
-                        </p>
+                        <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                          <motion.div
+                            initial={shouldReduceMotion ? { scaleX: 0.911 } : { scaleX: 0 }}
+                            whileInView={{ scaleX: 0.911 }}
+                            viewport={{ once: true, amount: 0.3 }}
+                            transition={{ duration: shouldReduceMotion ? 0 : 0.85, ease: [0.16, 1, 0.3, 1] }}
+                            className="h-full w-full origin-left rounded-full bg-gradient-to-r from-[#CFA8FF] to-[#D3FC38]"
+                          />
+                        </div>
+                        <p className="text-[11px] text-slate-400">{panelData.occupancyBar.detail}</p>
                       </div>
-                    );
-                  })}
-                </div>
+                    )}
 
-                {/* Middle Context Strip (Occupancy bar on Overview OR sample rows on other tabs) */}
-                {panelData.occupancyBar && (
-                  <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-medium text-slate-200">{panelData.occupancyBar.label}</span>
-                      <span className="font-semibold text-[#CFA8FF] tabular-nums">
-                        {panelData.occupancyBar.percent}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
-                      <div className="h-full w-[91.1%] rounded-full bg-gradient-to-r from-[#CFA8FF] to-[#D3FC38]" />
-                    </div>
-                    <p className="text-[11px] text-slate-400">{panelData.occupancyBar.detail}</p>
-                  </div>
-                )}
+                    {panelData.rows && (
+                      <div className="space-y-2">
+                        {panelData.rows.map((row) => (
+                          <div
+                            key={row.title}
+                            className="rounded-xl bg-white/[0.03] border border-white/[0.07] px-3 py-2 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-medium text-slate-100 truncate">{row.title}</p>
+                              <p className="text-[10px] text-slate-400 truncate">{row.meta}</p>
+                            </div>
+                            <Badge
+                              variant="outline"
+                              className={`text-[10px] font-semibold rounded-full px-2 py-0.5 shrink-0 ${getRowToneClasses(row.tone)}`}
+                            >
+                              {row.status}
+                            </Badge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
-                {panelData.rows && (
-                  <div className="space-y-2">
-                    {panelData.rows.map((row) => (
-                      <div
-                        key={row.title}
-                        className="rounded-xl bg-white/[0.03] border border-white/[0.07] px-3 py-2 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs font-medium text-slate-100 truncate">{row.title}</p>
-                          <p className="text-[10px] text-slate-400 truncate">{row.meta}</p>
-                        </div>
+                    {/* Lower New Complaints / Action Card */}
+                    <div className="rounded-xl bg-white/[0.04] border border-white/[0.08] p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs sm:text-sm font-semibold text-white">
+                          {panelData.lowerTitle}
+                        </span>
                         <Badge
                           variant="outline"
-                          className={`text-[10px] font-semibold rounded-full px-2 py-0.5 shrink-0 ${getRowToneClasses(row.tone)}`}
+                          className="rounded-full border-emerald-500/30 bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold px-2 py-0.5"
                         >
-                          {row.status}
+                          {panelData.lowerBadge}
                         </Badge>
                       </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Lower New Complaints / Action Card */}
-                <div className="rounded-xl bg-white/[0.04] border border-white/[0.08] p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs sm:text-sm font-semibold text-white">
-                      {panelData.lowerTitle}
-                    </span>
-                    <Badge
-                      variant="outline"
-                      className="rounded-full border-emerald-500/30 bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold px-2 py-0.5"
-                    >
-                      {panelData.lowerBadge}
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-slate-400 leading-relaxed">{panelData.lowerSummary}</p>
-                  <div className="pt-0.5">
-                    <Link
-                      to={panelData.ctaTo}
-                      className="landing-pill-cta inline-flex items-center gap-1.5 rounded-full bg-[#CFA8FF] hover:bg-[#dcbeff] text-[#0B0D12] font-semibold text-xs px-3.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CFA8FF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0D12]"
-                    >
-                      <span>{panelData.ctaLabel}</span>
-                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </Link>
-                  </div>
-                </div>
+                      <p className="text-xs text-slate-400 leading-relaxed">{panelData.lowerSummary}</p>
+                      <div className="pt-0.5">
+                        <Link
+                          to={panelData.ctaTo}
+                          className="group/cta landing-pill-cta inline-flex items-center gap-1.5 rounded-full bg-[#CFA8FF] hover:bg-[#dcbeff] text-[#0B0D12] font-semibold text-xs px-3.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CFA8FF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0D12]"
+                        >
+                          <span>{panelData.ctaLabel}</span>
+                          <ArrowRight className="w-3.5 h-3.5 landing-cta-arrow transition-transform duration-200 group-hover/cta:translate-x-0.5" aria-hidden="true" />
+                        </Link>
+                      </div>
+                    </div>
+                  </motion.div>
+                </AnimatePresence>
               </div>
             </motion.div>
 
             {/* RIGHT FLOATING PANEL (Elevated higher-right offset on desktop) */}
             <motion.div
-              initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 20 }}
-              whileInView={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+              initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
+              whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, amount: 0.2 }}
-              transition={{ duration: 0.5, delay: shouldReduceMotion ? 0 : 0.08, ease: [0.16, 1, 0.3, 1] }}
+              transition={{
+                duration: shouldReduceMotion ? 0 : 0.5,
+                delay: shouldReduceMotion ? 0 : 0.08,
+                ease: [0.16, 1, 0.3, 1],
+              }}
               className="ds-dark-panel bg-[#0B0D12] border border-white/10 rounded-2xl shadow-2xl p-4 sm:p-5 text-white space-y-3.5 lg:mb-12 min-w-0"
             >
               {/* Top Header */}
@@ -395,26 +458,44 @@ export function DashboardShowcaseSection() {
                       strokeWidth={12}
                     />
                     {/* Allocated 91.1% */}
-                    <circle
+                    <motion.circle
                       cx={60}
                       cy={60}
                       r={44}
                       fill="none"
                       stroke="#CFA8FF"
                       strokeWidth={12}
-                      strokeDasharray="249.8 276.46"
+                      initial={
+                        shouldReduceMotion
+                          ? { strokeDasharray: '249.8 276.46' }
+                          : { strokeDasharray: '0 276.46' }
+                      }
+                      whileInView={{ strokeDasharray: '249.8 276.46' }}
+                      viewport={{ once: true, amount: 0.3 }}
+                      transition={{ duration: shouldReduceMotion ? 0 : 0.9, ease: [0.16, 1, 0.3, 1] }}
                       strokeDashoffset={0}
                       transform="rotate(-90 60 60)"
                     />
                     {/* Vacant 8.9% */}
-                    <circle
+                    <motion.circle
                       cx={60}
                       cy={60}
                       r={44}
                       fill="none"
                       stroke="#D3FC38"
                       strokeWidth={12}
-                      strokeDasharray="22.8 276.46"
+                      initial={
+                        shouldReduceMotion
+                          ? { strokeDasharray: '22.8 276.46' }
+                          : { strokeDasharray: '0 276.46' }
+                      }
+                      whileInView={{ strokeDasharray: '22.8 276.46' }}
+                      viewport={{ once: true, amount: 0.3 }}
+                      transition={{
+                        duration: shouldReduceMotion ? 0 : 0.65,
+                        delay: shouldReduceMotion ? 0 : 0.25,
+                        ease: [0.16, 1, 0.3, 1],
+                      }}
                       strokeDashoffset={-251.8}
                       transform="rotate(-90 60 60)"
                     />
@@ -474,19 +555,30 @@ export function DashboardShowcaseSection() {
                       strokeDasharray="3 3"
                       strokeWidth="1"
                     />
-                    <path d={SPARKLINE_AREA_PATH} fill="url(#dsSparkAreaGradient)" />
-                    <path
+                    <motion.path
+                      d={SPARKLINE_AREA_PATH}
+                      fill="url(#dsSparkAreaGradient)"
+                      initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0 }}
+                      whileInView={{ opacity: 1 }}
+                      viewport={{ once: true, amount: 0.3 }}
+                      transition={{ duration: shouldReduceMotion ? 0 : 0.7, delay: shouldReduceMotion ? 0 : 0.25 }}
+                    />
+                    <motion.path
                       d={SPARKLINE_LINE_PATH}
                       fill="none"
                       stroke="#CFA8FF"
                       strokeWidth="2.2"
                       strokeLinecap="round"
                       strokeLinejoin="round"
+                      initial={shouldReduceMotion ? { pathLength: 1, opacity: 1 } : { pathLength: 0, opacity: 0.4 }}
+                      whileInView={{ pathLength: 1, opacity: 1 }}
+                      viewport={{ once: true, amount: 0.3 }}
+                      transition={{ duration: shouldReduceMotion ? 0 : 0.95, ease: [0.16, 1, 0.3, 1] }}
                     />
                     {SPARKLINE_POINTS.map((point, index) => {
                       const isLast = index === SPARKLINE_POINTS.length - 1;
                       return (
-                        <circle
+                        <motion.circle
                           key={point.day}
                           cx={point.x}
                           cy={point.y}
@@ -494,6 +586,13 @@ export function DashboardShowcaseSection() {
                           fill={isLast ? '#D3FC38' : '#CFA8FF'}
                           stroke="#0B0D12"
                           strokeWidth="1.5"
+                          initial={shouldReduceMotion ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.6 }}
+                          whileInView={{ opacity: 1, scale: 1 }}
+                          viewport={{ once: true, amount: 0.3 }}
+                          transition={{
+                            duration: shouldReduceMotion ? 0 : 0.3,
+                            delay: shouldReduceMotion ? 0 : 0.12 + index * 0.08,
+                          }}
                         />
                       );
                     })}
@@ -523,10 +622,10 @@ export function DashboardShowcaseSection() {
                 <div className="pt-0.5">
                   <Link
                     to="/hostel-management-system#operations"
-                    className="landing-pill-cta inline-flex items-center gap-1.5 rounded-full bg-white hover:bg-slate-100 text-[#0B0D12] font-semibold text-xs px-3.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CFA8FF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0D12]"
+                    className="group/cta landing-pill-cta inline-flex items-center gap-1.5 rounded-full bg-white hover:bg-slate-100 text-[#0B0D12] font-semibold text-xs px-3.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#CFA8FF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0D12]"
                   >
                     <span>Manage Suggestions</span>
-                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    <ArrowRight className="w-3.5 h-3.5 landing-cta-arrow transition-transform duration-200 group-hover/cta:translate-x-0.5" aria-hidden="true" />
                   </Link>
                 </div>
               </div>
@@ -536,10 +635,10 @@ export function DashboardShowcaseSection() {
 
         {/* Centered Editorial Headline & Caption Below the Visual Stage */}
         <motion.div
-          initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 16 }}
-          whileInView={shouldReduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+          initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }}
+          whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.3 }}
-          transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: shouldReduceMotion ? 0 : 0.55, ease: [0.16, 1, 0.3, 1] }}
           className="text-center max-w-2xl mx-auto mt-10 sm:mt-14 space-y-4"
         >
           <h2

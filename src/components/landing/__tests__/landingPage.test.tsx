@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { MemoryRouter } from 'react-router-dom';
 import { StylecraftLandingPage } from '@/components/landing/stylecraft/StylecraftLandingPage';
 
@@ -95,5 +97,40 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
 
     const pageText = container.textContent || '';
     expect(pageText).not.toMatch(/4\.8\s*★|4\.7\s*★|App Store|Google Play|250k\+|50Cr\+|500\+\s*hostels/i);
+  });
+
+  it('enforces responsive Hero frame, valid navbar icon sizing, reconciled 91.1% occupancy, and MotionConfig reducedMotion', async () => {
+    const { container } = renderLandingPage();
+
+    await screen.findByRole('heading', { name: /Hostel operations at your fingertips/i }, { timeout: 4000 });
+
+    // Hero frame uses min-h-[100svh] (no rigid h-[100dvh] clipping on short viewports)
+    expect(container.querySelector('.min-h-\\[100svh\\]')).toBeInTheDocument();
+
+    // Navbar login icon uses valid sm:w-4 sm:h-4 (never invalid sm:w-4.5 sm:h-4.5)
+    const loginPortalBtn = screen.getByRole('button', { name: /Login to Portal/i });
+    const loginIcon = loginPortalBtn.querySelector('svg');
+    expect(loginIcon).toBeInTheDocument();
+    expect(loginIcon?.getAttribute('class')).toContain('sm:w-4');
+    expect(loginIcon?.getAttribute('class')).toContain('sm:h-4');
+    expect(container.innerHTML).not.toContain('sm:w-4.5');
+
+    // Reconciled occupancy metric (226 / 248 = 91.1%) across Dashboard & Mobile showcases
+    const pageText = container.textContent || '';
+    expect(pageText).toContain('91.1%');
+    expect(pageText).not.toContain('91.8%');
+
+    // Accessible quick-action tablist/tabpanel wiring on Mobile showcase
+    const mobileTabPanel = document.getElementById('mobile-quick-action-panel');
+    expect(mobileTabPanel).toHaveAttribute('role', 'tabpanel');
+    const allotmentTab = document.getElementById('mobile-qa-tab-allotment');
+    expect(allotmentTab).toHaveAttribute('aria-controls', 'mobile-quick-action-panel');
+
+    // Root landing wrapper uses <MotionConfig reducedMotion="user">
+    const landingSource = readFileSync(
+      resolve(process.cwd(), 'src/components/landing/stylecraft/StylecraftLandingPage.tsx'),
+      'utf8'
+    );
+    expect(landingSource).toContain('<MotionConfig reducedMotion="user">');
   });
 });
