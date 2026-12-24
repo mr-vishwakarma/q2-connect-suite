@@ -30,11 +30,6 @@ const isUserPrimaryAdmin = async (user, organizationId) => {
     }
   }
 
-  // Canonical bootstrap accounts fallback
-  if (user.email === 'abhi1006@q2connect.com' || user.username?.toLowerCase() === 'abhi1006') {
-    return true;
-  }
-
   return false;
 };
 
@@ -163,8 +158,6 @@ const getAdmins = async (req, res) => {
     const mapped = admins.map((u) => {
       const isPrimary =
         u.isPrimaryAdmin === true ||
-        u.email === 'abhi1006@q2connect.com' ||
-        u.username?.toLowerCase() === 'abhi1006' ||
         ownerUserIds.has(String(u._id));
 
       return {

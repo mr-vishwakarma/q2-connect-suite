@@ -448,17 +448,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         portal: requestedPortal,
       });
 
-      if (response.data?.requiresMfa) {
+      if (response.data?.requiresMfa || response.data?.mfaRequired) {
+        const masked = response.data.destinationMasked || response.data.emailMasked;
         const errorObj: AuthActionError = new Error(response.data.message || 'MFA verification required');
         errorObj.code = 'MFA_REQUIRED';
         errorObj.requiresMfa = true;
         errorObj.mfaToken = response.data.mfaToken;
-        errorObj.destinationMasked = response.data.destinationMasked;
+        errorObj.destinationMasked = masked;
         const mfaResult = {
           error: errorObj,
           requiresMfa: true,
+          mfaRequired: true,
           mfaToken: response.data.mfaToken as string | undefined,
-          destinationMasked: response.data.destinationMasked as string | undefined,
+          destinationMasked: masked as string | undefined,
         };
         return mfaResult;
       }
@@ -516,6 +518,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   ): Promise<{ error: AuthActionError | null; user?: User; policyStatus?: PolicyStatusSummary | null }> => {
     try {
       const response = await api.post('/auth/oauth/exchange', { code });
+      if (response.data?.requiresMfa || response.data?.mfaRequired) {
+        const masked = response.data.destinationMasked || response.data.emailMasked;
+        const errorObj: AuthActionError = new Error(response.data.message || 'MFA verification required');
+        errorObj.code = 'MFA_REQUIRED';
+        errorObj.requiresMfa = true;
+        errorObj.mfaToken = response.data.mfaToken;
+        errorObj.destinationMasked = masked;
+        const mfaResult = {
+          error: errorObj,
+          requiresMfa: true,
+          mfaRequired: true,
+          mfaToken: response.data.mfaToken as string | undefined,
+          destinationMasked: masked as string | undefined,
+        };
+        return mfaResult;
+      }
       if (response.data?.success && response.data?.accessToken) {
         const mappedUser = handleAuthSuccess(response.data);
         if (response.data.features === undefined) {
@@ -566,6 +584,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           requiresInitialDetails: true,
           googleProfile: data.googleProfile,
         };
+      }
+
+      if (data?.requiresMfa || data?.mfaRequired) {
+        const masked = data.destinationMasked || data.emailMasked;
+        const errorObj: AuthActionError = new Error(data.message || 'MFA verification required');
+        errorObj.code = 'MFA_REQUIRED';
+        errorObj.requiresMfa = true;
+        errorObj.mfaToken = data.mfaToken;
+        errorObj.destinationMasked = masked;
+        const mfaResult: GoogleSignInResult = {
+          error: errorObj,
+          status: 'mfa_required',
+          message: data.message,
+        };
+        return mfaResult;
       }
 
       if (data?.status === 'rejected') {

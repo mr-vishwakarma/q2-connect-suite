@@ -3,7 +3,6 @@
  *
  * Supports:
  * - Primary production domain: https://hosteliq.in (and https://www.hosteliq.in)
- * - Transitional legacy domain: https://mrvishwakarma.in (and www) during cutover
  * - Explicit environment-configured origins: FRONTEND_URL, CLIENT_URL, CORS_ORIGIN, CORS_ORIGINS, ALLOWED_ORIGINS, SITE_URL
  * - Local development & preview wildcards strictly restricted to non-production (or explicit opt-in)
  */
@@ -12,8 +11,6 @@ const {
   CANONICAL_FRONTEND_URL,
   CANONICAL_WWW_FRONTEND_URL,
   APEX_FRONTEND_URL,
-  LEGACY_FRONTEND_URL,
-  LEGACY_WWW_FRONTEND_URL,
   getConfiguredAllowedOrigins,
 } = require('./domains');
 
@@ -31,13 +28,11 @@ function isAllowedOrigin(origin) {
   const cleanOrigin = String(origin).trim().replace(/\/+$/, '').toLowerCase();
   if (!cleanOrigin || cleanOrigin === 'null') return false;
 
-  // 1. Canonical Hosteliq domain (www + apex) & transitional cutover origin
+  // 1. Canonical Hosteliq domain (www + apex)
   if (
     cleanOrigin === CANONICAL_FRONTEND_URL ||
     cleanOrigin === CANONICAL_WWW_FRONTEND_URL ||
-    cleanOrigin === APEX_FRONTEND_URL ||
-    cleanOrigin === LEGACY_FRONTEND_URL ||
-    cleanOrigin === LEGACY_WWW_FRONTEND_URL
+    cleanOrigin === APEX_FRONTEND_URL
   ) {
     return true;
   }

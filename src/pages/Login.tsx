@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { PUBLIC_GOOGLE_CLIENT_ID } from '@/config/env';
 import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 import { Button } from '@/components/ui/button';
@@ -72,8 +72,18 @@ const ROLE_CONFIGS: Record<AuthRole, RoleConfig> = {
   },
 };
 
+const isSafeReturnTo = (target: string | null | undefined): target is string =>
+  Boolean(target && target.startsWith('/') && !target.startsWith('//') && !target.startsWith('/\\'));
+
+interface LoginLocationState {
+  mfaRequired?: boolean;
+  mfaToken?: string;
+  destinationMasked?: string;
+}
+
 export default function Login() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const initialRole = normalizeRole(searchParams.get('role'));
 
   const [selectedRole, setSelectedRole] = useState<AuthRole>(initialRole);
@@ -114,11 +124,21 @@ export default function Login() {
     ) => Promise<{ error: Error | null; user?: User; policyStatus?: PolicyStatusSummary | null }>;
     exchangeOAuthCode?: (
       code: string
-    ) => Promise<{ error: Error | null; user?: User; policyStatus?: PolicyStatusSummary | null }>;
+    ) => Promise<{
+      error: Error | null;
+      user?: User;
+      policyStatus?: PolicyStatusSummary | null;
+      requiresMfa?: boolean;
+      mfaRequired?: boolean;
+      mfaToken?: string;
+      destinationMasked?: string;
+    }>;
   };
   const { signIn, signInWithGoogle, requestGoogleRegistration, refreshProfile, user, isAdmin, policyStatus } = auth;
   const navigate = useNavigate();
   const oauthCodeHandledRef = useRef(false);
+  const setupCodeHandledRef = useRef(false);
+  const mfaStateHandledRef = useRef(false);
 
   const resolveStudentDestination = useCallback(
     (resolvedStatus?: { allAccepted?: boolean; requiresAcceptance?: boolean } | null) => {
@@ -138,6 +158,23 @@ export default function Login() {
       setSelectedRole(normalized);
     }
   }, [searchParams]);
+
+  // Accept MFA challenge state forwarded safely from /auth/google/callback via navigation state (never URL)
+  useEffect(() => {
+    if (mfaStateHandledRef.current) return;
+    const navState = location.state as LoginLocationState | null;
+    if (navState?.mfaRequired && navState.mfaToken) {
+      mfaStateHandledRef.current = true;
+      setMfaData({
+        required: true,
+        mfaToken: navState.mfaToken,
+        destinationMasked: navState.destinationMasked || 'your registered email',
+      });
+      setResendCooldown(60);
+      toast.info('Two-factor authentication code sent. Please enter the OTP.', { toastId: 'auth-mfa-info' });
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    }
+  }, [location, navigate]);
 
   // Handle incoming OAuth callback query parameters
   useEffect(() => {
@@ -168,13 +205,30 @@ export default function Login() {
       return;
     }
 
-    const setupTokenParam = searchParams.get('setupToken');
-    if (setupTokenParam) {
-      const emailParam = searchParams.get('email') || '';
+    const setupCodeParam = searchParams.get('setupCode');
+    if (setupCodeParam) {
+      if (setupCodeHandledRef.current) return;
+      setupCodeHandledRef.current = true;
       window.history.replaceState({}, document.title, window.location.pathname);
-      setGoogleSetupToken(setupTokenParam);
-      setGoogleProfileData({ email: emailParam, name: '' });
-      setShowGoogleStep2(true);
+      setIsLoading(true);
+
+      void (async () => {
+        try {
+          const res = await api.post('/auth/oauth/setup-exchange', { code: setupCodeParam });
+          if (!res.data?.success || !res.data?.setupToken) {
+            throw new Error(res.data?.message || 'Setup link is invalid or expired.');
+          }
+          setGoogleSetupToken(res.data.setupToken);
+          setGoogleProfileData(res.data.googleProfile || { email: searchParams.get('email') || '', name: '' });
+          setShowGoogleStep2(true);
+        } catch (err: unknown) {
+          const msg = getErrorMessage(err, 'Setup link has expired. Please sign in with Google again.');
+          setErrorBanner(msg);
+          toast.error(msg, { toastId: 'oauth-error' });
+        } finally {
+          setIsLoading(false);
+        }
+      })();
       return;
     }
 
@@ -193,11 +247,34 @@ export default function Login() {
 
           if (auth.exchangeOAuthCode) {
             const result = await auth.exchangeOAuthCode(oauthCode);
-            if (result.error) throw result.error;
+            if (result.error) {
+              const authErr = result.error as { code?: string; requiresMfa?: boolean; mfaToken?: string; destinationMasked?: string };
+              if (authErr.code === 'MFA_REQUIRED' || authErr.requiresMfa || result.requiresMfa || result.mfaRequired) {
+                setMfaData({
+                  required: true,
+                  mfaToken: authErr.mfaToken || result.mfaToken,
+                  destinationMasked: authErr.destinationMasked || result.destinationMasked || 'your registered email',
+                });
+                setResendCooldown(60);
+                toast.info('Two-factor authentication code sent. Please enter the OTP.', { toastId: 'auth-mfa-info' });
+                return;
+              }
+              throw result.error;
+            }
             loggedUser = result.user;
             resolvedPolicyStatus = result.policyStatus;
           } else {
             const res = await api.post('/auth/oauth/exchange', { code: oauthCode });
+            if (res.data?.mfaRequired || res.data?.requiresMfa) {
+              setMfaData({
+                required: true,
+                mfaToken: res.data.mfaToken,
+                destinationMasked: res.data.emailMasked || res.data.destinationMasked || 'your registered email',
+              });
+              setResendCooldown(res.data.cooldownSeconds || 60);
+              toast.info('Two-factor authentication code sent. Please enter the OTP.', { toastId: 'auth-mfa-info' });
+              return;
+            }
             if (!res.data?.success || !res.data?.accessToken) {
               throw new Error(res.data?.message || 'OAuth code exchange failed');
             }
@@ -209,7 +286,7 @@ export default function Login() {
 
           toast.success('Signed in with Google!', { toastId: 'oauth-success' });
 
-          if (returnToParam && returnToParam.startsWith('/') && !returnToParam.startsWith('//')) {
+          if (isSafeReturnTo(returnToParam)) {
             navigate(returnToParam, { replace: true });
             return;
           }
@@ -234,22 +311,6 @@ export default function Login() {
 
       void redeemOAuthCode();
       return;
-    }
-
-    const tokenParam = searchParams.get('accessToken') || searchParams.get('token');
-    const refreshParam = searchParams.get('refreshToken');
-
-    if (tokenParam) {
-      setAuthTokens(tokenParam, refreshParam || null);
-
-      window.history.replaceState({}, document.title, window.location.pathname);
-      toast.success('Signed in with Google!', { toastId: 'oauth-success' });
-
-      void refreshProfile().then(() => {
-        if (returnToParam && returnToParam.startsWith('/') && !returnToParam.startsWith('//')) {
-          navigate(returnToParam, { replace: true });
-        }
-      });
     }
   }, [searchParams, setSearchParams, navigate, refreshProfile, auth, resolveStudentDestination]);
 
@@ -406,14 +467,29 @@ export default function Login() {
   };
 
   const handleResendOtp = async () => {
-    if (resendCooldown > 0) return;
+    if (resendCooldown > 0 || !mfaData?.mfaToken) return;
     try {
-      await api.post('/auth/resend-otp', {
-        mfaToken: mfaData?.mfaToken,
+      const res = await api.post('/auth/resend-otp', {
+        mfaToken: mfaData.mfaToken,
       });
-      setResendCooldown(60);
-      toast.success('A new verification code has been dispatched.', { toastId: 'auth-mfa-info' });
+      if (res.data?.mfaToken) {
+        setMfaData((prev) =>
+          prev
+            ? {
+                ...prev,
+                mfaToken: res.data.mfaToken,
+                destinationMasked: res.data.emailMasked || res.data.destinationMasked || prev.destinationMasked,
+              }
+            : prev
+        );
+      }
+      setResendCooldown(res.data?.cooldownSeconds || 60);
+      toast.success(res.data?.message || 'A new verification code has been dispatched.', { toastId: 'auth-mfa-info' });
     } catch (err: unknown) {
+      const retryAfter = (err as { response?: { data?: { retryAfterSeconds?: number } } })?.response?.data?.retryAfterSeconds;
+      if (typeof retryAfter === 'number' && retryAfter > 0) {
+        setResendCooldown(retryAfter);
+      }
       toast.error(getErrorMessage(err, 'Failed to resend code'), { toastId: 'auth-login-error' });
     }
   };
@@ -432,6 +508,18 @@ export default function Login() {
       setIsLoading(false);
 
       if (result.error) {
+        if (result.error.code === 'MFA_REQUIRED' || result.error.requiresMfa || result.status === 'mfa_required') {
+          setMfaData({
+            required: true,
+            mfaToken: result.error.mfaToken,
+            destinationMasked: result.error.destinationMasked || 'your registered email',
+          });
+          setOtpCode('');
+          setErrorBanner(null);
+          setResendCooldown(60);
+          toast.info('Two-factor authentication code sent. Please enter the OTP.', { toastId: 'auth-mfa-info' });
+          return;
+        }
         const msg = result.error.message || 'Google authentication failed';
         setErrorBanner(msg);
         toast.error(msg, { toastId: 'auth-login-error' });

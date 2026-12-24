@@ -139,6 +139,7 @@ function signAccessToken(userOrId, tokenVersion = 0) {
     tv = Number(userOrId.tokenVersion ?? 0);
   }
   return jwt.sign({ id: userId, tv }, getJwtSecret(), {
+    algorithm: 'HS256',
     expiresIn: getAccessExpiresIn(),
   });
 }
@@ -148,7 +149,10 @@ function signRefreshToken(userId, sessionFamilyId, expiresInOverride = null) {
   return jwt.sign(
     { id: userId, sid: sessionFamilyId, jti },
     getJwtRefreshSecret(),
-    { expiresIn: expiresInOverride || getRefreshExpiresIn() }
+    {
+      algorithm: 'HS256',
+      expiresIn: expiresInOverride || getRefreshExpiresIn(),
+    }
   );
 }
 
@@ -209,7 +213,7 @@ async function rotateRefreshSession({ rawToken, req = null, res = null }) {
 
   let decoded;
   try {
-    decoded = jwt.verify(rawToken, getJwtRefreshSecret());
+    decoded = jwt.verify(rawToken, getJwtRefreshSecret(), { algorithms: ['HS256'] });
   } catch (verifyErr) {
     if (verifyErr?.message?.includes('not configured') || verifyErr?.message?.includes('32 characters')) {
       throw verifyErr;
@@ -221,82 +225,14 @@ async function rotateRefreshSession({ rawToken, req = null, res = null }) {
   }
 
   const user = await User.findById(decoded.id);
-  if (!user || !user.isActive) {
+  if (!user || user.isActive === false || user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
     clearRefreshCookie(req, res);
-    const err = new Error(!user ? 'Invalid refresh token' : 'Account is deactivated');
-    err.statusCode = 401;
+    const err = new Error(!user ? 'Invalid refresh token' : 'Account is deactivated or suspended');
+    err.statusCode = !user ? 401 : 403;
     throw err;
   }
 
-  const presentedHash = hashToken(rawToken);
-  const now = new Date();
-
-  let session = await AuthSession.findOne({ currentTokenHash: presentedHash });
-
-  if (!session) {
-    // Check if this is an already-rotated / reused token!
-    const reusedSession = await AuthSession.findOne({
-      $or: [
-        { previousTokenHash: presentedHash },
-        { rotatedTokenHashes: presentedHash },
-      ],
-    });
-
-    if (reusedSession) {
-      await AuthSession.updateMany(
-        { sessionFamilyId: reusedSession.sessionFamilyId, revokedAt: null },
-        { $set: { revokedAt: now, revokedReason: 'TOKEN_REUSE_DETECTED' } }
-      );
-      if (req) {
-        void logAuditAction({
-          req,
-          action: 'SESSION_TOKEN_REUSE_DETECTED',
-          entityType: 'AuthSession',
-          entityId: reusedSession._id,
-          actor: user,
-          newValue: { sessionFamilyId: reusedSession.sessionFamilyId },
-        }).catch(() => {});
-      }
-      clearRefreshCookie(req, res);
-      const err = new Error('Refresh token reuse detected. Session has been revoked for security.');
-      err.statusCode = 401;
-      err.code = 'REFRESH_TOKEN_REUSE_DETECTED';
-      throw err;
-    }
-
-    // Controlled backward-compatibility for pre-upgrade sessions stored in user.refreshTokens
-    if (Array.isArray(user.refreshTokens) && user.refreshTokens.includes(rawToken)) {
-      user.refreshTokens = user.refreshTokens.filter((t) => t !== rawToken);
-      await user.save({ validateBeforeSave: false });
-      const issued = await issueLoginSession({ user, req, res });
-      return { user, ...issued };
-    }
-
-    clearRefreshCookie(req, res);
-    const err = new Error('Invalid or revoked refresh token');
-    err.statusCode = 401;
-    throw err;
-  }
-
-  if (session.revokedAt) {
-    clearRefreshCookie(req, res);
-    const err = new Error('Session has been revoked');
-    err.statusCode = 401;
-    throw err;
-  }
-
-  const remainingMs = session.absoluteExpiresAt.getTime() - now.getTime();
-  if (remainingMs <= 0) {
-    session.revokedAt = now;
-    session.revokedReason = 'SESSION_EXPIRED';
-    await session.save();
-    clearRefreshCookie(req, res);
-    const err = new Error('Seven-day session expired. Please sign in again.');
-    err.statusCode = 401;
-    throw err;
-  }
-
-  // Enforce tenant suspension on refresh
+  // Enforce tenant suspension before atomically consuming the refresh token
   if (user.role !== 'super_admin' && !user.isSuperAdmin) {
     const Organization = require('../models/Organization');
     const Hostel = require('../models/Hostel');
@@ -321,22 +257,110 @@ async function rotateRefreshSession({ rawToken, req = null, res = null }) {
     }
   }
 
-  // Rotate one-time refresh token while preserving absolute 7-day ceiling
-  const remainingSeconds = Math.max(1, Math.floor(remainingMs / 1000));
-  const accessToken = signAccessToken(user._id, user.tokenVersion ?? 0);
-  const newRefreshToken = signRefreshToken(user._id, session.sessionFamilyId, remainingSeconds);
+  const presentedHash = hashToken(rawToken);
+  const now = new Date();
+  const decodedRemainingMs = decoded?.exp
+    ? Math.max(1000, decoded.exp * 1000 - now.getTime())
+    : getRefreshTtlMs();
+  const remainingSeconds = Math.max(1, Math.floor(decodedRemainingMs / 1000));
+  const newRefreshToken = signRefreshToken(
+    user._id,
+    decoded.sid || (crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(16).toString('hex')),
+    remainingSeconds
+  );
   const newTokenHash = hashToken(newRefreshToken);
 
-  const rotatedHistory = Array.isArray(session.rotatedTokenHashes) ? [...session.rotatedTokenHashes] : [];
-  rotatedHistory.push(session.currentTokenHash);
-  if (rotatedHistory.length > 20) rotatedHistory.shift();
+  // Atomically claim and rotate the session token to eliminate concurrent double-refresh races
+  const session = await AuthSession.findOneAndUpdate(
+    {
+      currentTokenHash: presentedHash,
+      userId: user._id,
+      revokedAt: null,
+      absoluteExpiresAt: { $gt: now },
+    },
+    {
+      $set: {
+        previousTokenHash: presentedHash,
+        currentTokenHash: newTokenHash,
+        lastUsedAt: now,
+        userAgentHint: extractUserAgentHint(req),
+      },
+      $push: {
+        rotatedTokenHashes: {
+          $each: [presentedHash],
+          $slice: -20,
+        },
+      },
+    },
+    { new: true }
+  );
 
-  session.previousTokenHash = session.currentTokenHash;
-  session.currentTokenHash = newTokenHash;
-  session.rotatedTokenHashes = rotatedHistory;
-  session.lastUsedAt = now;
-  session.userAgentHint = extractUserAgentHint(req) || session.userAgentHint;
-  await session.save();
+  if (!session) {
+    // Distinguish revoked, expired, already-rotated (reuse attack), or legacy token
+    const existingSession = await AuthSession.findOne({
+      $or: [
+        { currentTokenHash: presentedHash },
+        { previousTokenHash: presentedHash },
+        { rotatedTokenHashes: presentedHash },
+      ],
+    });
+
+    if (existingSession) {
+      if (existingSession.currentTokenHash === presentedHash) {
+        if (existingSession.revokedAt) {
+          clearRefreshCookie(req, res);
+          const err = new Error('Session has been revoked');
+          err.statusCode = 401;
+          throw err;
+        }
+        if (existingSession.absoluteExpiresAt && existingSession.absoluteExpiresAt <= now) {
+          existingSession.revokedAt = now;
+          existingSession.revokedReason = 'SESSION_EXPIRED';
+          await existingSession.save();
+          clearRefreshCookie(req, res);
+          const err = new Error('Seven-day session expired. Please sign in again.');
+          err.statusCode = 401;
+          throw err;
+        }
+      } else {
+        await AuthSession.updateMany(
+          { sessionFamilyId: existingSession.sessionFamilyId, revokedAt: null },
+          { $set: { revokedAt: now, revokedReason: 'TOKEN_REUSE_DETECTED' } }
+        );
+        if (req) {
+          void logAuditAction({
+            req,
+            action: 'SESSION_TOKEN_REUSE_DETECTED',
+            entityType: 'AuthSession',
+            entityId: existingSession._id,
+            actor: user,
+            newValue: { sessionFamilyId: existingSession.sessionFamilyId },
+          }).catch(() => {});
+        }
+        clearRefreshCookie(req, res);
+        const err = new Error('Refresh token reuse detected. Session has been revoked for security.');
+        err.statusCode = 401;
+        err.code = 'REFRESH_TOKEN_REUSE_DETECTED';
+        throw err;
+      }
+    }
+
+    // Controlled backward-compatibility for pre-upgrade sessions stored in user.refreshTokens
+    if (Array.isArray(user.refreshTokens) && user.refreshTokens.includes(rawToken)) {
+      user.refreshTokens = user.refreshTokens.filter((t) => t !== rawToken);
+      await user.save({ validateBeforeSave: false });
+      const issued = await issueLoginSession({ user, req, res });
+      return { user, ...issued };
+    }
+
+    clearRefreshCookie(req, res);
+    const err = new Error('Invalid or revoked refresh token');
+    err.statusCode = 401;
+    throw err;
+  }
+
+  const remainingMs = Math.max(1000, new Date(session.absoluteExpiresAt).getTime() - now.getTime());
+  const accessToken = signAccessToken(user._id, user.tokenVersion ?? 0);
 
   if (req) {
     void logAuditAction({
