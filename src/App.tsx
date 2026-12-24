@@ -7,6 +7,7 @@ import { queryClient } from "@/lib/queryClient";
 import { BrowserRouter, Routes, Route, Outlet, Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useHostel } from "@/contexts/HostelContext";
+import { useFeatureUsageTracker } from "@/hooks/useFeatureUsage";
 import { AuthProvider } from "@/contexts/AuthProvider";
 import { HostelProvider } from "@/contexts/HostelProvider";
 import ScrollToTop from "@/components/ScrollToTop";
@@ -103,6 +104,8 @@ const RegisterStudent = lazy(() => import("./pages/admin/RegisterStudent"));
 const AdminComplaints = lazy(() => import("./pages/admin/AdminComplaints"));
 const AdminSuggestions = lazy(() => import("./pages/admin/AdminSuggestions"));
 const AllStudents = lazy(() => import("./pages/admin/AllStudents"));
+const StudentDetail = lazy(() => import("./pages/admin/StudentDetail"));
+const AdminSupportTickets = lazy(() => import("./pages/admin/SupportTickets"));
 const AdminManagement = lazy(() => import("./pages/admin/AdminManagement"));
 const AdminAlerts = lazy(() => import("./pages/admin/AdminAlerts"));
 const FeeManagement = lazy(() => import("./pages/admin/FeeManagement"));
@@ -132,6 +135,7 @@ const SecurityCenter = lazy(() => import("./pages/super-admin/SecurityCenter"));
 const ImpersonationCenter = lazy(() => import("./pages/super-admin/ImpersonationCenter"));
 const SystemHealth = lazy(() => import("./pages/super-admin/SystemHealth"));
 const CustomizationRequests = lazy(() => import("./pages/super-admin/CustomizationRequests"));
+const SuperAdminSupportTickets = lazy(() => import("./pages/super-admin/SupportTickets"));
 const PlatformReports = lazy(() => import("./pages/super-admin/PlatformReports"));
 const PlatformSettings = lazy(() => import("./pages/super-admin/PlatformSettings"));
 const VerifyReceiptPage = lazy(() => import("./pages/verify/VerifyReceiptPage"));
@@ -153,6 +157,7 @@ const adminTitles: Record<string, string> = {
   "/admin/expenses": "Expense Tracker",
   "/admin/cashflow": "Cashflow & P&L",
   "/admin/leave-requests": "Leave Requests",
+  "/admin/support": "Support Tickets",
   "/admin/notifications": "Notifications",
 };
 
@@ -166,6 +171,7 @@ const superAdminTitles: Record<string, string> = {
   "/super-admin/subscriptions": "Tenant Subscriptions",
   "/super-admin/features": "Feature Catalog",
   "/super-admin/customization-requests": "Customization Requests",
+  "/super-admin/support": "Support Tickets",
   "/super-admin/audit-logs": "Audit & Compliance Logs",
   "/super-admin/security": "Security Center",
   "/super-admin/impersonation": "Controlled Impersonation",
@@ -176,6 +182,7 @@ const superAdminTitles: Record<string, string> = {
 
 function StudentShell() {
   const location = useLocation();
+  useFeatureUsageTracker(true);
   return (
     <ProtectedStudentRoute>
       <SeoHead
@@ -192,6 +199,7 @@ function StudentShell() {
 
 function AdminShell() {
   const location = useLocation();
+  useFeatureUsageTracker(true);
   const { selectedHostel, currentBranch, isLoading: hostelLoading } = useHostel();
   const isDashboard = location.pathname === "/admin/dashboard";
   const isTitleLoading = isDashboard && hostelLoading && !currentBranch;
@@ -200,7 +208,9 @@ function AdminShell() {
     : (selectedHostel || "Branch not assigned");
   const title = isDashboard
     ? resolvedBranchTitle
-    : (adminTitles[location.pathname] ?? "Admin Panel");
+    : location.pathname.startsWith("/admin/students/")
+      ? "Student Profile"
+      : (adminTitles[location.pathname] ?? "Admin Panel");
   const subtitle = isDashboard ? "Manager Dashboard" : undefined;
 
   return (
@@ -221,6 +231,7 @@ function AdminShell() {
 
 function SuperAdminShell() {
   const location = useLocation();
+  useFeatureUsageTracker(true);
   const title = superAdminTitles[location.pathname] ?? "Super Admin";
 
   return (
@@ -300,6 +311,8 @@ const App = () => (
                 <Route path="complaints" element={<AdminComplaints />} />
                 <Route path="suggestions" element={<AdminSuggestions />} />
                 <Route path="students" element={<AllStudents />} />
+                <Route path="students/:id" element={<StudentDetail />} />
+                <Route path="support" element={<AdminSupportTickets />} />
                 <Route path="alerts" element={<AdminAlerts />} />
                 <Route path="admin-management" element={<AdminOnlyRoute><AdminManagement /></AdminOnlyRoute>} />
                 <Route path="admins" element={<Navigate to="/admin/admin-management" replace />} />
@@ -330,6 +343,7 @@ const App = () => (
                 <Route path="vouchers" element={<CouponsVouchers />} />
                 <Route path="features" element={<FeatureCatalog />} />
                 <Route path="customization-requests" element={<CustomizationRequests />} />
+                <Route path="support" element={<SuperAdminSupportTickets />} />
                 <Route path="audit-logs" element={<AuditLogsView />} />
                 <Route path="security" element={<SecurityCenter />} />
                 <Route path="impersonation" element={<ImpersonationCenter />} />

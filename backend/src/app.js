@@ -43,6 +43,8 @@ const adminManagementRoutes = require('./routes/adminManagement.routes');
 const receiptRoutes = require('./routes/receipt.routes');
 const policiesRoutes = require('./routes/policies.routes');
 const studentDocumentsRoutes = require('./routes/studentDocuments.routes');
+const supportTicketRoutes = require('./routes/supportTicket.routes');
+const featureUsageRoutes = require('./routes/featureUsage.routes');
 const registrationFormRoutes = require('./routes/registrationForm.routes');
 const courseCatalogRoutes = require('./routes/courseCatalog.routes');
 const customizationRequestRoutes = require('./routes/customizationRequest.routes');
@@ -155,6 +157,7 @@ app.use('/api/students', studentsRoutes);
 app.use('/api/registration-forms', registrationFormRoutes);
 app.use('/api/course-catalog', courseCatalogRoutes);
 app.use('/api/customization-requests', customizationRequestRoutes);
+app.use('/api/support-tickets', supportTicketRoutes);
 app.use('/api/rooms', roomsRoutes);
 app.use('/api/fees', feesRoutes);
 app.use('/api/attendance', attendanceRoutes);
@@ -165,6 +168,7 @@ app.use('/api/upload', uploadRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/feature-usage', featureUsageRoutes);
 app.use('/api/laundry', laundryRoutes);
 app.use('/api/rating', ratingRoutes);
 app.use('/api/settings', settingsRoutes);
@@ -242,15 +246,16 @@ app.use((err, req, res, next) => {
 
 function validateStartupJwtConfig() {
   if (process.env.NODE_ENV === 'test') return;
-  const secret = (process.env.JWT_SECRET || '').trim();
-  if (!secret || secret.length < 32) {
-    const msg =
-      'JWT_SECRET is missing or shorter than 32 characters. Configure a strong random JWT_SECRET before serving traffic.';
-    if (process.env.NODE_ENV === 'production') {
-      console.error(`[startup:security] FATAL: ${msg}`);
-      process.exit(1);
-    } else {
-      console.warn(`[startup:security] WARNING: ${msg}`);
+  for (const key of ['JWT_SECRET', 'JWT_REFRESH_SECRET']) {
+    const val = (process.env[key] || '').trim();
+    if (!val || val.length < 32) {
+      const msg = `${key} is missing or shorter than 32 characters. Configure a strong random ${key} before serving traffic.`;
+      if (process.env.NODE_ENV === 'production') {
+        console.error(`[startup:security] FATAL: ${msg}`);
+        process.exit(1);
+      } else {
+        console.warn(`[startup:security] WARNING: ${msg}`);
+      }
     }
   }
 }

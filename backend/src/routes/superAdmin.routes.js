@@ -2,6 +2,9 @@ const express = require('express');
 const router = express.Router();
 const superAdminController = require('../controllers/superAdmin.controller');
 const customizationRequestController = require('../controllers/customizationRequest.controller');
+const supportTicketController = require('../controllers/supportTicket.controller');
+const { getSuperAdminFeatureUsageSummary } = require('../controllers/featureUsage.controller');
+const { replyTicketLimiter, supportUploadMiddleware } = require('./supportTicket.routes');
 const { protect } = require('../middleware/auth.middleware');
 const { requireSuperAdmin } = require('../middleware/rbac.middleware');
 const { voucherValidateLimiter, voucherRedeemLimiter } = require('./voucher.routes');
@@ -12,6 +15,7 @@ router.use(protect, requireSuperAdmin);
 // 1. Dashboard & Analytics
 router.get('/analytics/dashboard', superAdminController.getDashboardStats);
 router.get('/analytics/detailed', superAdminController.getDetailedAnalytics);
+router.get('/feature-usage/summary', getSuperAdminFeatureUsageSummary);
 
 // 2. Organizations
 router.get('/organizations', superAdminController.getOrganizations);
@@ -91,5 +95,13 @@ router.put('/settings', superAdminController.updatePlatformSettings);
 router.get('/customization-requests', customizationRequestController.listAllRequestsSuperAdmin);
 router.get('/customization-requests/:id', customizationRequestController.getRequestDetailSuperAdmin);
 router.patch('/customization-requests/:id/review', customizationRequestController.reviewRequestSuperAdmin);
+
+// 15. Hostel Support Ticket Management
+router.get('/support-tickets', supportTicketController.listAllTicketsSuperAdmin);
+router.get('/support-tickets/:id', supportTicketController.getTicketDetailSuperAdmin);
+router.get('/support-tickets/:id/messages', supportTicketController.getTicketMessagesSuperAdmin);
+router.patch('/support-tickets/:id', supportTicketController.updateTicketSuperAdmin);
+router.post('/support-tickets/:id/messages', replyTicketLimiter, supportUploadMiddleware, supportTicketController.replyTicketSuperAdmin);
+router.get('/support-tickets/:id/attachments/:mediaId', supportTicketController.getTicketAttachmentSuperAdmin);
 
 module.exports = router;
