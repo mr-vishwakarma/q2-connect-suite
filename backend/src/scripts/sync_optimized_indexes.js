@@ -38,6 +38,8 @@ try {
 const mongoose = require('mongoose');
 mongoose.set('autoIndex', false);
 
+const REQUIRED_ANALYTICS_MODELS = ['FeatureUsageEvent', 'FeatureUsageDaily'];
+
 function loadAllModels() {
   const modelsDir = path.resolve(__dirname, '../models');
   const files = fs
@@ -52,6 +54,16 @@ function loadAllModels() {
       models.push(exported);
     }
   }
+
+  for (const modelName of REQUIRED_ANALYTICS_MODELS) {
+    if (!models.some((m) => m.modelName === modelName)) {
+      const fallbackModel = require(path.join(modelsDir, `${modelName}.js`));
+      if (fallbackModel && fallbackModel.modelName && fallbackModel.schema) {
+        models.push(fallbackModel);
+      }
+    }
+  }
+
   return models;
 }
 

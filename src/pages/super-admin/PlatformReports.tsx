@@ -1,19 +1,18 @@
 import { useState } from 'react';
 import {
-  FileDown,
+  Activity,
   Building2,
   GitFork,
   Users,
   ShieldAlert,
   FileSpreadsheet,
-  CheckCircle2,
-  AlertCircle,
   Download,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { superAdminService } from '@/services/api/superAdmin.service';
+import { featureUsageService } from '@/services/api/featureUsage.service';
 import { toast } from 'react-toastify';
 
 export default function PlatformReports() {
@@ -56,13 +55,28 @@ export default function PlatformReports() {
       bg: 'bg-purple-500/10 border-purple-500/20',
       estimatedSize: '~2 MB per 50,000 log items',
     },
+    {
+      type: 'feature_usage' as const,
+      title: 'Feature Usage Rollup Report',
+      description: 'Privacy-safe daily feature opens, clicks, and actions aggregated by organization, hostel branch, and canonical module (last 30 days).',
+      icon: Activity,
+      color: 'text-cyan-500',
+      bg: 'bg-cyan-500/10 border-cyan-500/20',
+      estimatedSize: '~40 KB per 1,000 daily buckets',
+    },
   ];
 
-  const handleDownload = async (type: 'organizations' | 'hostels' | 'users' | 'audit-logs', title: string) => {
+  const handleDownload = async (
+    type: 'organizations' | 'hostels' | 'users' | 'audit-logs' | 'feature_usage',
+    title: string
+  ) => {
     try {
       setDownloadingType(type);
       toast.info(`Generating streaming export for ${title}...`);
-      const blob = await superAdminService.downloadReport(type);
+      const blob =
+        type === 'feature_usage'
+          ? await featureUsageService.downloadFeatureUsageCsv({ preset: 'last_30_days' })
+          : await superAdminService.downloadReport(type);
       
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');

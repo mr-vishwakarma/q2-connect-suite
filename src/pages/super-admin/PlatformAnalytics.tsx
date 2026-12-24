@@ -12,8 +12,10 @@ import {
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { StatCardsSkeleton } from '@/components/ui/dashboard-skeleton';
 import { Skeleton } from '@/components/ui/skeleton';
+import FeatureUsageDashboard from '@/components/analytics/FeatureUsageDashboard';
 import { api } from '@/lib/api';
 import { DetailedAnalytics } from '@/types';
 import { getErrorMessage } from '@/utils/errorHandling';
@@ -83,6 +85,13 @@ export default function PlatformAnalytics() {
         </Button>
       </div>
 
+      <Tabs defaultValue="revenue" className="space-y-6">
+        <TabsList>
+          <TabsTrigger value="revenue">Revenue &amp; Growth</TabsTrigger>
+          <TabsTrigger value="feature-usage">Feature Usage</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="revenue" className="space-y-6">
       {loadError && data && (
         <div className="p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-destructive">
@@ -296,6 +305,12 @@ export default function PlatformAnalytics() {
       </div>
         </>
       )}
+        </TabsContent>
+
+        <TabsContent value="feature-usage" className="space-y-6">
+          <FeatureUsageDashboard mode="super-admin" />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

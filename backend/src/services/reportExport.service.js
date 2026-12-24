@@ -2,6 +2,10 @@ const Organization = require('../models/Organization');
 const Hostel = require('../models/Hostel');
 const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
+const FeatureUsageDaily = require('../models/FeatureUsageDaily');
+const { resolveDateRange } = require('../utils/timezone');
+const { isValidFeatureKey } = require('../constants/featureRegistry');
+const mongoose = require('mongoose');
 
 const CSV_FORMULA_PREFIX = /^[=+\-@\t\r]/;
 
@@ -159,6 +163,54 @@ const reportExportService = {
             escapeCsv(doc.entityId),
             escapeCsv(doc.organizationId),
             escapeCsv(doc.ipAddress),
+          ].join(',') + '\n'
+      );
+      return;
+    }
+
+    if (reportType === 'feature_usage' || reportType === 'feature-usage') {
+      const range = resolveDateRange({
+        preset: query?.preset || query?.period || 'last_30_days',
+        from: query?.from,
+        to: query?.to,
+        timezone: query?.timezone,
+      });
+      const filter = {
+        dateKey: { $gte: range.startDateKey, $lte: range.endDateKey },
+      };
+      if (query?.organizationId && mongoose.Types.ObjectId.isValid(String(query.organizationId))) {
+        filter.organizationId = new mongoose.Types.ObjectId(String(query.organizationId));
+      }
+      if (query?.hostelId && mongoose.Types.ObjectId.isValid(String(query.hostelId))) {
+        filter.hostelId = new mongoose.Types.ObjectId(String(query.hostelId));
+      }
+      if (query?.featureKey && isValidFeatureKey(String(query.featureKey).trim().toLowerCase())) {
+        filter.featureKey = String(query.featureKey).trim().toLowerCase();
+      }
+
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      const cursor = FeatureUsageDaily.find(filter)
+        .sort({ dateKey: -1, totalEvents: -1 })
+        .lean()
+        .cursor();
+      await streamCursorRows(
+        res,
+        'Date,Week Start,Month,Timezone,Organization ID,Hostel ID,Feature Key,Opens,Clicks,Actions,Total Events\n',
+        cursor,
+        (doc) =>
+          [
+            escapeCsv(doc.dateKey),
+            escapeCsv(doc.weekStartKey),
+            escapeCsv(doc.monthKey),
+            escapeCsv(doc.timezone),
+            escapeCsv(doc.organizationId || ''),
+            escapeCsv(doc.hostelId || ''),
+            escapeCsv(doc.featureKey),
+            escapeCsv(doc.opens ?? 0),
+            escapeCsv(doc.clicks ?? 0),
+            escapeCsv(doc.actions ?? 0),
+            escapeCsv(doc.totalEvents ?? 0),
           ].join(',') + '\n'
       );
       return;
