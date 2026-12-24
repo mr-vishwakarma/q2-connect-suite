@@ -1798,6 +1798,220 @@ This code expires in ${expiresInMinutes} minutes and is single-use. If you did n
   });
 };
 
+/**
+ * Send Support Ticket Created notification email (to Super Admins)
+ */
+const sendSupportTicketCreatedEmail = async ({
+  to,
+  recipientName = 'Hosteliq Support',
+  ticketNumber,
+  subject: ticketSubject,
+  category,
+  priority,
+  organizationName = 'Hostel Organization',
+  actionUrl,
+  isSuperAdminRecipient = true,
+  correlationId = null,
+}) => {
+  const safeName = escapeHtml(recipientName);
+  const safeNumber = escapeHtml(ticketNumber);
+  const safeTicketSubject = escapeHtml(ticketSubject);
+  const safeCategory = escapeHtml(String(category || '').replace(/_/g, ' '));
+  const safePriority = escapeHtml(String(priority || 'MEDIUM'));
+  const safeOrg = escapeHtml(organizationName);
+  const frontendUrl = getTrustedFrontendUrl();
+  const safeActionUrl = escapeHtml((actionUrl || `${frontendUrl}${isSuperAdminRecipient ? '/super-admin/support' : '/admin/support'}`).trim());
+
+  const subject = `[${ticketNumber}] New Support Ticket (${priority}): ${ticketSubject}`;
+  const preheader = `${organizationName} raised a ${priority} priority ticket in ${String(category || '').replace(/_/g, ' ')}.`;
+
+  const text = `New Support Ticket: ${ticketNumber}
+
+Hello ${recipientName},
+
+A new support ticket has been submitted on Hosteliq.
+- Ticket Number: ${ticketNumber}
+- Organization: ${organizationName}
+- Category: ${String(category || '').replace(/_/g, ' ')}
+- Priority: ${priority}
+- Subject: ${ticketSubject}
+
+View ticket: ${actionUrl || `${frontendUrl}${isSuperAdminRecipient ? '/super-admin/support' : '/admin/support'}`}`;
+
+  const priorityColor = priority === 'URGENT' ? '#dc2626' : priority === 'HIGH' ? '#d97706' : '#2563eb';
+  const contentHtml = `
+    <p style="margin: 0 0 14px 0; font-size: 14px; color: #334155;">Hello <strong>${safeName}</strong>,</p>
+    <p style="margin: 0 0 16px 0; font-size: 14px; color: #475569;">
+      A new support ticket has been submitted by <strong>${safeOrg}</strong> and is awaiting triage.
+    </p>
+    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin: 18px 0;">
+      <p style="margin: 4px 0; font-size: 13px;"><strong>Ticket Number:</strong> <span style="font-family: monospace;">${safeNumber}</span></p>
+      <p style="margin: 4px 0; font-size: 13px;"><strong>Subject:</strong> ${safeTicketSubject}</p>
+      <p style="margin: 4px 0; font-size: 13px;"><strong>Category:</strong> ${safeCategory}</p>
+      <p style="margin: 4px 0; font-size: 13px;"><strong>Priority:</strong> <span style="display: inline-block; padding: 2px 8px; background: #f1f5f9; color: ${priorityColor}; border-radius: 4px; font-weight: 700;">${safePriority}</span></p>
+    </div>
+    <div style="margin: 24px 0; text-align: center;">
+      <a href="${safeActionUrl}" style="display: inline-block; padding: 12px 26px; background-color: #0f172a; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: 600; font-size: 14px;">
+        Open Support Ticket
+      </a>
+    </div>
+  `;
+
+  const html = renderBrandedLayout({
+    title: `Support Ticket ${ticketNumber}`,
+    subtitle: 'Hosteliq Support Desk',
+    preheader,
+    contentHtml,
+  });
+
+  return sendEmail({
+    to,
+    subject,
+    html,
+    text,
+    correlationId,
+    purpose: 'SUPPORT_TICKET_CREATED',
+    metadata: { ticketNumber, category, priority, organizationName },
+  });
+};
+
+/**
+ * Send Support Ticket Reply notification email
+ */
+const sendSupportTicketReplyEmail = async ({
+  to,
+  recipientName = 'Hostel Admin',
+  ticketNumber,
+  subject: ticketSubject,
+  senderName = 'Hosteliq Support',
+  senderRole = 'super_admin',
+  messagePreview = '',
+  actionUrl,
+  correlationId = null,
+}) => {
+  const safeName = escapeHtml(recipientName);
+  const safeNumber = escapeHtml(ticketNumber);
+  const safeTicketSubject = escapeHtml(ticketSubject);
+  const safeSender = escapeHtml(senderName);
+  const safeRole = escapeHtml(senderRole === 'super_admin' ? 'Hosteliq Support' : 'Hostel Team');
+  const safePreview = escapeHtml(messagePreview);
+  const frontendUrl = getTrustedFrontendUrl();
+  const safeActionUrl = escapeHtml((actionUrl || `${frontendUrl}/admin/support`).trim());
+
+  const subject = `[${ticketNumber}] New reply on: ${ticketSubject}`;
+  const preheader = `${senderName} replied to ticket ${ticketNumber}.`;
+
+  const text = `New Reply on Support Ticket ${ticketNumber}
+
+Hello ${recipientName},
+
+${senderName} (${senderRole === 'super_admin' ? 'Hosteliq Support' : 'Hostel Team'}) replied to "${ticketSubject}":
+
+${messagePreview}
+
+View conversation: ${actionUrl || `${frontendUrl}/admin/support`}`;
+
+  const contentHtml = `
+    <p style="margin: 0 0 14px 0; font-size: 14px; color: #334155;">Hello <strong>${safeName}</strong>,</p>
+    <p style="margin: 0 0 16px 0; font-size: 14px; color: #475569;">
+      <strong>${safeSender}</strong> (${safeRole}) posted a new reply on support ticket <strong style="font-family: monospace;">${safeNumber}</strong> (${safeTicketSubject}):
+    </p>
+    <div style="background-color: #f8fafc; border-left: 4px solid #2563eb; border-top: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; border-radius: 6px; padding: 14px 16px; margin: 18px 0; font-size: 13px; line-height: 1.6; color: #334155; white-space: pre-wrap;">
+      ${safePreview}
+    </div>
+    <div style="margin: 24px 0; text-align: center;">
+      <a href="${safeActionUrl}" style="display: inline-block; padding: 12px 26px; background-color: #2563eb; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: 600; font-size: 14px;">
+        View Conversation
+      </a>
+    </div>
+  `;
+
+  const html = renderBrandedLayout({
+    title: `New Reply on ${ticketNumber}`,
+    subtitle: 'Hosteliq Support Desk',
+    preheader,
+    contentHtml,
+  });
+
+  return sendEmail({
+    to,
+    subject,
+    html,
+    text,
+    correlationId,
+    purpose: 'SUPPORT_TICKET_REPLY',
+    metadata: { ticketNumber, senderRole },
+  });
+};
+
+/**
+ * Send Support Ticket Status Changed notification email
+ */
+const sendSupportTicketStatusChangedEmail = async ({
+  to,
+  recipientName = 'Hostel Admin',
+  ticketNumber,
+  subject: ticketSubject,
+  fromStatus = '',
+  toStatus,
+  reason = '',
+  actionUrl,
+  correlationId = null,
+}) => {
+  const safeName = escapeHtml(recipientName);
+  const safeNumber = escapeHtml(ticketNumber);
+  const safeTicketSubject = escapeHtml(ticketSubject);
+  const prettyFrom = escapeHtml(String(fromStatus || 'PREVIOUS').replace(/_/g, ' '));
+  const prettyTo = escapeHtml(String(toStatus || 'UPDATED').replace(/_/g, ' '));
+  const safeReason = escapeHtml(reason);
+  const frontendUrl = getTrustedFrontendUrl();
+  const safeActionUrl = escapeHtml((actionUrl || `${frontendUrl}/admin/support`).trim());
+
+  const subject = `[${ticketNumber}] Status updated to ${String(toStatus || '').replace(/_/g, ' ')}: ${ticketSubject}`;
+  const preheader = `Ticket ${ticketNumber} moved to ${String(toStatus || '').replace(/_/g, ' ')}.`;
+
+  const text = `Support Ticket Status Updated: ${ticketNumber}
+
+Hello ${recipientName},
+
+The status of ticket "${ticketSubject}" (${ticketNumber}) has been updated from ${String(fromStatus || '').replace(/_/g, ' ')} to ${String(toStatus || '').replace(/_/g, ' ')}.
+${reason ? `\nNotes: ${reason}\n` : ''}
+View ticket: ${actionUrl || `${frontendUrl}/admin/support`}`;
+
+  const contentHtml = `
+    <p style="margin: 0 0 14px 0; font-size: 14px; color: #334155;">Hello <strong>${safeName}</strong>,</p>
+    <p style="margin: 0 0 16px 0; font-size: 14px; color: #475569;">
+      Support ticket <strong style="font-family: monospace;">${safeNumber}</strong> (${safeTicketSubject}) status has changed:
+    </p>
+    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin: 18px 0; font-size: 13px;">
+      <p style="margin: 0 0 6px 0;"><strong>Status:</strong> ${prettyFrom} &rarr; <span style="font-weight: 700; color: #0f172a;">${prettyTo}</span></p>
+      ${safeReason ? `<p style="margin: 8px 0 0 0; color: #475569;"><strong>Notes:</strong> ${safeReason}</p>` : ''}
+    </div>
+    <div style="margin: 24px 0; text-align: center;">
+      <a href="${safeActionUrl}" style="display: inline-block; padding: 12px 26px; background-color: #0f172a; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: 600; font-size: 14px;">
+        View Ticket Details
+      </a>
+    </div>
+  `;
+
+  const html = renderBrandedLayout({
+    title: `Ticket ${ticketNumber} Updated`,
+    subtitle: 'Hosteliq Support Desk',
+    preheader,
+    contentHtml,
+  });
+
+  return sendEmail({
+    to,
+    subject,
+    html,
+    text,
+    correlationId,
+    purpose: 'SUPPORT_TICKET_STATUS_CHANGED',
+    metadata: { ticketNumber, fromStatus, toStatus },
+  });
+};
+
 module.exports = {
   escapeHtml,
   maskEmail,
@@ -1828,5 +2042,8 @@ module.exports = {
   sendAdminActionOtpEmail,
   sendSecondaryAdminWelcomeEmail,
   sendLoginMfaOtpEmail,
+  sendSupportTicketCreatedEmail,
+  sendSupportTicketReplyEmail,
+  sendSupportTicketStatusChangedEmail,
 };
 

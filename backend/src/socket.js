@@ -76,6 +76,11 @@ const initSocket = (httpServer) => {
     // Join user's personal room for targeted notifications
     socket.join(userId);
 
+    // Verified super_admin sockets join platform-level support & ops room
+    if (socket.user.isSuperAdmin || socket.user.role === 'super_admin') {
+      socket.join('super_admin');
+    }
+
     // Resolve and join tenant organization room
     let userOrgId = socket.user.activeOrganizationId
       ? socket.user.activeOrganizationId.toString()

@@ -20,6 +20,7 @@ import {
   FileDown,
   Ticket,
   FileCode2,
+  LifeBuoy,
   LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -59,6 +60,7 @@ const SUPER_ADMIN_NAV_SECTIONS: NavSection[] = [
       { to: '/super-admin/vouchers', icon: Ticket, label: 'Coupons & Vouchers' },
       { to: '/super-admin/features', icon: ToggleLeft, label: 'Feature Catalog' },
       { to: '/super-admin/customization-requests', icon: FileCode2, label: 'Customization Requests' },
+      { to: '/super-admin/support', icon: LifeBuoy, label: 'Support Tickets' },
     ],
   },
   {

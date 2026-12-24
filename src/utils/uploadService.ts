@@ -18,6 +18,7 @@ export type UploadCategory =
   | 'ORGANIZATION_LOGO'
   | 'ORGANIZATION_AADHAAR'
   | 'STUDENT_REGISTRATION_DOC'
+  | 'SUPPORT_TICKET_ATTACHMENT'
   | 'GENERAL_MEDIA';
 
 export interface UploadOptions {
@@ -48,6 +49,7 @@ export async function uploadMedia(file: File, options: UploadOptions): Promise<U
     ORGANIZATION_LOGO: 2 * 1024 * 1024,
     ORGANIZATION_AADHAAR: 5 * 1024 * 1024,
     STUDENT_REGISTRATION_DOC: 5 * 1024 * 1024,
+    SUPPORT_TICKET_ATTACHMENT: 5 * 1024 * 1024,
     GENERAL_MEDIA: 10 * 1024 * 1024,
   };
 
@@ -116,6 +118,7 @@ export async function uploadMedia(file: File, options: UploadOptions): Promise<U
   // 4. Memory-Safe Server Fallback
   const fallbackData = new FormData();
   fallbackData.append('file', file);
+  fallbackData.append('category', category);
   if (resourceId) fallbackData.append('resourceId', resourceId);
 
   const fallbackRes = await api.post('/upload/file', fallbackData, {

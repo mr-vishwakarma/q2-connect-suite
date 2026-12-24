@@ -4,29 +4,38 @@ const Student = require('../models/Student');
 
 const getNotifications = async (req, res) => {
   try {
-    const { hostel, page = 1, limit = 50 } = req.query;
+    const { hostel, page = 1, limit = 50, scope } = req.query;
     const orgId = req.organizationId || req.tenant?.organizationId;
-    const isSuperAdmin = req.tenant?.isSuperAdmin;
+    const isSuperAdmin = Boolean(req.tenant?.isSuperAdmin || req.user?.isSuperAdmin || req.user?.role === 'super_admin');
 
     const query = {};
 
     // Enforce Tenant Scoping
-    if (!isSuperAdmin) {
+    if (isSuperAdmin) {
+      if (orgId) {
+        query.organizationId = orgId;
+      }
+      // Super Admins receive their targeted platform notifications (e.g., support tickets, customization requests)
+      query.userId = req.user._id;
+    } else {
       query.organizationId = orgId || new mongoose.Types.ObjectId();
-    } else if (orgId) {
-      query.organizationId = orgId;
+      if (req.user.role === 'student' || scope === 'mine') {
+        query.userId = req.user._id;
+      }
     }
 
-    if (hostel && hostel !== 'All') query.hostel = hostel;
-
-    if (req.user.role === 'student') {
-      query.userId = req.user._id;
+    if (hostel && hostel !== 'All' && !isSuperAdmin && scope !== 'mine') {
+      query.hostel = hostel;
     }
 
     const pageNum = Math.max(parseInt(page) || 1, 1);
-    const defaultLimit = req.user.role === 'admin' ? 50 : 20;
+    const defaultLimit = req.user.role === 'admin' || isSuperAdmin ? 50 : 20;
     const limitAmount = Math.min(Math.max(parseInt(limit) || defaultLimit, 1), 100);
     const skip = (pageNum - 1) * limitAmount;
+
+    const unreadFilter = isSuperAdmin
+      ? { userId: req.user._id, isRead: false }
+      : { organizationId: orgId || new mongoose.Types.ObjectId(), userId: req.user._id, isRead: false };
 
     const [total, notifications, unreadCount] = await Promise.all([
       Notification.countDocuments(query),
@@ -36,9 +45,7 @@ const getNotifications = async (req, res) => {
         .skip(skip)
         .limit(limitAmount)
         .lean(),
-      req.user.role === 'student'
-        ? Notification.countDocuments({ userId: req.user._id, isRead: false })
-        : Promise.resolve(0)
+      Notification.countDocuments(unreadFilter),
     ]);
 
     return res.status(200).json({ 
