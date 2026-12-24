@@ -4,9 +4,20 @@ const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const Student = require('../models/Student');
 const Room = require('../models/Room');
+const Hostel = require('../models/Hostel');
 const Notification = require('../models/Notification');
 const RegistrationForm = require('../models/RegistrationForm');
 const InvoiceSequence = require('../models/InvoiceSequence');
+const StudentRoomHistory = require('../models/StudentRoomHistory');
+const MediaMetadata = require('../models/MediaMetadata');
+const HostelPolicyAcceptance = require('../models/HostelPolicyAcceptance');
+const HostelPolicyDocument = require('../models/HostelPolicyDocument');
+const Complaint = require('../models/Complaint');
+const Suggestion = require('../models/Suggestion');
+const MessRequest = require('../models/MessRequest');
+const Attendance = require('../models/Attendance');
+const LaundrySlot = require('../models/LaundrySlot');
+const AuditLog = require('../models/AuditLog');
 const { sendStudentCredentials, sendAdminNewStudentRegisteredNotification, getTrustedFrontendUrl } = require('../utils/email');
 const { addEmailJob } = require('../queues/queueManager');
 const studentService = require('../services/student.service');
@@ -27,19 +38,151 @@ const {
   redactConfidentialStudentFields,
 } = require('../services/registrationValidation.service');
 
+const STUDENT_STATUSES = ['ACTIVE', 'FORMER_RESIDENT', 'SUSPENDED', 'ALUMNI'];
+const SENSITIVE_ID_FIELD_PATTERN = /aadhaa?r|pan|passport|ssn|bank|account_?no|account_?number|ifsc|govt_?id|national_?id|license|voter/i;
+
+function toObjectIdIfValid(val) {
+  if (!val) return val;
+  if (val instanceof mongoose.Types.ObjectId) return val;
+  if (typeof val === 'string' && mongoose.Types.ObjectId.isValid(val)) {
+    return new mongoose.Types.ObjectId(val);
+  }
+  return val;
+}
+
+function maskSensitiveIdValue(fieldKey, label, value) {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed === '[Restricted Confidential Field]') return value;
+  const combined = `${fieldKey || ''} ${label || ''}`;
+  if (!SENSITIVE_ID_FIELD_PATTERN.test(combined)) return value;
+  if (trimmed.length <= 4) return '••••';
+  return `${'•'.repeat(Math.min(8, trimmed.length - 4))}${trimmed.slice(-4)}`;
+}
+
+function normalizeCustomFieldFiles(files) {
+  if (!Array.isArray(files)) return [];
+  return files.map((f) => {
+    const fileName = f?.fileName || f?.name || 'document';
+    return {
+      ...f,
+      fileName,
+      name: f?.name || fileName,
+      collectionStage: f?.collectionStage === 'PROFILE_COMPLETION' ? 'PROFILE_COMPLETION' : 'REGISTRATION',
+    };
+  });
+}
+
+function enrichRedactedStudentProfile(student, reqUser) {
+  const redacted = redactConfidentialStudentFields(student, reqUser);
+  const rawCf = redacted.customFields && typeof redacted.customFields === 'object' ? redacted.customFields : {};
+  const rawPcf = redacted.profileCustomFields && typeof redacted.profileCustomFields === 'object' ? redacted.profileCustomFields : {};
+
+  const maskedCf = {};
+  for (const [k, v] of Object.entries(rawCf)) {
+    maskedCf[k] = typeof v === 'string' ? maskSensitiveIdValue(k, '', v) : v;
+  }
+  const maskedPcf = {};
+  for (const [k, v] of Object.entries(rawPcf)) {
+    maskedPcf[k] = typeof v === 'string' ? maskSensitiveIdValue(k, '', v) : v;
+  }
+
+  const enrichedSnapshots = (redacted.customFieldSnapshots || []).map((snap) => {
+    const stage = snap.collectionStage === 'PROFILE_COMPLETION' ? 'PROFILE_COMPLETION' : 'REGISTRATION';
+    const stageSource = stage === 'PROFILE_COMPLETION' ? maskedPcf : maskedCf;
+    const rawValue =
+      snap.value !== undefined
+        ? snap.value
+        : Object.prototype.hasOwnProperty.call(stageSource, snap.fieldId)
+        ? stageSource[snap.fieldId]
+        : Object.prototype.hasOwnProperty.call(maskedCf, snap.fieldId)
+        ? maskedCf[snap.fieldId]
+        : maskedPcf[snap.fieldId];
+    return {
+      ...snap,
+      collectionStage: stage,
+      value: typeof rawValue === 'string' ? maskSensitiveIdValue(snap.fieldId, snap.label, rawValue) : rawValue,
+    };
+  });
+
+  return {
+    ...redacted,
+    customFields: maskedCf,
+    profileCustomFields: maskedPcf,
+    customFieldSnapshots: enrichedSnapshots,
+    customFieldFiles: normalizeCustomFieldFiles(redacted.customFieldFiles),
+  };
+}
+
+async function resolveAuthorizedStudent(req, rawId, selectFields = null) {
+  if (!mongoose.Types.ObjectId.isValid(rawId)) {
+    return {
+      errorStatus: 400,
+      errorBody: { success: false, code: 'INVALID_ID', message: 'Invalid student ID format' },
+    };
+  }
+  const orgId = req.organizationId || req.tenant?.organizationId;
+  const isSuperAdmin = req.tenant?.isSuperAdmin;
+
+  if (!isSuperAdmin && !orgId) {
+    return {
+      errorStatus: 403,
+      errorBody: { success: false, message: 'Organization tenant context is required' },
+    };
+  }
+
+  const query = { _id: rawId };
+  if (!isSuperAdmin) {
+    query.organizationId = orgId;
+  } else if (orgId) {
+    query.organizationId = orgId;
+  }
+
+  let q = Student.findOne(query);
+  if (selectFields) q = q.select(selectFields);
+  const student = await q.lean();
+
+  if (!student) {
+    return {
+      errorStatus: 404,
+      errorBody: { success: false, message: 'Student not found' },
+    };
+  }
+
+  if (req.user?.role === 'student') {
+    if (String(student.userId) !== String(req.user._id)) {
+      return {
+        errorStatus: 403,
+        errorBody: { success: false, message: 'Access denied' },
+      };
+    }
+  } else if (!isSuperAdmin && !assertHostelAccess(req, student)) {
+    return {
+      errorStatus: 403,
+      errorBody: { success: false, message: 'Access denied for this hostel branch' },
+    };
+  }
+
+  return { student };
+}
+
 // @desc    Get all students (with optional hostel filter)
 // @route   GET /api/students
 // @access  Admin
 const getAllStudents = async (req, res) => {
   try {
-    const { hostel, search, profileStatus } = req.query;
+    const { hostel, search, profileStatus, status } = req.query;
     const { page, limit: limitAmount, skip: skipAmount } = parsePagination(req.query, 50);
 
-    const studentMatch = { isActive: { $ne: false } };
+    const normalizedStatus = status ? String(status).toUpperCase().trim() : '';
+    const includeInactive =
+      normalizedStatus === 'ALL' || ['FORMER_RESIDENT', 'SUSPENDED', 'ALUMNI'].includes(normalizedStatus);
+
+    const studentMatch = includeInactive ? {} : { isActive: { $ne: false } };
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
-    // Enforce Tenant Scoping (fail closed)
+    // Enforce Tenant Scoping (fail closed) and cast to ObjectId for aggregate $match
     if (!isSuperAdmin) {
       if (!orgId) {
         return res.status(403).json({
@@ -47,9 +190,13 @@ const getAllStudents = async (req, res) => {
           message: 'Organization tenant context is required',
         });
       }
-      studentMatch.organizationId = orgId;
+      studentMatch.organizationId = toObjectIdIfValid(orgId);
     } else if (orgId) {
-      studentMatch.organizationId = orgId;
+      studentMatch.organizationId = toObjectIdIfValid(orgId);
+    }
+
+    if (normalizedStatus && normalizedStatus !== 'ALL' && STUDENT_STATUSES.includes(normalizedStatus)) {
+      studentMatch.status = normalizedStatus;
     }
 
     if (hostel && hostel !== 'All') {
@@ -99,54 +246,86 @@ const getAllStudents = async (req, res) => {
       }
     }
 
+    const userMatch = {
+      'user.role': { $ne: 'admin' },
+      'user.admin': { $ne: true },
+      ...(includeInactive ? {} : { 'user.isActive': { $ne: false } }),
+    };
+
     const pipeline = [
       { $match: studentMatch },
       {
         $lookup: {
           from: 'users',
-          localField: 'userId',
-          foreignField: '_id',
-          as: 'user'
-        }
+          let: { uid: '$userId' },
+          pipeline: [
+            { $match: { $expr: { $eq: ['$_id', '$$uid'] } } },
+            {
+              $project: {
+                _id: 1,
+                role: 1,
+                isActive: 1,
+                admin: 1,
+                status: 1,
+                registrationStatus: 1,
+                mustChangePassword: 1,
+              },
+            },
+          ],
+          as: 'user',
+        },
       },
       { $unwind: { path: '$user', preserveNullAndEmptyArrays: false } },
-      {
-        $match: {
-          'user.role': { $ne: 'admin' },
-          'user.admin': { $ne: true },
-          'user.isActive': { $ne: false }
-        }
-      },
+      { $match: userMatch },
       { $sort: { createdAt: -1, _id: -1 } },
       {
         $facet: {
           metadata: [{ $count: 'total' }],
-          data: [{ $skip: skipAmount }, { $limit: limitAmount }]
-        }
-      }
+          data: [
+            { $skip: skipAmount },
+            { $limit: limitAmount },
+            {
+              $project: {
+                customFields: 0,
+                profileCustomFields: 0,
+                customFieldSnapshots: 0,
+                customFieldFiles: 0,
+                welcomeEmailError: 0,
+              },
+            },
+          ],
+        },
+      },
     ];
 
     const result = await Student.aggregate(pipeline);
-    
-    const total = result[0].metadata[0] ? result[0].metadata[0].total : 0;
-    const paginatedStudents = result[0].data.map(s => {
-       s.userId = {
-         _id: s.user._id,
-         role: s.user.role,
-         isActive: s.user.isActive,
-         admin: s.user.admin
-       };
-       delete s.user;
-       return redactConfidentialStudentFields(s, req.user);
+
+    const total = result[0]?.metadata?.[0] ? result[0].metadata[0].total : 0;
+    const paginatedStudents = (result[0]?.data || []).map((s) => {
+      const safeUser = s.user || {};
+      const next = {
+        ...s,
+        userId: {
+          _id: safeUser._id,
+          role: safeUser.role,
+          isActive: safeUser.isActive,
+          admin: safeUser.admin,
+          status: safeUser.status,
+          registrationStatus: safeUser.registrationStatus,
+          mustChangePassword: safeUser.mustChangePassword,
+        },
+      };
+      delete next.user;
+      return redactConfidentialStudentFields(next, req.user);
     });
 
     return res.status(200).json({
       success: true,
       data: paginatedStudents,
       total,
-      page: parseInt(page),
+      page: parseInt(page, 10),
       totalPages: Math.ceil(total / limitAmount),
-      limit: limitAmount
+      limit: limitAmount,
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -155,29 +334,23 @@ const getAllStudents = async (req, res) => {
 
 // @desc    Get single student
 // @route   GET /api/students/:id
-// @access  Admin or the student themselves
+// @access  Admin/Warden (branch-scoped) or the student themselves
 const getStudent = async (req, res) => {
   try {
     let student;
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
-    if (req.params.id === 'me') {
+    if (req.params.id === 'me' || req.path === '/me') {
       student = await Student.findOne({ userId: req.user._id }).lean();
+      if (!student) return res.status(404).json({ success: false, message: 'Student not found' });
     } else {
-      if (!isSuperAdmin && !orgId) {
-        return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+      const resolved = await resolveAuthorizedStudent(req, req.params.id);
+      if (resolved.errorStatus) {
+        return res.status(resolved.errorStatus).json(resolved.errorBody);
       }
-      const studentQuery = { _id: req.params.id };
-      if (!isSuperAdmin) {
-        studentQuery.organizationId = orgId;
-      } else if (orgId) {
-        studentQuery.organizationId = orgId;
-      }
-      student = await Student.findOne(studentQuery).lean();
+      student = resolved.student;
     }
-    
-    if (!student) return res.status(404).json({ success: false, message: 'Student not found' });
 
     // Students can only see their own profile; wardens/staff must have branch access
     if (req.user.role === 'student') {
@@ -188,7 +361,264 @@ const getStudent = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
 
-    return res.status(200).json({ success: true, data: redactConfidentialStudentFields(student, req.user) });
+    return res.status(200).json({ success: true, data: enrichRedactedStudentProfile(student, req.user) });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get rich detailed student profile for admin/warden
+// @route   GET /api/students/:id/detail
+// @access  Admin / Warden (strict tenant + branch scope)
+const getStudentDetail = async (req, res) => {
+  try {
+    const resolved = await resolveAuthorizedStudent(req, req.params.id);
+    if (resolved.errorStatus) {
+      return res.status(resolved.errorStatus).json(resolved.errorBody);
+    }
+    const student = resolved.student;
+
+    const orgId = student.organizationId;
+    const [account, hostelInfo, room, roommates, roomHistory, policyAcceptedCount] = await Promise.all([
+      student.userId
+        ? User.findById(student.userId)
+            .select(
+              '_id name email username role status isActive authProvider registrationStatus mustChangePassword isEmailVerified isPhoneVerified lastLoginAt lastLoginMethod createdAt updatedAt'
+            )
+            .lean()
+        : Promise.resolve(null),
+      Hostel.findOne({
+        organizationId: orgId,
+        ...(student.hostelId ? { _id: student.hostelId } : { code: student.hostel }),
+      })
+        .select(
+          '_id name code city state address genderType contactPhone contactEmail wardenName wardenPhone emergencyContact settings.curfewTime settings.securityDeposit status'
+        )
+        .lean(),
+      student.roomNo && student.hostel
+        ? Room.findOne({
+            organizationId: orgId,
+            hostel: student.hostel,
+            roomNumber: student.roomNo,
+          })
+            .select('_id roomNumber hostel capacity occupiedCount status')
+            .lean()
+        : Promise.resolve(null),
+      student.roomNo && student.hostel
+        ? Student.find({
+            organizationId: orgId,
+            hostel: student.hostel,
+            roomNo: student.roomNo,
+            _id: { $ne: student._id },
+            isActive: { $ne: false },
+          })
+            .select('_id name username studentCode phone course yearSemester profilePhoto')
+            .limit(20)
+            .lean()
+        : Promise.resolve([]),
+      StudentRoomHistory.find({
+        organizationId: orgId,
+        studentId: student._id,
+      })
+        .sort({ changedAt: -1, _id: -1 })
+        .limit(50)
+        .lean(),
+      HostelPolicyAcceptance.countDocuments({
+        organizationId: orgId,
+        studentId: student._id,
+      }),
+    ]);
+
+    const enrichedStudent = enrichRedactedStudentProfile(student, req.user);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        student: enrichedStudent,
+        account: account || null,
+        hostelInfo: hostelInfo || null,
+        room: room || null,
+        roommates: roommates || [],
+        roomHistory: roomHistory || [],
+        policyAcceptedCount: policyAcceptedCount || 0,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get policy acceptance audit records for a student
+// @route   GET /api/students/:id/policy-acceptances
+// @access  Admin / Warden (strict tenant + branch scope)
+const getStudentPolicyAcceptances = async (req, res) => {
+  try {
+    const resolved = await resolveAuthorizedStudent(req, req.params.id, '_id userId organizationId hostelId hostel');
+    if (resolved.errorStatus) {
+      return res.status(resolved.errorStatus).json(resolved.errorBody);
+    }
+    const student = resolved.student;
+    const isSuperAdmin = Boolean(req.tenant?.isSuperAdmin || req.user?.isSuperAdmin || req.user?.role === 'super_admin');
+
+    const policyScope = student.hostelId
+      ? { $or: [{ hostelId: student.hostelId }, { hostelId: null }] }
+      : { hostelId: null };
+
+    const [acceptances, publishedPolicies] = await Promise.all([
+      HostelPolicyAcceptance.find({
+        organizationId: student.organizationId,
+        studentId: student._id,
+      })
+        .populate('documentId', 'title category isMandatory status')
+        .populate('versionId', 'versionNumber versionLabel title effectiveDate status contentHash')
+        .sort({ acceptedAt: -1, _id: -1 })
+        .lean(),
+      HostelPolicyDocument.find({
+        organizationId: student.organizationId,
+        status: 'PUBLISHED',
+        ...policyScope,
+      })
+        .select('_id category title isMandatory currentPublishedVersionId hostelId updatedAt')
+        .populate('currentPublishedVersionId', 'versionNumber versionLabel title effectiveDate')
+        .lean(),
+    ]);
+
+    const safeAcceptances = acceptances.map((a) => {
+      if (isSuperAdmin) return a;
+      const copy = { ...a };
+      delete copy.userAgent;
+      return copy;
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        acceptances: safeAcceptances,
+        publishedPolicies,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get paginated hostel activity feed for a student
+// @route   GET /api/students/:id/activity
+// @access  Admin / Warden (strict tenant + branch scope)
+const getStudentActivity = async (req, res) => {
+  try {
+    const resolved = await resolveAuthorizedStudent(req, req.params.id, '_id userId organizationId hostelId hostel');
+    if (resolved.errorStatus) {
+      return res.status(resolved.errorStatus).json(resolved.errorBody);
+    }
+    const student = resolved.student;
+    const isSuperAdmin = Boolean(req.tenant?.isSuperAdmin || req.user?.isSuperAdmin || req.user?.role === 'super_admin');
+    const type = String(req.query.type || 'complaints').toLowerCase().trim();
+    const { page, limit, skip } = parsePagination(req.query, 20, 50);
+
+    const orgId = student.organizationId;
+    const studentOrUser = [{ studentId: student._id }];
+    if (student.userId) studentOrUser.push({ userId: student.userId });
+
+    let total = 0;
+    let items = [];
+
+    if (type === 'complaints') {
+      const q = { organizationId: orgId, $or: studentOrUser };
+      [total, items] = await Promise.all([
+        Complaint.countDocuments(q),
+        Complaint.find(q)
+          .select('_id title description status adminReply hostel createdAt updatedAt')
+          .sort({ createdAt: -1, _id: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+      ]);
+    } else if (type === 'suggestions') {
+      const q = { organizationId: orgId, $or: studentOrUser };
+      [total, items] = await Promise.all([
+        Suggestion.countDocuments(q),
+        Suggestion.find(q)
+          .select('_id title description status adminReply hostel createdAt updatedAt')
+          .sort({ createdAt: -1, _id: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+      ]);
+    } else if (type === 'leave') {
+      const q = { organizationId: orgId, $or: studentOrUser };
+      [total, items] = await Promise.all([
+        MessRequest.countDocuments(q),
+        MessRequest.find(q)
+          .select('_id leavingDate returnDate reason status adminMessage approverName approvedDate hostel createdAt updatedAt parentNotificationStatus')
+          .sort({ createdAt: -1, _id: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+      ]);
+    } else if (type === 'attendance') {
+      const q = { organizationId: orgId, $or: studentOrUser };
+      [total, items] = await Promise.all([
+        Attendance.countDocuments(q),
+        Attendance.find(q)
+          .select('_id date status hostel createdAt')
+          .sort({ date: -1, _id: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+      ]);
+    } else if (type === 'laundry') {
+      const q = { organizationId: orgId, student: student._id };
+      [total, items] = await Promise.all([
+        LaundrySlot.countDocuments(q),
+        LaundrySlot.find(q)
+          .select('_id date timeSlot machineNumber status hostel notes createdAt')
+          .sort({ date: -1, timeSlot: -1, _id: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+      ]);
+    } else if (type === 'audit') {
+      const auditOr = [{ entityType: 'Student', entityId: String(student._id) }];
+      if (student.userId) auditOr.push({ actorId: student.userId });
+      const q = { organizationId: orgId, $or: auditOr };
+      const projection = isSuperAdmin
+        ? '_id actorName actorEmail actorRole action description entityType entityId result ipAddress userAgent timestamp createdAt'
+        : '_id actorName actorRole action description entityType entityId result timestamp createdAt';
+      [total, items] = await Promise.all([
+        AuditLog.countDocuments(q),
+        AuditLog.find(q)
+          .select(projection)
+          .sort({ timestamp: -1, createdAt: -1, _id: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+      ]);
+      if (!isSuperAdmin) {
+        items = items.map((entry) => {
+          const clean = { ...entry };
+          delete clean.ipAddress;
+          delete clean.userAgent;
+          return clean;
+        });
+      }
+    } else {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_ACTIVITY_TYPE',
+        message: 'Invalid activity type. Allowed: complaints, suggestions, leave, attendance, laundry, audit.',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      type,
+      data: items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit) || (total === 0 ? 0 : 1),
+    });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -688,6 +1118,10 @@ const createStudent = async (req, res) => {
 // @route   PUT /api/students/:id
 // @access  Admin
 const updateStudent = async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Invalid student ID format' });
+  }
+
   const tx = await startSafeTransaction();
   const session = tx.session;
   const sessionOpts = session ? { session } : {};
@@ -709,6 +1143,11 @@ const updateStudent = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Student not found' });
     }
 
+    if (!isSuperAdmin && !assertHostelAccess(req, student)) {
+      await tx.abort();
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
+
     const {
       name,
       username,
@@ -716,6 +1155,7 @@ const updateStudent = async (req, res) => {
       parentPhone,
       email,
       roomNo,
+      floor,
       hostel,
       fees,
       startDate,
@@ -724,14 +1164,65 @@ const updateStudent = async (req, res) => {
       dob,
       profilePhoto,
       guardian,
+      course,
+      yearSemester,
+      courseDetails,
+      status,
+      reason,
+      roomChangeReason,
     } = req.body;
 
-    // Handle room change: update occupancy safely
-    const oldRoom = student.roomNo;
-    const oldHostel = student.hostel;
+    // Validate status enum if provided
+    if (status !== undefined) {
+      const normalizedStatus = String(status).toUpperCase().trim();
+      if (!STUDENT_STATUSES.includes(normalizedStatus)) {
+        await tx.abort();
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_STATUS',
+          message: `Invalid student status. Allowed: ${STUDENT_STATUSES.join(', ')}`,
+        });
+      }
+    }
+
+    // Handle room/branch change: validate target branch & update occupancy + room history safely
+    const oldRoom = student.roomNo || null;
+    const oldHostel = student.hostel || null;
     const newRoom = roomNo !== undefined ? (roomNo ? String(roomNo).trim() : null) : oldRoom;
-    const newHostel = hostel !== undefined ? (hostel ? String(hostel).trim() : oldHostel) : oldHostel;
-    const isRoomChanging = (newRoom !== oldRoom) || (newHostel !== oldHostel);
+    let newHostel = hostel !== undefined ? (hostel ? String(hostel).trim() : oldHostel) : oldHostel;
+    let targetHostelDoc = null;
+
+    if (newHostel && newHostel !== oldHostel) {
+      targetHostelDoc = await withSession(
+        Hostel.findOne({ organizationId: student.organizationId, code: newHostel })
+      );
+      if (!targetHostelDoc) {
+        await tx.abort();
+        return res.status(400).json({
+          success: false,
+          code: 'HOSTEL_NOT_FOUND',
+          message: `Target hostel branch '${newHostel}' does not exist in your organization`,
+        });
+      }
+      if (!isSuperAdmin && !assertHostelAccess(req, targetHostelDoc)) {
+        await tx.abort();
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied for target hostel branch',
+        });
+      }
+      if (targetHostelDoc.status === 'SUSPENDED' || targetHostelDoc.status === 'INACTIVE') {
+        await tx.abort();
+        return res.status(400).json({
+          success: false,
+          code: 'HOSTEL_SUSPENDED',
+          message: `Cannot transfer student into '${targetHostelDoc.name}' because it is suspended or inactive.`,
+        });
+      }
+      newHostel = targetHostelDoc.code;
+    }
+
+    const isRoomChanging = newRoom !== oldRoom || newHostel !== oldHostel;
     if (isRoomChanging) {
       // Safe atomic decrement on old room (only if occupiedCount > 0)
       if (oldRoom && oldHostel) {
@@ -752,45 +1243,45 @@ const updateStudent = async (req, res) => {
       if (newRoom && newHostel) {
         const newRoomQuery = { roomNumber: newRoom, hostel: newHostel, organizationId: student.organizationId };
         const updatedNewRoom = await Room.findOneAndUpdate(
-        {
-          ...newRoomQuery,
-          $expr: {
-            $lt: [{ $ifNull: ['$occupiedCount', 0] }, '$capacity'],
-          },
-        },
-        [
           {
-            $set: {
-              occupiedCount: { $add: [{ $ifNull: ['$occupiedCount', 0] }, 1] },
-              status: {
-                $cond: {
-                  if: { $gte: [{ $add: [{ $ifNull: ['$occupiedCount', 0] }, 1] }, '$capacity'] },
-                  then: 'full',
-                  else: 'available',
+            ...newRoomQuery,
+            $expr: {
+              $lt: [{ $ifNull: ['$occupiedCount', 0] }, '$capacity'],
+            },
+          },
+          [
+            {
+              $set: {
+                occupiedCount: { $add: [{ $ifNull: ['$occupiedCount', 0] }, 1] },
+                status: {
+                  $cond: {
+                    if: { $gte: [{ $add: [{ $ifNull: ['$occupiedCount', 0] }, 1] }, '$capacity'] },
+                    then: 'full',
+                    else: 'available',
+                  },
                 },
               },
             },
-          },
-        ],
-        session ? { session, new: true } : { new: true }
-      );
+          ],
+          session ? { session, new: true } : { new: true }
+        );
 
-      if (!updatedNewRoom) {
-        const existingNewRoom = await withSession(Room.findOne(newRoomQuery));
-        await tx.abort();
-        if (!existingNewRoom) {
+        if (!updatedNewRoom) {
+          const existingNewRoom = await withSession(Room.findOne(newRoomQuery));
+          await tx.abort();
+          if (!existingNewRoom) {
+            return res.status(400).json({
+              success: false,
+              message: `Room ${newRoom} in ${newHostel} does not exist`,
+            });
+          }
           return res.status(400).json({
             success: false,
-            message: `Room ${newRoom} in ${newHostel} does not exist`,
+            message: `Room ${newRoom} in ${newHostel} is already fully occupied (capacity: ${existingNewRoom.capacity})`,
           });
         }
-        return res.status(400).json({
-          success: false,
-          message: `Room ${newRoom} in ${newHostel} is already fully occupied (capacity: ${existingNewRoom.capacity})`,
-        });
       }
     }
-  }
 
     const updateFields = {};
     if (name !== undefined) updateFields.name = String(name).trim();
@@ -798,26 +1289,91 @@ const updateStudent = async (req, res) => {
     if (parentPhone !== undefined) updateFields.parentPhone = parentPhone ? String(parentPhone).trim() : null;
     if (email !== undefined) updateFields.email = email ? String(email).trim().toLowerCase() : null;
     if (roomNo !== undefined) updateFields.roomNo = roomNo ? String(roomNo).trim() : null;
-    if (hostel !== undefined) updateFields.hostel = hostel ? String(hostel).trim() : null;
+    if (floor !== undefined) updateFields.floor = floor ? String(floor).trim() : null;
+    if (hostel !== undefined) updateFields.hostel = newHostel || null;
+    if (targetHostelDoc) updateFields.hostelId = targetHostelDoc._id;
     if (fees !== undefined) updateFields.fees = (fees !== null && fees !== '') ? Number(fees) : 0;
     if (startDate !== undefined) updateFields.startDate = startDate ? new Date(startDate) : null;
     if (validDate !== undefined) updateFields.validDate = validDate ? new Date(validDate) : null;
     if (address !== undefined) updateFields.address = address ? String(address).trim() : null;
     if (dob !== undefined) updateFields.dob = dob ? new Date(dob) : null;
     if (profilePhoto !== undefined) updateFields.profilePhoto = profilePhoto;
+    if (course !== undefined) updateFields.course = course ? String(course).trim() : '';
+    if (yearSemester !== undefined) updateFields.yearSemester = yearSemester ? String(yearSemester).trim() : '';
+    if (courseDetails !== undefined && typeof courseDetails === 'object') {
+      updateFields.courseDetails = courseDetails
+        ? {
+            courseId: courseDetails.courseId ? String(courseDetails.courseId).trim() : '',
+            courseName: courseDetails.courseName ? String(courseDetails.courseName).trim() : '',
+            category: courseDetails.category ? String(courseDetails.category).trim() : '',
+            isOther: Boolean(courseDetails.isOther),
+            customCourseName: courseDetails.customCourseName ? String(courseDetails.customCourseName).trim() : '',
+          }
+        : null;
+      if (course === undefined && (courseDetails?.displayValue || courseDetails?.customCourseName || courseDetails?.courseName)) {
+        updateFields.course = String(
+          courseDetails.displayValue || courseDetails.customCourseName || courseDetails.courseName
+        ).trim();
+      }
+    }
+    if (status !== undefined) {
+      const normalizedStatus = String(status).toUpperCase().trim();
+      updateFields.status = normalizedStatus;
+      updateFields.isActive = normalizedStatus === 'ACTIVE';
+      if (normalizedStatus !== 'ACTIVE' && !student.checkoutDate && normalizedStatus !== 'SUSPENDED') {
+        updateFields.checkoutDate = new Date();
+      }
+    }
 
     if (guardian !== undefined && typeof guardian === 'object' && guardian !== null) {
+      const existingGuardian = student.guardian || {};
+      const nextGuardianPhone =
+        guardian.phone !== undefined
+          ? guardian.phone
+            ? String(guardian.phone).trim()
+            : ''
+          : parentPhone !== undefined
+          ? parentPhone
+            ? String(parentPhone).trim()
+            : ''
+          : existingGuardian.phone || '';
       updateFields.guardian = {
-        name: guardian.name ? String(guardian.name).trim() : (student.guardian?.name || ''),
-        relationship: guardian.relationship ? String(guardian.relationship).trim() : (student.guardian?.relationship || 'Parent'),
-        phone: guardian.phone ? String(guardian.phone).trim() : (student.guardian?.phone || ''),
-        alternatePhone: guardian.alternatePhone !== undefined ? (guardian.alternatePhone ? String(guardian.alternatePhone).trim() : '') : (student.guardian?.alternatePhone || ''),
-        email: guardian.email !== undefined ? (guardian.email ? String(guardian.email).trim().toLowerCase() : '') : (student.guardian?.email || ''),
-        isEmergencyContact: guardian.isEmergencyContact !== undefined ? Boolean(guardian.isEmergencyContact) : (student.guardian?.isEmergencyContact ?? true),
+        name: guardian.name !== undefined ? String(guardian.name || '').trim() : existingGuardian.name || '',
+        relationship:
+          guardian.relationship !== undefined
+            ? String(guardian.relationship || '').trim() || 'Parent'
+            : existingGuardian.relationship || 'Parent',
+        phone: nextGuardianPhone,
+        alternatePhone:
+          guardian.alternatePhone !== undefined
+            ? guardian.alternatePhone
+              ? String(guardian.alternatePhone).trim()
+              : ''
+            : existingGuardian.alternatePhone || '',
+        email:
+          guardian.email !== undefined
+            ? guardian.email
+              ? String(guardian.email).trim().toLowerCase()
+              : ''
+            : existingGuardian.email || '',
+        isEmergencyContact:
+          guardian.isEmergencyContact !== undefined
+            ? Boolean(guardian.isEmergencyContact)
+            : existingGuardian.isEmergencyContact ?? true,
       };
-      if (updateFields.guardian.phone && !updateFields.parentPhone) {
-        updateFields.parentPhone = updateFields.guardian.phone;
+      if (parentPhone === undefined && nextGuardianPhone !== undefined) {
+        updateFields.parentPhone = nextGuardianPhone || null;
       }
+    } else if (parentPhone !== undefined) {
+      const cleanParentPhone = parentPhone ? String(parentPhone).trim() : '';
+      updateFields.guardian = {
+        name: student.guardian?.name || '',
+        relationship: student.guardian?.relationship || 'Parent',
+        phone: cleanParentPhone,
+        alternatePhone: student.guardian?.alternatePhone || '',
+        email: student.guardian?.email || '',
+        isEmergencyContact: student.guardian?.isEmergencyContact ?? true,
+      };
     }
 
     // Check username uniqueness if changing
@@ -835,11 +1391,15 @@ const updateStudent = async (req, res) => {
       }
     }
 
-    // Also update name on User record
+    // Also update linked User record
     if (student.userId) {
       const userUpdates = {};
       if (name !== undefined) userUpdates.name = String(name).trim();
       if (email !== undefined && email) userUpdates.email = String(email).trim().toLowerCase();
+      if (targetHostelDoc) {
+        userUpdates.hostels = [targetHostelDoc.code];
+        userUpdates.activeHostelId = targetHostelDoc._id;
+      }
       if (Object.keys(userUpdates).length > 0) {
         await User.findByIdAndUpdate(student.userId, userUpdates, sessionOpts);
       }
@@ -851,10 +1411,30 @@ const updateStudent = async (req, res) => {
       session ? { new: true, runValidators: true, session } : { new: true, runValidators: true }
     ).lean();
 
+    if (isRoomChanging) {
+      const historyPayload = {
+        organizationId: student.organizationId,
+        hostelId: targetHostelDoc?._id || student.hostelId || null,
+        studentId: student._id,
+        fromHostel: oldHostel,
+        fromRoomNo: oldRoom,
+        toHostel: newHostel,
+        toRoomNo: newRoom,
+        changedBy: req.user?._id || null,
+        changedByName: req.user?.name || req.user?.email || 'Admin',
+        reason: String(roomChangeReason || reason || '').trim().slice(0, 300),
+        changedAt: new Date(),
+      };
+      await StudentRoomHistory.create([historyPayload], sessionOpts);
+    }
+
     await tx.commit();
-    return res.status(200).json({ success: true, data: redactConfidentialStudentFields(updated, req.user) });
+    return res.status(200).json({ success: true, data: enrichRedactedStudentProfile(updated, req.user) });
   } catch (error) {
     await tx.abort();
+    if (error.code === 11000) {
+      return res.status(409).json({ success: false, message: 'Email or username is already in use' });
+    }
     return res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -863,6 +1443,10 @@ const updateStudent = async (req, res) => {
 // @route   DELETE /api/students/:id
 // @access  Admin
 const deleteStudent = async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Invalid student ID format' });
+  }
+
   const tx = await startSafeTransaction();
   const session = tx.session;
   const sessionOpts = session ? { session } : {};
@@ -890,6 +1474,11 @@ const deleteStudent = async (req, res) => {
     if (!student) {
       await tx.abort();
       return res.status(404).json({ success: false, message: 'Student not found in your organization' });
+    }
+
+    if (!isSuperAdmin && !assertHostelAccess(req, student)) {
+      await tx.abort();
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
 
     if (student.roomNo && student.hostel) {
@@ -941,31 +1530,122 @@ const deleteStudent = async (req, res) => {
 // @route   PUT /api/students/profile
 // @access  Student
 const updateOwnProfile = async (req, res) => {
+  if (req.user?.role !== 'student') {
+    return res.status(403).json({
+      success: false,
+      message: 'Only student accounts can update their own student profile.',
+    });
+  }
+
   const tx = await startSafeTransaction();
   const session = tx.session;
   const sessionOpts = session ? { session } : {};
   const withSession = (q) => (session ? q.session(session) : q);
 
   try {
-    const { name, phone, parentPhone, address, dob, profilePhoto, profilePhotoFileId } = req.body;
-    
+    const { name, phone, parentPhone, guardian, address, dob, profilePhoto, profilePhotoFileId } = req.body;
+
     // Find the student record associated with the logged-in user
     const student = await withSession(Student.findOne({ userId: req.user._id }));
-    
+
     if (!student) {
       await tx.abort();
       return res.status(404).json({ success: false, message: 'Student profile not found' });
     }
 
+    // Validate profilePhotoFileId ownership in MediaMetadata when provided/changed
+    if (profilePhotoFileId !== undefined && profilePhotoFileId) {
+      const cleanFileId = String(profilePhotoFileId).trim();
+      if (cleanFileId !== student.profilePhotoFileId) {
+        const mediaDoc = await withSession(
+          MediaMetadata.findOne({
+            organizationId: student.organizationId,
+            fileId: cleanFileId,
+            uploadedBy: req.user._id,
+            status: { $ne: 'DELETED' },
+          })
+            .select('_id fileId url')
+            .lean()
+        );
+        if (!mediaDoc) {
+          await tx.abort();
+          return res.status(403).json({
+            success: false,
+            code: 'MEDIA_ACCESS_DENIED',
+            message: 'Uploaded profile photo reference is missing or not owned by your account.',
+          });
+        }
+      }
+    }
+
+    const updateSet = {};
+    if (name !== undefined && String(name).trim()) updateSet.name = String(name).trim();
+    if (phone !== undefined) updateSet.phone = phone ? String(phone).trim() : null;
+    if (address !== undefined) updateSet.address = address ? String(address).trim() : null;
+    if (dob !== undefined) updateSet.dob = dob ? new Date(dob) : null;
+    if (profilePhoto !== undefined) updateSet.profilePhoto = profilePhoto || null;
+    if (profilePhotoFileId !== undefined) updateSet.profilePhotoFileId = profilePhotoFileId || null;
+
+    // Sync guardian.phone <-> parentPhone
+    if (guardian !== undefined && typeof guardian === 'object' && guardian !== null) {
+      const existingGuardian = student.guardian || {};
+      const nextPhone =
+        guardian.phone !== undefined
+          ? guardian.phone
+            ? String(guardian.phone).trim()
+            : ''
+          : parentPhone !== undefined
+          ? parentPhone
+            ? String(parentPhone).trim()
+            : ''
+          : existingGuardian.phone || '';
+      updateSet.guardian = {
+        name: guardian.name !== undefined ? String(guardian.name || '').trim() : existingGuardian.name || '',
+        relationship:
+          guardian.relationship !== undefined
+            ? String(guardian.relationship || '').trim() || 'Parent'
+            : existingGuardian.relationship || 'Parent',
+        phone: nextPhone,
+        alternatePhone:
+          guardian.alternatePhone !== undefined
+            ? guardian.alternatePhone
+              ? String(guardian.alternatePhone).trim()
+              : ''
+            : existingGuardian.alternatePhone || '',
+        email:
+          guardian.email !== undefined
+            ? guardian.email
+              ? String(guardian.email).trim().toLowerCase()
+              : ''
+            : existingGuardian.email || '',
+        isEmergencyContact:
+          guardian.isEmergencyContact !== undefined
+            ? Boolean(guardian.isEmergencyContact)
+            : existingGuardian.isEmergencyContact ?? true,
+      };
+      updateSet.parentPhone = nextPhone || null;
+    } else if (parentPhone !== undefined) {
+      const cleanParentPhone = parentPhone ? String(parentPhone).trim() : '';
+      updateSet.parentPhone = cleanParentPhone || null;
+      updateSet.guardian = {
+        name: student.guardian?.name || '',
+        relationship: student.guardian?.relationship || 'Parent',
+        phone: cleanParentPhone,
+        alternatePhone: student.guardian?.alternatePhone || '',
+        email: student.guardian?.email || '',
+        isEmergencyContact: student.guardian?.isEmergencyContact ?? true,
+      };
+    }
+
     const updated = await Student.findByIdAndUpdate(
       student._id,
-      { name, phone, parentPhone, address, dob, profilePhoto, profilePhotoFileId },
+      { $set: updateSet },
       session ? { new: true, runValidators: true, session } : { new: true, runValidators: true }
-    );
+    ).lean();
 
     // Also update name on User record
-    if (name) {
-      await User.findByIdAndUpdate(req.user._id, { name }, sessionOpts);
+    if (updateSet.name) {
+      await User.findByIdAndUpdate(req.user._id, { name: updateSet.name }, sessionOpts);
     }
 
     await tx.commit();
@@ -1117,6 +1797,9 @@ const getPendingRegistrations = async (req, res) => {
 const approveRegistration = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Invalid applicant ID format' });
+    }
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
 
@@ -1131,6 +1814,15 @@ const approveRegistration = async (req, res) => {
     if (!user) {
       return res.status(404).json({ success: false, message: 'Resident request not found in your organization' });
     }
+    if (
+      !isSuperAdmin &&
+      !assertHostelAccess(req, {
+        hostel: user.registrationDetails?.hostel || user.hostels?.[0],
+        hostelId: user.activeHostelId,
+      })
+    ) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
     user.registrationStatus = 'approved';
     if (!user.registrationDetails) user.registrationDetails = {};
     user.registrationDetails.approvedAt = new Date();
@@ -1142,7 +1834,7 @@ const approveRegistration = async (req, res) => {
       userId: user._id,
       organizationId: user.activeOrganizationId || orgId,
       title: 'Hostel Registration Approved!',
-      message: `Your registration request for ${user.registrationDetails?.hostel || 'Q2'} has been approved. Please log in with Google to choose your username and password.`,
+      message: `Your registration request for ${user.registrationDetails?.hostel || 'your hostel'} has been approved. Please log in with Google to choose your username and password.`,
       type: 'success',
     });
 
@@ -1161,6 +1853,9 @@ const approveRegistration = async (req, res) => {
 const rejectRegistration = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Invalid applicant ID format' });
+    }
     const { reason = 'Registration declined by administrator.' } = req.body;
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
@@ -1175,6 +1870,15 @@ const rejectRegistration = async (req, res) => {
     const user = await User.findOne(userQuery);
     if (!user) {
       return res.status(404).json({ success: false, message: 'Resident request not found in your organization' });
+    }
+    if (
+      !isSuperAdmin &&
+      !assertHostelAccess(req, {
+        hostel: user.registrationDetails?.hostel || user.hostels?.[0],
+        hostelId: user.activeHostelId,
+      })
+    ) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
     user.registrationStatus = 'rejected';
     if (!user.registrationDetails) user.registrationDetails = {};
@@ -1198,6 +1902,9 @@ const approveAndRegisterStudent = async (req, res) => {
 
   try {
     const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Invalid applicant ID format' });
+    }
     let {
       name,
       username,
@@ -1228,6 +1935,15 @@ const approveAndRegisterStudent = async (req, res) => {
     if (!preUser) {
       return res.status(404).json({ success: false, message: 'Applicant user not found in your organization' });
     }
+    if (
+      !isSuperAdmin &&
+      !assertHostelAccess(req, {
+        hostel: preUser.registrationDetails?.hostel || preUser.hostels?.[0],
+        hostelId: preUser.activeHostelId,
+      })
+    ) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
 
     const finalEmail = (email || preUser.email || '').toLowerCase().trim();
     const finalUsername = (username || finalEmail).toLowerCase().trim();
@@ -1236,9 +1952,15 @@ const approveAndRegisterStudent = async (req, res) => {
     const finalPhone = phone || preUser.registrationDetails?.phone || '';
     const finalName = name || preUser.name || 'Resident';
 
+    if (!isSuperAdmin && finalHostel && !assertHostelAccess(req, finalHostel)) {
+      return res.status(403).json({ success: false, message: 'Access denied for target hostel branch' });
+    }
+
     const targetOrgId = orgId || req.tenant?.organizationId || req.user?.activeOrganizationId;
-    const Hostel = require('../models/Hostel');
     const hostelDoc = await Hostel.findOne({ organizationId: targetOrgId, code: finalHostel }).lean();
+    if (!isSuperAdmin && hostelDoc && !assertHostelAccess(req, hostelDoc)) {
+      return res.status(403).json({ success: false, message: 'Access denied for target hostel branch' });
+    }
 
     const [dynamicCustom, passwordHash] = await Promise.all([
       resolveAndValidateStudentCustomSubmission({
@@ -1652,6 +2374,9 @@ const approveAndRegisterStudent = async (req, res) => {
 const resendStudentInvitation = async (req, res) => {
   try {
     const studentId = req.params.id;
+    if (!mongoose.Types.ObjectId.isValid(studentId)) {
+      return res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Invalid student ID format' });
+    }
     const orgId = req.organizationId || req.tenant?.organizationId || req.user.activeOrganizationId;
     const isSuperAdmin = req.user.role === 'super_admin' || req.user.isSuperAdmin || req.tenant?.isSuperAdmin;
 
@@ -1755,9 +2480,12 @@ const forceResendUnconfirmedStudents = async (req, res) => {
       studentFilter.organizationId = orgId;
     }
     const students = await Student.find(studentFilter)
-      .select('_id userId name email username studentCode hostel')
+      .select('_id userId name email username studentCode hostel hostelId')
       .lean();
-    const studentByUserId = new Map(students.map((s) => [String(s.userId), s]));
+    const authorizedStudents = isSuperAdmin
+      ? students
+      : students.filter((s) => assertHostelAccess(req, s));
+    const studentByUserId = new Map(authorizedStudents.map((s) => [String(s.userId), s]));
 
     const userOps = [];
     const studentOps = [];
@@ -2187,6 +2915,9 @@ const submitOwnProfileCompletion = async (req, res) => {
 module.exports = {
   getAllStudents,
   getStudent,
+  getStudentDetail,
+  getStudentPolicyAcceptances,
+  getStudentActivity,
   createStudent,
   updateStudent,
   deleteStudent,

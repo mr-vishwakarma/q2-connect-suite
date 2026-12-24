@@ -868,10 +868,11 @@ async function markSubmittedCustomFieldsUsed(organizationId, submittedFieldIds =
 }
 
 /**
- * Redacts confidential custom responses unless caller is primary admin, super admin, admin, or the owning student.
+ * Redacts confidential custom responses in BOTH Stage 1 (customFields) and Stage 2 (profileCustomFields)
+ * unless caller is primary admin, super admin, admin, or the owning student.
  */
 function redactConfidentialStudentFields(student, reqUser) {
-  if (!student || !student.customFields) return student;
+  if (!student || (!student.customFields && !student.profileCustomFields)) return student;
   const isPrivileged =
     reqUser?.isSuperAdmin ||
     reqUser?.role === 'super_admin' ||
@@ -883,16 +884,27 @@ function redactConfidentialStudentFields(student, reqUser) {
 
   const confidentialIds = new Set(
     (student.customFieldSnapshots || [])
-      .filter((s) => s.sensitivityLevel === 'confidential')
+      .filter((s) => s && s.sensitivityLevel === 'confidential')
       .map((s) => s.fieldId)
   );
   if (confidentialIds.size === 0) return student;
 
-  const filteredCustom = {};
-  for (const [k, v] of Object.entries(student.customFields || {})) {
-    filteredCustom[k] = confidentialIds.has(k) ? '[Restricted Confidential Field]' : v;
+  const next = { ...student };
+  if (student.customFields && typeof student.customFields === 'object') {
+    const filteredCustom = {};
+    for (const [k, v] of Object.entries(student.customFields)) {
+      filteredCustom[k] = confidentialIds.has(k) ? '[Restricted Confidential Field]' : v;
+    }
+    next.customFields = filteredCustom;
   }
-  return { ...student, customFields: filteredCustom };
+  if (student.profileCustomFields && typeof student.profileCustomFields === 'object') {
+    const filteredProfileCustom = {};
+    for (const [k, v] of Object.entries(student.profileCustomFields)) {
+      filteredProfileCustom[k] = confidentialIds.has(k) ? '[Restricted Confidential Field]' : v;
+    }
+    next.profileCustomFields = filteredProfileCustom;
+  }
+  return next;
 }
 
 module.exports = {

@@ -1,13 +1,30 @@
 const mongoose = require('mongoose');
 const Complaint = require('../models/Complaint');
 const Student = require('../models/Student');
+const { assertHostelAccess, getScopedHostelFilter } = require('../utils/assertHostelAccess');
+
+function applyScopedHostelQuery(query, req) {
+  const scope = getScopedHostelFilter(req);
+  if (!scope) return;
+  const conds = [];
+  if (scope.codes.length > 0) conds.push({ hostel: { $in: scope.codes } });
+  if (scope.objectIds.length > 0) conds.push({ hostelId: { $in: scope.objectIds } });
+  if (conds.length === 1) {
+    Object.assign(query, conds[0]);
+  } else if (conds.length > 1) {
+    query.$and = query.$and || [];
+    query.$and.push({ $or: conds });
+  } else {
+    query._id = { $in: [] };
+  }
+}
 
 const STUDENT_LIST_PROJECTION = '_id title description status adminReply hostel hostelId createdAt updatedAt';
 const ADMIN_LIST_PROJECTION = '_id userId studentId organizationId hostelId hostel title description status adminReply createdAt updatedAt';
 
 const getComplaints = async (req, res) => {
   try {
-    const { hostel, status, search, from, to, page = 1, limit = 15 } = req.query;
+    const { hostel, status, studentId, search, from, to, page = 1, limit = 15 } = req.query;
     const query = {};
 
     const orgId = req.organizationId || req.tenant?.organizationId;
@@ -23,10 +40,32 @@ const getComplaints = async (req, res) => {
     if (isStudent) {
       query.userId = req.user._id;
     } else {
+      if (studentId) {
+        if (!mongoose.Types.ObjectId.isValid(studentId)) {
+          return res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Invalid studentId format' });
+        }
+        const targetStudent = await Student.findOne({
+          _id: studentId,
+          ...(!isSuperAdmin ? { organizationId: orgId || new mongoose.Types.ObjectId() } : (orgId ? { organizationId: orgId } : {})),
+        })
+          .select('_id userId hostel hostelId')
+          .lean();
+        if (!targetStudent) {
+          return res.status(404).json({ success: false, message: 'Student not found in your organization' });
+        }
+        if (!isSuperAdmin && !assertHostelAccess(req, targetStudent)) {
+          return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+        }
+        query.$and = query.$and || [];
+        query.$and.push({ $or: [{ studentId: targetStudent._id }, { userId: targetStudent.userId }] });
+      }
       if (hostel && hostel !== 'All') {
+        if (!isSuperAdmin && !assertHostelAccess(req, hostel)) {
+          return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+        }
         query.hostel = hostel;
-      } else if (req.tenant?.hostelAccess && !req.tenant.hostelAccess.includes('all') && !isSuperAdmin) {
-        query.hostel = { $in: req.tenant.hostelAccess };
+      } else if (!isSuperAdmin) {
+        applyScopedHostelQuery(query, req);
       }
     }
 
@@ -134,11 +173,14 @@ const updateComplaint = async (req, res) => {
     const complaintQuery = { _id: req.params.id };
     if (!isSuperAdmin) {
       complaintQuery.organizationId = orgId || new mongoose.Types.ObjectId();
-      if (req.tenant?.hostelAccess && !req.tenant.hostelAccess.includes('all')) {
-        complaintQuery.hostel = { $in: req.tenant.hostelAccess };
-      }
     } else if (orgId) {
       complaintQuery.organizationId = orgId;
+    }
+
+    const existingComplaint = await Complaint.findOne(complaintQuery).lean();
+    if (!existingComplaint) return res.status(404).json({ success: false, message: 'Complaint not found' });
+    if (!isSuperAdmin && !assertHostelAccess(req, existingComplaint)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
 
     const complaint = await Complaint.findOneAndUpdate(

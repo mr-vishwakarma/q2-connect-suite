@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const Room = require('../models/Room');
 const Hostel = require('../models/Hostel');
 const { escapeRegex } = require('../utils/escapeRegex');
+const { assertHostelAccess } = require('../utils/assertHostelAccess');
 
 const getAllRooms = async (req, res) => {
   try {
@@ -69,6 +70,9 @@ const getAllRooms = async (req, res) => {
 
 const getRoomById = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Invalid room ID format' });
+    }
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
     const query = { _id: req.params.id };
@@ -81,6 +85,9 @@ const getRoomById = async (req, res) => {
 
     const room = await Room.findOne(query).lean();
     if (!room) return res.status(404).json({ success: false, message: 'Room not found' });
+    if (!isSuperAdmin && !assertHostelAccess(req, room)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
     return res.status(200).json({ success: true, data: room });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
