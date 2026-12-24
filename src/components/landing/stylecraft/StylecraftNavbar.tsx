@@ -21,9 +21,9 @@ export function StylecraftNavbar({ onConnect }: StylecraftNavbarProps) {
   };
 
   const navLinks = [
-    { label: 'Platform', href: '#platform' },
-    { label: 'Features', href: '#features' },
-    { label: 'About', href: '#about' },
+    { label: 'Platform', href: '#platform', isRoute: false },
+    { label: 'Features', href: '/hostel-management-system', isRoute: true },
+    { label: 'About', href: '/about', isRoute: true },
   ];
 
   const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
@@ -115,16 +115,26 @@ export function StylecraftNavbar({ onConnect }: StylecraftNavbarProps) {
             style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}
             aria-label="Main Navigation"
           >
-            {navLinks.map((item) => (
-              <a
-                key={item.label}
-                href={item.href}
-                onClick={(e) => handleAnchorClick(e, item.href)}
-                className="text-white/85 hover:text-white text-[11px] xs:text-[12px] sm:text-xs lg:text-sm font-semibold tracking-normal sm:tracking-wide transition-colors duration-200 py-0.5 sm:py-1 px-2 xs:px-2.5 sm:px-2 md:px-2.5 lg:px-5 text-center whitespace-nowrap hover:drop-shadow-[0_2px_8px_rgba(255,255,255,0.35)]"
-              >
-                {item.label}
-              </a>
-            ))}
+            {navLinks.map((item) =>
+              item.isRoute ? (
+                <Link
+                  key={item.label}
+                  to={item.href}
+                  className="text-white/85 hover:text-white text-[11px] xs:text-[12px] sm:text-xs lg:text-sm font-semibold tracking-normal sm:tracking-wide transition-colors duration-200 py-0.5 sm:py-1 px-2 xs:px-2.5 sm:px-2 md:px-2.5 lg:px-5 text-center whitespace-nowrap hover:drop-shadow-[0_2px_8px_rgba(255,255,255,0.35)]"
+                >
+                  {item.label}
+                </Link>
+              ) : (
+                <a
+                  key={item.label}
+                  href={item.href}
+                  onClick={(e) => handleAnchorClick(e, item.href)}
+                  className="text-white/85 hover:text-white text-[11px] xs:text-[12px] sm:text-xs lg:text-sm font-semibold tracking-normal sm:tracking-wide transition-colors duration-200 py-0.5 sm:py-1 px-2 xs:px-2.5 sm:px-2 md:px-2.5 lg:px-5 text-center whitespace-nowrap hover:drop-shadow-[0_2px_8px_rgba(255,255,255,0.35)]"
+                >
+                  {item.label}
+                </a>
+              )
+            )}
           </nav>
         </div>
 

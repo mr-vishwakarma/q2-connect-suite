@@ -11,23 +11,11 @@ const DashboardShowcaseSection = lazy(() =>
 const FeaturePillarsSection = lazy(() =>
   import('./FeaturePillarsSection').then((m) => ({ default: m.FeaturePillarsSection }))
 );
-const FeaturesCarouselSection = lazy(() =>
-  import('./FeaturesCarouselSection').then((m) => ({ default: m.FeaturesCarouselSection }))
-);
 const SecurityObsessedSection = lazy(() =>
   import('./SecurityObsessedSection').then((m) => ({ default: m.SecurityObsessedSection }))
 );
 const MobileAppShowcaseSection = lazy(() =>
   import('./MobileAppShowcaseSection').then((m) => ({ default: m.MobileAppShowcaseSection }))
-);
-const HowItWorksSection = lazy(() =>
-  import('./HowItWorksSection').then((m) => ({ default: m.HowItWorksSection }))
-);
-const AboutSection = lazy(() =>
-  import('./AboutSection').then((m) => ({ default: m.AboutSection }))
-);
-const AllIndiaDirectorySeoSection = lazy(() =>
-  import('./AllIndiaDirectorySeoSection').then((m) => ({ default: m.AllIndiaDirectorySeoSection }))
 );
 const ConnectCtaSection = lazy(() =>
   import('./ConnectCtaSection').then((m) => ({ default: m.ConnectCtaSection }))
@@ -76,29 +64,17 @@ export function StylecraftLandingPage({ heroImageSrc }: StylecraftLandingPagePro
           {/* Stage 3: Colorful Feature Pillars (#platform) */}
           <FeaturePillarsSection />
 
-          {/* Stage 4: Interactive Features Carousel (#features) */}
-          <FeaturesCarouselSection />
-
-          {/* Stage 5: Security Obsessed & Architecture Assurances (#security) */}
+          {/* Stage 4: Security Obsessed & Architecture Assurances (#security) */}
           <SecurityObsessedSection />
 
-          {/* Stage 6: Mobile Operations Portal Showcase (#mobile-portal) */}
+          {/* Stage 5: Mobile Operations Portal Showcase (#mobile-portal) */}
           <MobileAppShowcaseSection />
 
-          {/* Stage 6: How Hosteliq Works */}
-          <HowItWorksSection />
-
-          {/* Stage 7: About Hosteliq (#about) */}
-          <AboutSection />
-
-          {/* Stage 7B: All-India Verified Hostels Directory & City Coverage */}
-          <AllIndiaDirectorySeoSection />
-
-          {/* Stage 8: Connect With Us CTA */}
+          {/* Stage 6: Connect With Us CTA */}
           <ConnectCtaSection />
         </main>
 
-        {/* Stage 9: Footer */}
+        {/* Stage 7: Footer */}
         <LandingFooter />
       </Suspense>
     </div>

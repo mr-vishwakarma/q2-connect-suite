@@ -8,9 +8,9 @@ const NAV_LINKS = [
   { name: 'Home', href: '/#hero' },
   { name: 'Platform', href: '/#experiences' },
   { name: 'Hostel Matrix', href: '/#operations' },
-  { name: 'Features', href: '/#features' },
+  { name: 'Features', href: '/hostel-management-system' },
   { name: 'Security', href: '/#security' },
-  { name: 'About Us', href: '/#about' },
+  { name: 'About Us', href: '/about' },
 ];
 
 export function SaaSHeader() {

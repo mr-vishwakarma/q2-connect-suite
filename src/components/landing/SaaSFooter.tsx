@@ -43,7 +43,7 @@ export function SaaSFooter() {
               <li><a href="#experiences" className="hover:text-primary transition-colors">Hostel Operations</a></li>
               <li><a href="#experiences" className="hover:text-primary transition-colors">Student Resident Portal</a></li>
               <li><a href="#operations" className="hover:text-primary transition-colors">Student Fee Matrix</a></li>
-              <li><a href="#features" className="hover:text-primary transition-colors">Feature Catalog</a></li>
+              <li><Link to="/hostel-management-system" className="hover:text-primary transition-colors">Feature Catalog</Link></li>
             </ul>
           </div>
 

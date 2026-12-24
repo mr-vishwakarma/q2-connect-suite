@@ -62,15 +62,6 @@ export function LandingFooter() {
                 </Link>
               </li>
               <li>
-                <Link
-                  to="/#features"
-                  onClick={(e) => handleSectionScroll(e, 'features')}
-                  className="hover:text-slate-950 transition-colors"
-                >
-                  Features
-                </Link>
-              </li>
-              <li>
                 <Link to="/hostel-management-system" className="hover:text-slate-950 transition-colors">
                   Hostel Management System
                 </Link>
@@ -89,15 +80,6 @@ export function LandingFooter() {
               Company
             </h3>
             <ul className="space-y-2 text-xs">
-              <li>
-                <Link
-                  to="/#about"
-                  onClick={(e) => handleSectionScroll(e, 'about')}
-                  className="hover:text-slate-950 transition-colors"
-                >
-                  About
-                </Link>
-              </li>
               <li>
                 <Link to="/about" className="hover:text-slate-950 transition-colors">
                   About Hosteliq

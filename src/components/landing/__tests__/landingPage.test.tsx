@@ -1,17 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { StylecraftLandingPage } from '@/components/landing/stylecraft/StylecraftLandingPage';
-
-vi.mock('@/services/api/publicDirectory.service', () => ({
-  publicDirectoryService: {
-    listHostels: vi.fn().mockResolvedValue({
-      hostels: [],
-      pagination: { page: 1, limit: 6, total: 0, totalPages: 1 },
-      facets: { cities: [], states: [] },
-    }),
-  },
-}));
 
 function renderLandingPage() {
   return render(
@@ -22,10 +12,6 @@ function renderLandingPage() {
 }
 
 describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
   it('preserves existing hero headline, navigation links, and Connect CTA', async () => {
     renderLandingPage();
 
@@ -38,8 +24,8 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     const aboutLink = screen.getByRole('link', { name: 'About' });
 
     expect(platformLink).toHaveAttribute('href', '#platform');
-    expect(featuresLink).toHaveAttribute('href', '#features');
-    expect(aboutLink).toHaveAttribute('href', '#about');
+    expect(featuresLink).toHaveAttribute('href', '/hostel-management-system');
+    expect(aboutLink).toHaveAttribute('href', '/about');
     expect(screen.getAllByRole('button', { name: /Login/i }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByRole('button', { name: /Connect With Us/i }).length).toBeGreaterThanOrEqual(1);
   });
@@ -65,6 +51,19 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     expect(
       await screen.findByRole('heading', { name: /Hostel operations at your fingertips/i }, { timeout: 4000 })
     ).toBeInTheDocument();
+
+    expect(
+      screen.queryByRole('heading', { name: /Powerful Tools for Everyday Hostel Life/i })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: /Simple to Start\. Easier to Manage/i })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: /Making Hostel Management Simpler/i })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: /Top Verified Hostels Across India on Hosteliq/i })
+    ).not.toBeInTheDocument();
   });
 
   it('provides valid Hosteliq routes on all four colorful feature card CTAs', async () => {
