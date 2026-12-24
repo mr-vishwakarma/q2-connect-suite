@@ -10,9 +10,12 @@ import { getErrorMessage } from '@/utils/errorHandling';
  * Seamlessly handles redirects to /auth/google/callback:
  * - If oauth_code is present, redeems via POST /api/auth/oauth/exchange and strips query params
  * - If code is present, forwards to backend OAuth callback exchange
- * - If legacy tokens are present, stores securely in memory and strips URL params
  * - If error is present, surfaces message on /login
+ * - Legacy URL query tokens are intentionally rejected for security
  */
+const isSafeReturnTo = (target: string | null | undefined): target is string =>
+  Boolean(target && target.startsWith('/') && !target.startsWith('//') && !target.startsWith('/\\'));
+
 export const OAuthCallback: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -20,7 +23,15 @@ export const OAuthCallback: React.FC = () => {
     | (AuthContextType & {
         exchangeOAuthCode?: (
           code: string
-        ) => Promise<{ error: Error | null; user?: User; policyStatus?: PolicyStatusSummary | null }>;
+        ) => Promise<{
+          error: Error | null;
+          user?: User;
+          policyStatus?: PolicyStatusSummary | null;
+          requiresMfa?: boolean;
+          mfaRequired?: boolean;
+          mfaToken?: string;
+          destinationMasked?: string;
+        }>;
       })
     | undefined;
   const handledRef = useRef(false);
@@ -31,12 +42,10 @@ export const OAuthCallback: React.FC = () => {
     const oauthCode = searchParams.get('oauth_code');
     const code = searchParams.get('code');
     const error = searchParams.get('error');
-    const token = searchParams.get('accessToken') || searchParams.get('token');
-    const refreshToken = searchParams.get('refreshToken');
     const returnTo = searchParams.get('returnTo');
 
     const navigatePostLogin = (loggedUser?: User | null, policyStatus?: PolicyStatusSummary | null) => {
-      if (returnTo && returnTo.startsWith('/') && !returnTo.startsWith('//')) {
+      if (isSafeReturnTo(returnTo)) {
         navigate(returnTo, { replace: true });
         return;
       }
@@ -68,10 +77,40 @@ export const OAuthCallback: React.FC = () => {
         try {
           if (auth?.exchangeOAuthCode) {
             const result = await auth.exchangeOAuthCode(oauthCode);
-            if (result.error) throw result.error;
+            if (result.error) {
+              const authErr = result.error as {
+                code?: string;
+                requiresMfa?: boolean;
+                mfaToken?: string;
+                destinationMasked?: string;
+              };
+              if (authErr.code === 'MFA_REQUIRED' || authErr.requiresMfa || result.requiresMfa || result.mfaRequired) {
+                navigate('/login', {
+                  replace: true,
+                  state: {
+                    mfaRequired: true,
+                    mfaToken: authErr.mfaToken || result.mfaToken,
+                    destinationMasked: authErr.destinationMasked || result.destinationMasked,
+                  },
+                });
+                return;
+              }
+              throw result.error;
+            }
             navigatePostLogin(result.user, result.policyStatus);
           } else {
             const res = await api.post('/auth/oauth/exchange', { code: oauthCode });
+            if (res.data?.mfaRequired || res.data?.requiresMfa) {
+              navigate('/login', {
+                replace: true,
+                state: {
+                  mfaRequired: true,
+                  mfaToken: res.data.mfaToken,
+                  destinationMasked: res.data.emailMasked || res.data.destinationMasked,
+                },
+              });
+              return;
+            }
             if (!res.data?.success || !res.data?.accessToken) {
               throw new Error(res.data?.message || 'OAuth exchange failed');
             }
@@ -86,17 +125,6 @@ export const OAuthCallback: React.FC = () => {
       };
 
       void redeem();
-      return;
-    }
-
-    if (token) {
-      handledRef.current = true;
-      window.history.replaceState({}, document.title, window.location.pathname);
-      setAuthTokens(token, refreshToken || null);
-      void (async () => {
-        await auth?.refreshProfile?.();
-        navigatePostLogin(auth?.user, auth?.policyStatus);
-      })();
       return;
     }
 

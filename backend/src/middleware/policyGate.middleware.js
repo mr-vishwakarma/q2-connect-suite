@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Student = require('../models/Student');
 const { getStudentPolicyStatus } = require('../services/hostelPolicy.service');
+const { getJwtSecret } = require('../services/session.service');
 
 /**
  * Routes that students are permitted to access even when policy acceptance is pending.
@@ -45,7 +46,7 @@ const verifyPolicyGate = async (req, res, next) => {
       const token = req.headers.authorization.split(' ')[1];
       if (token) {
         try {
-          const decoded = jwt.verify(token, process.env.JWT_SECRET);
+          const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
           user = await User.findById(decoded.id).select('-password -refreshTokens').lean();
           if (user) {
             req.user = user;

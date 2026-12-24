@@ -9,6 +9,7 @@ const {
   adminLogin,
   superAdminLogin,
   verifyMfa,
+  resendOtp,
   exitImpersonation,
   registerAdmin,
   refreshToken,
@@ -26,6 +27,7 @@ const {
   initiateGoogleOAuth,
   handleGoogleOAuthCallback,
   exchangeOAuthCode,
+  exchangeSetupCode,
   registerStudent,
   completeGoogleSetup,
   requestGoogleRegistration,
@@ -68,13 +70,14 @@ router.post('/admin/login', authLimiter, adminLogin);
 router.post('/super-admin/login', superAdminLimiter, superAdminLogin);
 router.post('/verify-mfa', superAdminLimiter, verifyMfa);
 router.post('/verify-otp', superAdminLimiter, verifyMfa);
+router.post('/resend-otp', superAdminLimiter, resendOtp);
 router.post('/impersonation/exit', protect, exitImpersonation);
 
 // Google OAuth2 (Redirect code grant flow + one-time code exchange)
 router.get('/google', authLimiter, initiateGoogleOAuth);
 router.get('/google/callback', authLimiter, handleGoogleOAuthCallback);
-router.get('/auth/google/callback', authLimiter, handleGoogleOAuthCallback);
 router.post('/oauth/exchange', authLimiter, exchangeOAuthCode);
+router.post('/oauth/setup-exchange', authLimiter, exchangeSetupCode);
 
 // Google OAuth2 (GIS ID Token verification)
 router.post('/google', authLimiter, googleLogin);
@@ -87,7 +90,7 @@ router.post('/logout', sessionControlLimiter, logout);
 router.get('/me', protect, getMe);
 router.get('/sessions', protect, getActiveSessions);
 router.delete('/sessions/:sessionId', protect, revokeActiveSession);
-router.get('/admin-exists', checkAdminExists);
+router.get('/admin-exists', authLimiter, checkAdminExists);
 
 // Password Reset (dedicated rate limiter)
 router.get('/password/verify', passwordResetLimiter, verifyPasswordToken);

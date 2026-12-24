@@ -47,9 +47,8 @@ const isRoleAllowedForPortal = (user, portal) => {
 
   const userRole = String(user.role || '').toLowerCase();
   const isSuperAdminUser = Boolean(
-    user.isSuperAdmin === true || 
-    userRole === 'super_admin' || 
-    user.email === 'superadmin@q2connect.com'
+    user.isSuperAdmin === true ||
+    userRole === 'super_admin'
   );
 
   switch (normalizedPortal) {
