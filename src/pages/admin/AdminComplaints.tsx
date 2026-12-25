@@ -10,7 +10,14 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'react-toastify';
 import { motion } from 'framer-motion';
-import { MessageSquare, CheckCircle, Clock, XCircle, AlertCircle, RefreshCw } from 'lucide-react';
+import { MessageSquare, CheckCircle, Clock, XCircle, AlertCircle, RefreshCw, Eye, Video, Trash2, Loader2 } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { formatBytes } from '@/utils/mediaCompression';
 import {
   Pagination,
   PaginationContent,
@@ -19,12 +26,23 @@ import {
   PaginationPrevious,
 } from '@/components/ui/pagination';
 
+interface ComplaintAttachmentMeta {
+  mediaId: string;
+  fileName: string;
+  mimeType: string;
+  fileType: 'image' | 'video';
+  size: number;
+}
+
 interface Complaint {
   id: string;
   title: string;
   description: string;
   status: string;
   createdAt: string;
+  attachments?: ComplaintAttachmentMeta[];
+  mediaCleanedAt?: string | null;
+  mediaPurgedCount?: number;
   userId: { name?: string; username?: string } | string;
   studentId: { name?: string; roomNo?: string } | string | null;
 }
@@ -35,6 +53,9 @@ interface ComplaintApiRecord {
   description: string;
   status?: string;
   createdAt: string;
+  attachments?: ComplaintAttachmentMeta[];
+  mediaCleanedAt?: string | null;
+  mediaPurgedCount?: number;
   userId: Complaint['userId'];
   studentId: Complaint['studentId'];
 }
@@ -50,6 +71,8 @@ export default function AdminComplaints() {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalComplaints, setTotalComplaints] = useState(0);
+  const [previewMedia, setPreviewMedia] = useState<{ url: string; fileName: string; fileType: 'image' | 'video' } | null>(null);
+  const [loadingAttachmentId, setLoadingAttachmentId] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -87,6 +110,9 @@ export default function AdminComplaints() {
           description: c.description,
           status: c.status || 'pending',
           createdAt: c.createdAt,
+          attachments: c.attachments || [],
+          mediaCleanedAt: c.mediaCleanedAt || null,
+          mediaPurgedCount: c.mediaPurgedCount || 0,
           userId: c.userId,
           studentId: c.studentId,
         }));
@@ -117,12 +143,37 @@ export default function AdminComplaints() {
 
   const updateStatus = async (id: string, status: string) => {
     try {
-      await api.put(`/complaints/${id}`, { status });
-      toast.success(`Complaint marked as ${status}`);
+      const res = await api.put(`/complaints/${id}`, { status });
+      const purged = res.data?.mediaPurgedCount || 0;
+      if (status === 'resolved' && purged > 0) {
+        toast.success(`Complaint resolved — ${purged} media file(s) automatically deleted.`);
+      } else {
+        toast.success(`Complaint marked as ${status}`);
+      }
       fetchComplaints();
     } catch (error) {
       console.error('Error updating complaint:', error);
       toast.error('Failed to update complaint');
+    }
+  };
+
+  const handleOpenAttachment = async (complaintId: string, att: ComplaintAttachmentMeta) => {
+    setLoadingAttachmentId(att.mediaId);
+    try {
+      const res = await api.get(`/complaints/${complaintId}/attachments/${att.mediaId}`);
+      if (res.data?.success && res.data?.data?.url) {
+        setPreviewMedia({
+          url: res.data.data.url,
+          fileName: att.fileName,
+          fileType: att.fileType,
+        });
+      } else {
+        toast.error('Unable to open attachment right now.');
+      }
+    } catch {
+      toast.error('Attachment unavailable or already deleted.');
+    } finally {
+      setLoadingAttachmentId(null);
     }
   };
 
@@ -207,6 +258,37 @@ export default function AdminComplaints() {
                 </CardHeader>
                 <CardContent>
                   <p className="text-muted-foreground mb-4">{complaint.description}</p>
+                  {Array.isArray(complaint.attachments) && complaint.attachments.length > 0 && (
+                    <div className="flex flex-wrap gap-2 mb-4">
+                      {complaint.attachments.map((att) => (
+                        <Button
+                          key={att.mediaId}
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={loadingAttachmentId === att.mediaId}
+                          onClick={() => handleOpenAttachment(complaint.id, att)}
+                          className="h-7 px-2.5 text-[11px] gap-1.5"
+                        >
+                          {loadingAttachmentId === att.mediaId ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : att.fileType === 'video' ? (
+                            <Video className="w-3 h-3 text-primary" />
+                          ) : (
+                            <Eye className="w-3 h-3 text-primary" />
+                          )}
+                          <span className="max-w-[160px] truncate">{att.fileName}</span>
+                          <span className="text-muted-foreground">({formatBytes(att.size)})</span>
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                  {complaint.mediaCleanedAt && (!complaint.attachments || complaint.attachments.length === 0) && (
+                    <p className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground mb-3">
+                      <Trash2 className="w-3 h-3" />
+                      {complaint.mediaPurgedCount || 0} media file(s) auto-deleted on resolution
+                    </p>
+                  )}
                   {complaint.status !== 'resolved' && complaint.status !== 'rejected' && (
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -277,6 +359,28 @@ export default function AdminComplaints() {
           </Pagination>
         </div>
       )}
+
+      <Dialog open={previewMedia !== null} onOpenChange={(open) => { if (!open) setPreviewMedia(null); }}>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-2xl max-h-[90dvh] overflow-y-auto bg-card border-border">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-semibold truncate">{previewMedia?.fileName}</DialogTitle>
+          </DialogHeader>
+          {previewMedia?.fileType === 'video' ? (
+            <video
+              src={previewMedia.url}
+              controls
+              playsInline
+              className="w-full max-h-[65dvh] rounded-lg bg-black"
+            />
+          ) : previewMedia ? (
+            <img
+              src={previewMedia.url}
+              alt={previewMedia.fileName}
+              className="w-full max-h-[65dvh] object-contain rounded-lg bg-black/20"
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

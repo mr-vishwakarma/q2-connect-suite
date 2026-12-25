@@ -71,12 +71,7 @@ export function StylecraftHero({ imageSrc, onConnect }: StylecraftHeroProps) {
             </Badge>
           </div>
 
-          {/* Static Main Heading (never shifts height as taglines type/erase below) */}
-          <h1 className="text-[38px] xs:text-[46px] sm:text-6xl md:text-7xl lg:text-[76px] font-extrabold text-white tracking-tight leading-[1.02] drop-shadow-[0_3px_12px_rgba(0,0,0,0.8)] filter drop-shadow-[0_8px_32px_rgba(0,0,0,0.5)] font-sans">
-            Hosteliq
-          </h1>
-
-          {/* Rotating Typed Taglines (fixed height prevents layout jump) */}
+          {/* 3 Colored Rotating Typed Taglines (fixed height prevents layout jump) */}
           <TypewriterTagline holdDurationMs={1800} />
 
           {/* Supporting Description */}

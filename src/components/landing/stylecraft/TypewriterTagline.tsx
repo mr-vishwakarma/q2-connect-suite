@@ -1,15 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { cn } from '@/lib/utils';
-
-export const HERO_TAGLINES = [
-  'Your Hostel. Under Control.',
-  'Every Room. Every Student. One Platform.',
-  'Less Paperwork. Smarter Hostel Management.',
-] as const;
+import { HERO_TAGLINES, type HeroTaglineItem } from './heroTaglines';
 
 export interface TypewriterTaglineProps {
-  taglines?: readonly string[];
+  taglines?: readonly HeroTaglineItem[];
   typingSpeedMs?: number;
   erasingSpeedMs?: number;
   holdDurationMs?: number;
@@ -20,9 +15,9 @@ export interface TypewriterTaglineProps {
 type Phase = 'typing' | 'holding' | 'erasing' | 'pausing';
 
 /**
- * Fixed-height typing animation for Hosteliq hero taglines.
- * - Types each tagline, holds for 1.8s (1800ms), erases smoothly, and moves to the next.
- * - Reserves vertical height so surrounding layout never jumps (zero CLS).
+ * Fixed-height typing <h1> for Hosteliq hero taglines.
+ * - Types each tagline in its distinct color (green, purple, yellow), holds 1.8s, erases smoothly, and cycles.
+ * - Fixed vertical reserve prevents layout shift (zero CLS) as text changes.
  * - Respects prefers-reduced-motion by rendering the first tagline statically.
  */
 export function TypewriterTagline({
@@ -39,7 +34,8 @@ export function TypewriterTagline({
   const [phase, setPhase] = useState<Phase>('typing');
 
   const safeTaglines = taglines.length > 0 ? taglines : HERO_TAGLINES;
-  const activeText = safeTaglines[taglineIndex % safeTaglines.length];
+  const activeItem = safeTaglines[taglineIndex % safeTaglines.length];
+  const activeText = activeItem.text;
 
   useEffect(() => {
     if (shouldReduceMotion) return;
@@ -80,32 +76,45 @@ export function TypewriterTagline({
     typingSpeedMs,
   ]);
 
+  const displayedItem = shouldReduceMotion ? safeTaglines[0] : activeItem;
   const displayedText = shouldReduceMotion
-    ? safeTaglines[0]
+    ? safeTaglines[0].text
     : activeText.slice(0, charCount);
 
   return (
     <div
       className={cn(
-        'w-full min-h-[3.8rem] xs:min-h-[4.2rem] sm:min-h-[4.8rem] md:min-h-[5.4rem] flex items-center justify-center px-1',
+        'w-full min-h-[4.6rem] xs:min-h-[5.4rem] sm:min-h-[6.8rem] md:min-h-[7.6rem] lg:min-h-[8.2rem] flex items-center justify-center px-1',
         className
       )}
     >
-      <span className="sr-only">{safeTaglines.join(' ')}</span>
-      <p
-        aria-hidden="true"
+      <h1
         data-testid="hero-typed-tagline"
-        data-active-tagline={shouldReduceMotion ? safeTaglines[0] : activeText}
-        className="text-[21px] xs:text-[25px] sm:text-4xl md:text-[42px] lg:text-[46px] font-bold tracking-tight leading-[1.16] text-[#FDE9D0] drop-shadow-[0_3px_14px_rgba(0,0,0,0.88)]"
+        data-active-tagline={displayedItem.text}
+        className="text-[28px] xs:text-[32px] sm:text-5xl md:text-[56px] lg:text-[64px] font-extrabold tracking-tight leading-[1.08] font-sans"
       >
-        <span>{displayedText}</span>
-        {!shouldReduceMotion && (
-          <span
-            className="landing-typing-cursor inline-block w-[3px] sm:w-[4px] h-[0.95em] ml-1 align-[-0.1em] rounded-full bg-[#E8503A] shadow-[0_0_10px_rgba(232,80,58,0.65)]"
-            aria-hidden="true"
-          />
-        )}
-      </p>
+        <span className="sr-only">
+          {safeTaglines.map((t) => t.text).join(' ')}
+        </span>
+        <span
+          aria-hidden="true"
+          className={cn(
+            'transition-colors duration-200 drop-shadow-[0_4px_18px_rgba(0,0,0,0.92)] [text-shadow:0_2px_10px_rgba(0,0,0,0.75)]',
+            displayedItem.colorClass
+          )}
+        >
+          <span>{displayedText}</span>
+          {!shouldReduceMotion && (
+            <span
+              className={cn(
+                'landing-typing-cursor inline-block w-[3px] sm:w-[4px] md:w-[5px] h-[0.92em] ml-1.5 align-[-0.1em] rounded-full',
+                displayedItem.cursorClass
+              )}
+              aria-hidden="true"
+            />
+          )}
+        </span>
+      </h1>
     </div>
   );
 }

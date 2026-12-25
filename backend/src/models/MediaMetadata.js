@@ -69,6 +69,7 @@ const mediaMetadataSchema = new mongoose.Schema(
         'HOSTEL_POLICY_ASSET',
         'STUDENT_REGISTRATION_DOC',
         'SUPPORT_ATTACHMENT',
+        'COMPLAINT_MEDIA',
         'GENERAL_MEDIA',
       ],
       required: true,
@@ -79,11 +80,11 @@ const mediaMetadataSchema = new mongoose.Schema(
     },
     ownerModel: {
       type: String,
-      enum: ['Student', 'User', 'MessRequest', 'FeePayment', 'Organization', 'HostelPolicyVersion', 'SupportTicket', 'SupportTicketMessage'],
+      enum: ['Student', 'User', 'MessRequest', 'FeePayment', 'Organization', 'HostelPolicyVersion', 'SupportTicket', 'SupportTicketMessage', 'Complaint'],
     },
     status: {
       type: String,
-      enum: ['INITIALIZED', 'CONFIRMED', 'REPLACED', 'DELETED'],
+      enum: ['INITIALIZED', 'CONFIRMED', 'REPLACED', 'PENDING_DELETE', 'DELETED'],
       default: 'INITIALIZED',
     },
     confirmedAt: {

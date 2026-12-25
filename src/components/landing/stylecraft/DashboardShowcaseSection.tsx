@@ -11,10 +11,10 @@ import {
   TrendingDown,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import emblemHostelCube from '@/assets/landing/emblem-hostel-cube.jpg';
-import emblemKeycardCube from '@/assets/landing/emblem-keycard-cube.jpg';
-import emblemSecurityPrism from '@/assets/landing/emblem-security-prism.jpg';
-import emblemCoinBadge from '@/assets/landing/emblem-coin-badge.jpg';
+import emblemHostelCube from '@/assets/landing/emblem-hostel-cube.png';
+import emblemKeycardCube from '@/assets/landing/emblem-keycard-cube.png';
+import emblemSecurityPrism from '@/assets/landing/emblem-security-prism.png';
+import emblemCoinBadge from '@/assets/landing/emblem-coin-badge.png';
 import './DashboardShowcaseSection.css';
 
 type LeftTabId = 'overview' | 'complaints' | 'suggestions' | 'rooms';
@@ -216,7 +216,7 @@ export function DashboardShowcaseSection() {
               height={320}
               loading="lazy"
               decoding="async"
-              className="mix-blend-multiply ds-emblem-float ds-emblem-delay-1 w-16 h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 aspect-square object-contain"
+              className="ds-emblem-float ds-emblem-delay-1 w-16 h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 aspect-square object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.28))]"
             />
           </motion.div>
           <motion.div
@@ -230,7 +230,7 @@ export function DashboardShowcaseSection() {
               height={320}
               loading="lazy"
               decoding="async"
-              className="mix-blend-multiply ds-emblem-float-alt ds-emblem-delay-2 w-14 h-14 md:w-18 md:h-18 lg:w-20 lg:h-20 aspect-square object-contain"
+              className="ds-emblem-float-alt ds-emblem-delay-2 w-14 h-14 md:w-18 md:h-18 lg:w-20 lg:h-20 aspect-square object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.28))]"
             />
           </motion.div>
           <motion.div
@@ -244,7 +244,7 @@ export function DashboardShowcaseSection() {
               height={320}
               loading="lazy"
               decoding="async"
-              className="mix-blend-multiply ds-emblem-float ds-emblem-delay-3 w-16 h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 aspect-square object-contain"
+              className="ds-emblem-float ds-emblem-delay-3 w-16 h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 aspect-square object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.28))]"
             />
           </motion.div>
           <motion.div
@@ -258,7 +258,7 @@ export function DashboardShowcaseSection() {
               height={320}
               loading="lazy"
               decoding="async"
-              className="mix-blend-multiply ds-emblem-float-alt ds-emblem-delay-4 w-16 h-16 md:w-20 md:h-20 lg:w-[88px] lg:h-[88px] aspect-square object-contain"
+              className="ds-emblem-float-alt ds-emblem-delay-4 w-16 h-16 md:w-20 md:h-20 lg:w-[88px] lg:h-[88px] aspect-square object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.28))]"
             />
           </motion.div>
 

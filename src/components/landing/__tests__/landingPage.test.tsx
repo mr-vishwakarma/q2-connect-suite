@@ -17,12 +17,10 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
   it('preserves existing hero headline, navigation links, and Connect CTA', async () => {
     renderLandingPage();
 
-    expect(
-      screen.getByRole('heading', { level: 1, name: /^Hosteliq$/i })
-    ).toBeInTheDocument();
-
-    const typedTagline = screen.getByTestId('hero-typed-tagline');
-    expect(typedTagline).toHaveAttribute('data-active-tagline', 'Your Hostel. Under Control.');
+    const h1 = screen.getByRole('heading', { level: 1 });
+    expect(h1).toHaveAttribute('data-testid', 'hero-typed-tagline');
+    expect(h1).toHaveAttribute('data-active-tagline', 'Your Hostel. Under Control.');
+    expect(h1.textContent).not.toMatch(/^Hosteliq$/i);
     expect(screen.getByText(/Every Room\. Every Student\. One Platform\./i)).toBeInTheDocument();
     expect(screen.getByText(/Less Paperwork\. Smarter Hostel Management\./i)).toBeInTheDocument();
 
@@ -130,6 +128,15 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     expect(mobileTabPanel).toHaveAttribute('role', 'tabpanel');
     const allotmentTab = document.getElementById('mobile-qa-tab-allotment');
     expect(allotmentTab).toHaveAttribute('aria-controls', 'mobile-quick-action-panel');
+
+    // Transparent PNG corner emblems (no mix-blend-multiply white box artifacts)
+    const dashboardSrc = readFileSync(
+      resolve(process.cwd(), 'src/components/landing/stylecraft/DashboardShowcaseSection.tsx'),
+      'utf8'
+    );
+    expect(dashboardSrc).toContain('emblem-hostel-cube.png');
+    expect(dashboardSrc).not.toContain('emblem-hostel-cube.jpg');
+    expect(dashboardSrc).not.toContain('mix-blend-multiply');
 
     // Root landing wrapper uses <MotionConfig reducedMotion="user"> and extracted warm peach-ivory canvas
     const landingSource = readFileSync(
