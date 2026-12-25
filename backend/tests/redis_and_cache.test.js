@@ -320,4 +320,148 @@ describe('Redis, Queueing & Cache Coalescing (Failing-First TDD)', () => {
       cacheService.clearAllLocalCache();
     }
   });
+
+  test('distributedScheduler.js: waits for Redis ready instead of dropping repeatable schedules on boot', async () => {
+    const EventEmitter = require('events');
+    const redisPath = require.resolve('../src/config/redis');
+    const qmPath = require.resolve('../src/queues/queueManager');
+    const schedPath = require.resolve('../src/schedulers/distributedScheduler');
+    const cachedRedis = require.cache[redisPath];
+    const cachedQm = require.cache[qmPath];
+    const cachedSched = require.cache[schedPath];
+
+    const upserted = [];
+    const fakeClient = new EventEmitter();
+    fakeClient.status = 'connecting';
+    let waitCalled = false;
+
+    try {
+      require.cache[redisPath] = {
+        id: redisPath,
+        filename: redisPath,
+        loaded: true,
+        exports: {
+          getRedisClient: () => fakeClient,
+          getRedisStatus: () => ({
+            status: fakeClient.status === 'ready' ? 'READY' : 'CONNECTING',
+            configured: true,
+            ready: fakeClient.status === 'ready',
+            degraded: false,
+          }),
+          waitForRedisReady: async () => {
+            waitCalled = true;
+            await new Promise((resolve) => setTimeout(resolve, 15));
+            fakeClient.status = 'ready';
+            return true;
+          },
+        },
+      };
+      require.cache[qmPath] = {
+        id: qmPath,
+        filename: qmPath,
+        loaded: true,
+        exports: {
+          QUEUES: { SCHEDULED: 'scheduled-queue' },
+          initQueues: () => ({
+            scheduledQueue: {
+              getJobSchedulers: async () => [],
+              upsertJobScheduler: async (jobId, pattern, opts) => {
+                upserted.push({ jobId, pattern, name: opts.name });
+              },
+            },
+          }),
+        },
+      };
+
+      delete require.cache[schedPath];
+      const { initDistributedScheduler, SCHEDULED_TASKS } = require('../src/schedulers/distributedScheduler');
+
+      const res = await initDistributedScheduler();
+      assert.equal(waitCalled, true, 'must wait for Redis client to reach ready');
+      assert.equal(res.initialized, true);
+      assert.equal(upserted.length, SCHEDULED_TASKS.length);
+    } finally {
+      delete require.cache[schedPath];
+      delete require.cache[qmPath];
+      delete require.cache[redisPath];
+      if (cachedRedis) require.cache[redisPath] = cachedRedis;
+      if (cachedQm) require.cache[qmPath] = cachedQm;
+      if (cachedSched) require.cache[schedPath] = cachedSched;
+    }
+  });
+
+  test('distributedScheduler.js: attaches one-shot ready listener when waitForRedisReady times out', async () => {
+    const EventEmitter = require('events');
+    const redisPath = require.resolve('../src/config/redis');
+    const qmPath = require.resolve('../src/queues/queueManager');
+    const schedPath = require.resolve('../src/schedulers/distributedScheduler');
+    const cachedRedis = require.cache[redisPath];
+    const cachedQm = require.cache[qmPath];
+    const cachedSched = require.cache[schedPath];
+
+    const upserted = [];
+    const fakeClient = new EventEmitter();
+    fakeClient.status = 'connecting';
+
+    try {
+      require.cache[redisPath] = {
+        id: redisPath,
+        filename: redisPath,
+        loaded: true,
+        exports: {
+          getRedisClient: () => fakeClient,
+          getRedisStatus: () => ({
+            status: fakeClient.status === 'ready' ? 'READY' : 'CONNECTING',
+            configured: true,
+            ready: fakeClient.status === 'ready',
+            degraded: false,
+          }),
+          waitForRedisReady: async () => fakeClient.status === 'ready',
+        },
+      };
+      require.cache[qmPath] = {
+        id: qmPath,
+        filename: qmPath,
+        loaded: true,
+        exports: {
+          QUEUES: { SCHEDULED: 'scheduled-queue' },
+          initQueues: () => ({
+            scheduledQueue: {
+              getJobSchedulers: async () => [],
+              upsertJobScheduler: async (jobId, pattern, opts) => {
+                upserted.push({ jobId, pattern, name: opts.name });
+              },
+            },
+          }),
+        },
+      };
+
+      delete require.cache[schedPath];
+      const { initDistributedScheduler, SCHEDULED_TASKS } = require('../src/schedulers/distributedScheduler');
+
+      const first = await initDistributedScheduler();
+      assert.equal(first.initialized, false);
+      assert.equal(first.degraded, true);
+      assert.equal(upserted.length, 0);
+      assert.equal(fakeClient.listenerCount('ready'), 1, 'must attach exactly one ready listener');
+
+      // Second call while still connecting must not duplicate listener
+      await initDistributedScheduler();
+      assert.equal(fakeClient.listenerCount('ready'), 1, 'must not duplicate ready listener');
+
+      // Simulate delayed Redis connection
+      fakeClient.status = 'ready';
+      fakeClient.emit('ready');
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      assert.equal(upserted.length, SCHEDULED_TASKS.length, 'must auto-register jobs once Redis emits ready');
+    } finally {
+      delete require.cache[schedPath];
+      delete require.cache[qmPath];
+      delete require.cache[redisPath];
+      if (cachedRedis) require.cache[redisPath] = cachedRedis;
+      if (cachedQm) require.cache[qmPath] = cachedQm;
+      if (cachedSched) require.cache[schedPath] = cachedSched;
+    }
+  });
 });

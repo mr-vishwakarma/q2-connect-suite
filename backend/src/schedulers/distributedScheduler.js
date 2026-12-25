@@ -13,7 +13,11 @@
 
 const { Queue } = require('bullmq');
 const { QUEUES, initQueues } = require('../queues/queueManager');
-const { getRedisClient, getRedisStatus } = require('../config/redis');
+const redisConfig = require('../config/redis');
+const { getRedisClient, getRedisStatus } = redisConfig;
+
+let deferredReadyListenerAttached = false;
+let registrationInFlight = false;
 
 // Deterministic repeat schedules
 const SCHEDULED_TASKS = [
@@ -51,10 +55,36 @@ async function initDistributedScheduler() {
   }
 
   const { scheduledQueue } = initQueues();
-  if (!scheduledQueue || !status.ready) {
-    console.warn('[DistributedScheduler] Redis is not ready. Distributed scheduler deferred until Redis connects.');
+  if (!scheduledQueue) {
+    console.warn('[DistributedScheduler] Scheduled queue unavailable. Distributed scheduler skipped.');
     return { initialized: false, degraded: true };
   }
+
+  let isReady = Boolean(status.ready);
+  if (!isReady && typeof redisConfig.waitForRedisReady === 'function') {
+    const waitMs = Number(process.env.REDIS_READY_WAIT_MS || 8000);
+    isReady = await redisConfig.waitForRedisReady(waitMs);
+  }
+
+  if (!isReady) {
+    const client = typeof getRedisClient === 'function' ? getRedisClient() : null;
+    if (client && typeof client.once === 'function' && !deferredReadyListenerAttached) {
+      deferredReadyListenerAttached = true;
+      client.once('ready', () => {
+        deferredReadyListenerAttached = false;
+        initDistributedScheduler().catch((err) => {
+          console.error(`[DistributedScheduler] Deferred registration failed: ${err.message}`);
+        });
+      });
+    }
+    console.warn('[DistributedScheduler] Redis is not ready yet. Distributed scheduler deferred until Redis emits ready.');
+    return { initialized: false, degraded: true };
+  }
+
+  if (registrationInFlight) {
+    return { initialized: false, inProgress: true };
+  }
+  registrationInFlight = true;
 
   try {
     const payload = { scheduledBy: 'distributed-scheduler', registeredAt: new Date().toISOString() };
@@ -99,6 +129,8 @@ async function initDistributedScheduler() {
   } catch (err) {
     console.error(`[DistributedScheduler] Error registering repeatable jobs: ${err.message}`);
     return { initialized: false, error: err.message };
+  } finally {
+    registrationInFlight = false;
   }
 }
 

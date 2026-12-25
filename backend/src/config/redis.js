@@ -275,6 +275,53 @@ function getRedisStatus() {
 }
 
 /**
+ * Waits for the singleton Redis client to reach 'ready' state up to timeoutMs.
+ * Cleans up event listeners and timers on completion to prevent leaks.
+ */
+async function waitForRedisReady(timeoutMs = 8000) {
+  if (!isRedisConfigured() || isRedisQuotaDegraded()) {
+    return false;
+  }
+
+  const conn = getRedisClient();
+  if (!conn) return false;
+  if (conn.status === 'ready') return true;
+  if (conn.status === 'end') return false;
+
+  const waitMs = Math.max(50, Number(timeoutMs) || 8000);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer = null;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (typeof conn.removeListener === 'function') {
+        conn.removeListener('ready', onReady);
+        conn.removeListener('end', onEnd);
+      }
+      resolve(result);
+    };
+
+    const onReady = () => finish(!isRedisQuotaDegraded());
+    const onEnd = () => finish(false);
+
+    if (typeof conn.once === 'function') {
+      conn.once('ready', onReady);
+      conn.once('end', onEnd);
+    } else {
+      finish(conn.status === 'ready');
+      return;
+    }
+
+    timer = setTimeout(() => finish(conn.status === 'ready' && !isRedisQuotaDegraded()), waitMs);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+}
+
+/**
  * Gracefully terminates singleton Redis connections.
  */
 async function closeRedisConnections() {
@@ -376,6 +423,7 @@ module.exports = {
   getRedisSubscriber,
   createIsolatedRedisConnection,
   getRedisStatus,
+  waitForRedisReady,
   isRedisQuotaDegraded,
   closeRedisConnections,
   disconnectRedis,

@@ -343,6 +343,11 @@ describe('Algorithms, Concurrency & Schema Indexes (Failing-First TDD)', () => {
         false,
         `db.js MUST configure autoIndex: false in production, got ${capturedOptions.autoIndex}`
       );
+      assert.equal(
+        capturedOptions.autoCreate,
+        false,
+        `db.js MUST configure autoCreate: false in production to avoid startup create floods, got ${capturedOptions.autoCreate}`
+      );
     } finally {
       while (restorers.length) restorers.pop()();
       restoreEnv();

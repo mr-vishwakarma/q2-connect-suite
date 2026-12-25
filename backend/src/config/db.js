@@ -155,6 +155,7 @@ const connectDB = async () => {
       maxIdleTimeMS: 60000,
       heartbeatFrequencyMS: 10000,
       autoIndex: process.env.NODE_ENV !== 'production',
+      autoCreate: process.env.NODE_ENV !== 'production',
       monitorCommands: true,
       serverSelectionTimeoutMS: 30000,
       connectTimeoutMS: 30000,
