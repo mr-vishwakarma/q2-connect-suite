@@ -1,0 +1,182 @@
+/* ============================================================================
+ * 3D Spatial Parallax Scene Engine
+ * GPU-composited perspective stage, layered transforms, directional lighting,
+ * and unobtrusive motion-permission controls.
+ * ========================================================================== */
+
+.ps-stage {
+  position: relative;
+  perspective: var(--ps-perspective, 1100px);
+  transform-style: preserve-3d;
+  touch-action: pan-y;
+  --ps-lx: 50%;
+  --ps-ly: 35%;
+  --ps-light-opacity: 0;
+}
+
+@media (max-width: 639px) {
+  .ps-stage {
+    perspective: min(var(--ps-perspective, 1100px), 800px);
+  }
+}
+
+.ps-plane {
+  position: relative;
+  transform-style: preserve-3d;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.ps-layer {
+  transform-style: preserve-3d;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.ps-lighting {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 40;
+  opacity: var(--ps-light-opacity, 0);
+  transition: opacity 220ms ease;
+  background:
+    radial-gradient(
+      420px circle at var(--ps-lx, 50%) var(--ps-ly, 35%),
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.08) 38%,
+      transparent 70%
+    ),
+    radial-gradient(
+      460px circle at calc(100% - var(--ps-lx, 50%)) calc(100% - var(--ps-ly, 35%)),
+      rgba(8, 12, 18, 0.16) 0%,
+      rgba(8, 12, 18, 0.06) 44%,
+      transparent 76%
+    );
+  mix-blend-mode: soft-light;
+}
+
+.ps-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.ps-motion-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2rem;
+  padding: 0.35rem 0.8rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background-color: rgba(255, 255, 255, 0.82);
+  color: #0f172a;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  cursor: pointer;
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease,
+    box-shadow 180ms ease, opacity 180ms ease;
+}
+
+.ps-motion-toggle:hover:not(:disabled) {
+  background-color: #ffffff;
+  border-color: rgba(15, 23, 42, 0.24);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+.ps-motion-toggle:focus-visible {
+  outline: 2px solid #cfa8ff;
+  outline-offset: 2px;
+}
+
+.ps-motion-toggle[data-state='granted'] {
+  background-color: #0b0d12;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+}
+
+.ps-motion-toggle[data-state='granted']:hover:not(:disabled) {
+  background-color: #161b24;
+  border-color: rgba(207, 168, 255, 0.45);
+}
+
+.ps-motion-toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.ps-status-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 9999px;
+  background-color: #d3fc38;
+  box-shadow: 0 0 0 2px rgba(211, 252, 56, 0.22);
+  flex-shrink: 0;
+}
+
+.ps-recalibrate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 2rem;
+  padding: 0.35rem 0.65rem;
+  border-radius: 9999px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background-color: rgba(255, 255, 255, 0.72);
+  color: #334155;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1;
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+.ps-recalibrate-btn:hover {
+  background-color: #ffffff;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.22);
+}
+
+.ps-recalibrate-btn:focus-visible {
+  outline: 2px solid #cfa8ff;
+  outline-offset: 2px;
+}
+
+.ps-status-note {
+  font-size: 0.7rem;
+  font-weight: 500;
+  line-height: 1.25;
+  color: #475569;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-stage {
+    perspective: none;
+  }
+
+  .ps-plane,
+  .ps-layer {
+    transform: none !important;
+    will-change: auto;
+    transition: none !important;
+  }
+
+  .ps-lighting {
+    display: none !important;
+    opacity: 0 !important;
+  }
+
+  .ps-motion-toggle,
+  .ps-recalibrate-btn {
+    transition: none !important;
+  }
+}

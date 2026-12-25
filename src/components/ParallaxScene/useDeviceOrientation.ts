@@ -1,0 +1,258 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import type { ParallaxVector } from './parallaxContext';
+
+export type MotionSensorStatus = 'idle' | 'unsupported' | 'granted' | 'denied' | 'disabled';
+
+export const MOTION_DENIED_STORAGE_KEY = 'hosteliq:3d-motion-denied';
+
+const MAX_RELATIVE_TILT_DEG = 20;
+const SMOOTHING_ALPHA = 0.14;
+
+const MESSAGE_BY_STATUS: Record<MotionSensorStatus, string> = {
+  idle: '',
+  unsupported: 'Tilt unavailable — drag to tilt',
+  granted: '3D Motion On',
+  denied: 'Motion access declined — drag to tilt',
+  disabled: '3D motion paused — drag to tilt',
+};
+
+type DeviceOrientationPermissionResult = 'granted' | 'denied' | 'default';
+
+interface DeviceOrientationEventConstructorWithPermission {
+  requestPermission?: () => Promise<DeviceOrientationPermissionResult>;
+}
+
+export interface UseDeviceOrientationOptions {
+  targetRef: MutableRefObject<ParallaxVector>;
+  enabled?: boolean;
+  onActivity?: () => void;
+}
+
+export interface UseDeviceOrientationResult {
+  status: MotionSensorStatus;
+  isSupported: boolean;
+  needsPermissionPrompt: boolean;
+  enableMotion: () => Promise<void>;
+  disableMotion: () => void;
+  recalibrate: () => void;
+  message: string;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (value < min) return min;
+  if (value > max) return max;
+  return value;
+}
+
+function isDeviceOrientationSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'DeviceOrientationEvent' in window &&
+    Boolean(window.DeviceOrientationEvent)
+  );
+}
+
+function hasRequestPermissionApi(): boolean {
+  if (!isDeviceOrientationSupported()) return false;
+  const ctor = window.DeviceOrientationEvent as unknown as DeviceOrientationEventConstructorWithPermission;
+  return typeof ctor.requestPermission === 'function';
+}
+
+function readDeniedFromSession(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.sessionStorage.getItem(MOTION_DENIED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function persistDeniedInSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(MOTION_DENIED_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage access errors in restricted browsing contexts.
+  }
+}
+
+function getInitialStatus(): MotionSensorStatus {
+  if (!isDeviceOrientationSupported()) return 'unsupported';
+  if (readDeniedFromSession()) return 'denied';
+  return 'idle';
+}
+
+/**
+ * Optional opt-in gyroscope parallax hook for mobile browsers.
+ * - NEVER invokes `DeviceOrientationEvent.requestPermission()` automatically on mount.
+ * - Persists denial in `sessionStorage` (`hosteliq:3d-motion-denied`) to avoid re-prompting.
+ * - Calibrates baseline on the first valid `{ beta, gamma }` sample, clamps relative
+ *   deltas to `±20°`, applies low-pass smoothing (`alpha = 0.14`), and writes normalized
+ *   `[-1, 1]` directly into `targetRef.current` with zero React state updates per event.
+ */
+export function useDeviceOrientation({
+  targetRef,
+  enabled = true,
+  onActivity,
+}: UseDeviceOrientationOptions): UseDeviceOrientationResult {
+  const isSupported = useMemo(() => isDeviceOrientationSupported(), []);
+  const needsPermissionPrompt = useMemo(() => hasRequestPermissionApi(), []);
+
+  const [status, setStatus] = useState<MotionSensorStatus>(getInitialStatus);
+
+  const isMountedRef = useRef(true);
+  const listenerAttachedRef = useRef(false);
+  const baselineRef = useRef<{ beta: number; gamma: number } | null>(null);
+  const smoothedRef = useRef<ParallaxVector>({ x: 0, y: 0 });
+  const targetRefStable = useRef(targetRef);
+  const onActivityRef = useRef(onActivity);
+  const enabledRef = useRef(enabled);
+
+  targetRefStable.current = targetRef;
+  onActivityRef.current = onActivity;
+  enabledRef.current = enabled;
+
+  const handleOrientation = useCallback((event: DeviceOrientationEvent) => {
+    if (!enabledRef.current) return;
+    const { beta, gamma } = event;
+    if (
+      typeof beta !== 'number' ||
+      typeof gamma !== 'number' ||
+      !Number.isFinite(beta) ||
+      !Number.isFinite(gamma)
+    ) {
+      return;
+    }
+
+    if (baselineRef.current === null) {
+      baselineRef.current = { beta, gamma };
+      return;
+    }
+
+    const deltaGamma = clamp(gamma - baselineRef.current.gamma, -MAX_RELATIVE_TILT_DEG, MAX_RELATIVE_TILT_DEG);
+    const deltaBeta = clamp(beta - baselineRef.current.beta, -MAX_RELATIVE_TILT_DEG, MAX_RELATIVE_TILT_DEG);
+
+    const rawX = deltaGamma / MAX_RELATIVE_TILT_DEG;
+    const rawY = deltaBeta / MAX_RELATIVE_TILT_DEG;
+
+    smoothedRef.current.x += SMOOTHING_ALPHA * (rawX - smoothedRef.current.x);
+    smoothedRef.current.y += SMOOTHING_ALPHA * (rawY - smoothedRef.current.y);
+
+    const target = targetRefStable.current.current;
+    target.x = clamp(smoothedRef.current.x, -1, 1);
+    target.y = clamp(smoothedRef.current.y, -1, 1);
+    onActivityRef.current?.();
+  }, []);
+
+  const detachListener = useCallback(() => {
+    if (listenerAttachedRef.current && typeof window !== 'undefined') {
+      window.removeEventListener('deviceorientation', handleOrientation);
+      listenerAttachedRef.current = false;
+    }
+  }, [handleOrientation]);
+
+  const attachListener = useCallback(() => {
+    if (!listenerAttachedRef.current && typeof window !== 'undefined') {
+      baselineRef.current = null;
+      smoothedRef.current.x = 0;
+      smoothedRef.current.y = 0;
+      window.addEventListener('deviceorientation', handleOrientation, { passive: true });
+      listenerAttachedRef.current = true;
+    }
+  }, [handleOrientation]);
+
+  const resetValues = useCallback(() => {
+    baselineRef.current = null;
+    smoothedRef.current.x = 0;
+    smoothedRef.current.y = 0;
+    const target = targetRefStable.current.current;
+    target.x = 0;
+    target.y = 0;
+    onActivityRef.current?.();
+  }, []);
+
+  const enableMotion = useCallback(async () => {
+    if (!enabledRef.current) return;
+
+    if (!isDeviceOrientationSupported()) {
+      detachListener();
+      setStatus('unsupported');
+      return;
+    }
+
+    if (readDeniedFromSession()) {
+      detachListener();
+      setStatus('denied');
+      return;
+    }
+
+    const ctor = window.DeviceOrientationEvent as unknown as DeviceOrientationEventConstructorWithPermission;
+
+    if (typeof ctor.requestPermission === 'function') {
+      try {
+        const result = await ctor.requestPermission();
+        if (!isMountedRef.current) return;
+        if (!enabledRef.current) return;
+
+        if (result === 'granted') {
+          attachListener();
+          setStatus('granted');
+        } else {
+          detachListener();
+          persistDeniedInSession();
+          setStatus('denied');
+        }
+      } catch {
+        if (!isMountedRef.current) return;
+        detachListener();
+        persistDeniedInSession();
+        setStatus('denied');
+      }
+      return;
+    }
+
+    attachListener();
+    setStatus('granted');
+  }, [attachListener, detachListener]);
+
+  const disableMotion = useCallback(() => {
+    detachListener();
+    resetValues();
+    setStatus((prev) => {
+      if (prev === 'unsupported' || prev === 'denied') return prev;
+      return 'disabled';
+    });
+  }, [detachListener, resetValues]);
+
+  const recalibrate = useCallback(() => {
+    resetValues();
+  }, [resetValues]);
+
+  useEffect(() => {
+    if (!enabled && listenerAttachedRef.current) {
+      detachListener();
+      resetValues();
+      setStatus((prev) => (prev === 'granted' ? 'disabled' : prev));
+    }
+  }, [detachListener, enabled, resetValues]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      detachListener();
+    };
+  }, [detachListener]);
+
+  const message = MESSAGE_BY_STATUS[status];
+
+  return {
+    status,
+    isSupported,
+    needsPermissionPrompt,
+    enableMotion,
+    disableMotion,
+    recalibrate,
+    message,
+  };
+}
