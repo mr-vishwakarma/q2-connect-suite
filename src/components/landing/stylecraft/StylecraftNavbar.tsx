@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowUpRight } from 'lucide-react';
+import { useSmoothScroll } from '@/lib/smoothScroll';
 
 export interface StylecraftNavbarProps {
   onConnect?: () => void;
@@ -8,6 +9,7 @@ export interface StylecraftNavbarProps {
 
 export function StylecraftNavbar({ onConnect }: StylecraftNavbarProps) {
   const navigate = useNavigate();
+  const { scrollTo } = useSmoothScroll();
   const [activeSection, setActiveSection] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,7 +85,7 @@ export function StylecraftNavbar({ onConnect }: StylecraftNavbarProps) {
     if (target) {
       e.preventDefault();
       const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      target.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+      scrollTo(target, { offset: -72, immediate: prefersReducedMotion });
     }
   };
 

@@ -11,6 +11,7 @@ import { useFeatureUsageTracker } from "@/hooks/useFeatureUsage";
 import { AuthProvider } from "@/contexts/AuthProvider";
 import { HostelProvider } from "@/contexts/HostelProvider";
 import ScrollToTop from "@/components/ScrollToTop";
+import { SmoothScrollProvider } from "@/components/providers/SmoothScrollProvider";
 import { GlobalErrorBoundary } from "@/components/common/GlobalErrorBoundary";
 import { PageErrorBoundary } from "@/components/common/PageErrorBoundary";
 import { OfflineBanner } from "@/components/common/OfflineBanner";
@@ -259,8 +260,9 @@ const App = () => (
           <OfflineBanner />
           <ToastContainer position="top-right" autoClose={3000} theme="dark" />
           <BrowserRouter>
-            <ScrollToTop />
-            <Suspense fallback={<RouteLoadingFallback />}>
+            <SmoothScrollProvider>
+              <ScrollToTop />
+              <Suspense fallback={<RouteLoadingFallback />}>
             <Routes>
               <Route path="/" element={<PublicOnlyRoute><Index /></PublicOnlyRoute>} />
               <Route path="/hostels" element={<HostelsDirectory />} />
@@ -356,6 +358,7 @@ const App = () => (
               <Route path="*" element={<NotFound />} />
             </Routes>
             </Suspense>
+            </SmoothScrollProvider>
           </BrowserRouter>
         </HostelProvider>
       </AuthProvider>

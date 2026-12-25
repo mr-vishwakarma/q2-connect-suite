@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Separator } from '@/components/ui/separator';
+import { useSmoothScroll } from '@/lib/smoothScroll';
 import {
   Dialog,
   DialogContent,
@@ -11,13 +12,14 @@ import {
 
 export function LandingFooter() {
   const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | null>(null);
+  const { scrollTo } = useSmoothScroll();
 
   const handleSectionScroll = (e: React.MouseEvent<HTMLAnchorElement>, id: string) => {
     const el = document.getElementById(id);
     if (el) {
       e.preventDefault();
       const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      el.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+      scrollTo(el, { offset: -72, immediate: prefersReducedMotion });
     }
   };
 
