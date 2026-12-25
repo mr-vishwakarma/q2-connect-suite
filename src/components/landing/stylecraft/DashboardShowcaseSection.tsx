@@ -168,23 +168,23 @@ export function DashboardShowcaseSection() {
     <section
       id="dashboard-showcase"
       aria-labelledby="dashboard-showcase-heading"
-      className="relative w-full bg-[#F6F7F9] py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 overflow-x-clip"
+      className="relative w-full bg-[#F6F7F9] py-10 sm:py-14 lg:py-16 px-4 sm:px-6 lg:px-10 overflow-x-clip"
     >
-      <div className="max-w-6xl mx-auto">
-        {/* Visual Stage: Vibrant Purple Slab + Dual Elevated Dark Panels + 4 3D Emblems */}
+      <div className="max-w-5xl mx-auto">
+        {/* Visual Stage: Compact Purple Backdrop Slab + 3D Overlapping Dark Panels + 4 Corner Emblems on Top */}
         <div
           ref={stageRef}
-          className="relative mx-auto px-2 py-3 sm:px-6 sm:py-16 md:px-10 md:py-16 lg:px-24 lg:py-12 xl:px-28"
+          className="relative mx-auto max-w-[780px] px-2 py-4 sm:px-10 sm:py-8 lg:px-12 lg:py-8"
         >
-          {/* Soft Vibrant Purple Backdrop Slab */}
+          {/* Smaller Vibrant Purple Backdrop Slab so dark 3D cards extend beyond & overlay it */}
           <div
             aria-hidden="true"
-            className="ds-purple-stage bg-[#CFA8FF] pointer-events-none absolute inset-x-0 top-1 bottom-1 sm:inset-x-4 sm:top-14 sm:bottom-14 md:inset-x-6 md:top-14 md:bottom-14 lg:inset-x-20 lg:top-8 lg:bottom-8 xl:inset-x-24 rounded-[28px] sm:rounded-[36px]"
+            className="ds-purple-stage bg-[#CFA8FF] pointer-events-none absolute inset-x-1 top-8 bottom-8 sm:inset-x-6 sm:top-12 sm:bottom-12 lg:inset-x-8 lg:top-14 lg:bottom-14 rounded-[26px] sm:rounded-[34px]"
           />
 
-          {/* 4 Glossy Hosteliq 3D Emblems Surrounding the Stage (hidden on narrow mobile < 640px) */}
+          {/* 4 Glossy Hosteliq 3D Emblems placed playfully around/on top corners of the composition */}
           <motion.div
-            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-20 sm:top-0 sm:left-4 md:top-0 md:left-6 lg:top-4 lg:left-2"
+            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 top-1 left-0 md:top-2 md:-left-2 lg:top-1 lg:-left-3 -rotate-6"
             style={shouldReduceMotion ? undefined : { y: emblemParallaxUp }}
           >
             <img
@@ -194,11 +194,11 @@ export function DashboardShowcaseSection() {
               height={320}
               loading="lazy"
               decoding="async"
-              className="mix-blend-multiply ds-emblem-float ds-emblem-delay-1 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
+              className="mix-blend-multiply ds-emblem-float ds-emblem-delay-1 w-16 h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 aspect-square object-contain"
             />
           </motion.div>
           <motion.div
-            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-20 sm:bottom-0 sm:left-4 md:bottom-0 md:left-6 lg:bottom-4 lg:left-2 xl:bottom-6"
+            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 bottom-14 -left-2 md:bottom-16 md:-left-3 lg:bottom-16 lg:-left-4 rotate-6"
             style={shouldReduceMotion ? undefined : { y: emblemParallaxDown }}
           >
             <img
@@ -208,11 +208,11 @@ export function DashboardShowcaseSection() {
               height={320}
               loading="lazy"
               decoding="async"
-              className="mix-blend-multiply ds-emblem-float-alt ds-emblem-delay-2 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
+              className="mix-blend-multiply ds-emblem-float-alt ds-emblem-delay-2 w-14 h-14 md:w-18 md:h-18 lg:w-20 lg:h-20 aspect-square object-contain"
             />
           </motion.div>
           <motion.div
-            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-20 sm:top-0 sm:right-4 md:top-0 md:right-6 lg:top-2 lg:right-2"
+            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 -top-2 right-2 md:-top-3 md:right-1 lg:-top-2 lg:right-0 rotate-12"
             style={shouldReduceMotion ? undefined : { y: emblemParallaxDown }}
           >
             <img
@@ -222,11 +222,11 @@ export function DashboardShowcaseSection() {
               height={320}
               loading="lazy"
               decoding="async"
-              className="mix-blend-multiply ds-emblem-float ds-emblem-delay-3 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
+              className="mix-blend-multiply ds-emblem-float ds-emblem-delay-3 w-16 h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 aspect-square object-contain"
             />
           </motion.div>
           <motion.div
-            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-20 sm:bottom-0 sm:right-4 md:bottom-0 md:right-6 lg:bottom-6 lg:right-2 xl:bottom-8"
+            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 bottom-2 right-1 md:bottom-3 md:right-0 lg:bottom-4 lg:-right-2 -rotate-6"
             style={shouldReduceMotion ? undefined : { y: emblemParallaxUp }}
           >
             <img
@@ -236,19 +236,19 @@ export function DashboardShowcaseSection() {
               height={320}
               loading="lazy"
               decoding="async"
-              className="mix-blend-multiply ds-emblem-float-alt ds-emblem-delay-4 w-14 h-14 md:w-16 md:h-16 lg:w-20 lg:h-20 xl:w-24 xl:h-24 aspect-square object-contain"
+              className="mix-blend-multiply ds-emblem-float-alt ds-emblem-delay-4 w-16 h-16 md:w-20 md:h-20 lg:w-[88px] lg:h-[88px] aspect-square object-contain"
             />
           </motion.div>
 
-          {/* Dual Floating Dark Dashboard Panels */}
-          <div className="relative z-10 max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-5 lg:gap-7 items-start">
+          {/* Dual Floating 3D Dark Dashboard Panels */}
+          <div className="relative z-20 max-w-[660px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-5 items-start">
             {/* LEFT FLOATING PANEL (Lower-left offset on desktop) */}
             <motion.div
               initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, amount: 0.2 }}
               transition={{ duration: shouldReduceMotion ? 0 : 0.5, ease: [0.16, 1, 0.3, 1] }}
-              className="ds-dark-panel bg-[#0B0D12] border border-white/10 rounded-2xl shadow-2xl p-4 sm:p-5 text-white lg:mt-12 min-w-0"
+              className="ds-dark-panel bg-[#0B0D12] border border-white/15 rounded-2xl p-3.5 sm:p-4 text-white lg:mt-6 min-w-0"
             >
               {/* Top Interactive Mini-Tabs */}
               <div className="flex items-center justify-between gap-2 mb-3.5">
@@ -428,7 +428,7 @@ export function DashboardShowcaseSection() {
                 delay: shouldReduceMotion ? 0 : 0.08,
                 ease: [0.16, 1, 0.3, 1],
               }}
-              className="ds-dark-panel bg-[#0B0D12] border border-white/10 rounded-2xl shadow-2xl p-4 sm:p-5 text-white space-y-3.5 lg:mb-12 min-w-0"
+              className="ds-dark-panel bg-[#0B0D12] border border-white/15 rounded-2xl p-3.5 sm:p-4 text-white space-y-3 lg:mb-6 lg:-mt-3 min-w-0"
             >
               {/* Top Header */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
@@ -639,18 +639,18 @@ export function DashboardShowcaseSection() {
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.3 }}
           transition={{ duration: shouldReduceMotion ? 0 : 0.55, ease: [0.16, 1, 0.3, 1] }}
-          className="text-center max-w-2xl mx-auto mt-10 sm:mt-14 space-y-4"
+          className="text-center max-w-xl mx-auto mt-6 sm:mt-8 space-y-2.5 sm:space-y-3"
         >
           <h2
             id="dashboard-showcase-heading"
-            className="landing-display-heading text-4xl sm:text-5xl lg:text-6xl text-slate-950"
+            className="landing-display-heading text-3xl sm:text-4xl lg:text-5xl text-slate-950"
           >
             Hostel management is better together
           </h2>
-          <p className="text-sm sm:text-base lg:text-lg text-slate-600 leading-relaxed">
+          <p className="text-xs sm:text-sm lg:text-base text-slate-600 leading-relaxed">
             Track student occupancy, resolve complaints, and manage room allocations in real-time. Keep your residency organized, compliant, and running smoothly from one connected platform.
           </p>
-          <p className="text-xs font-medium text-slate-500 pt-1">
+          <p className="text-[11px] font-medium text-slate-500 pt-0.5">
             Illustrative demo preview • Connect your live branches in minutes
           </p>
         </motion.div>

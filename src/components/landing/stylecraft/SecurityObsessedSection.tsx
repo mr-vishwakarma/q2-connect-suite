@@ -75,26 +75,26 @@ export function SecurityObsessedSection() {
     <section
       ref={sectionRef}
       id="security"
-      className="relative w-full bg-[#F6F7F9] py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 overflow-x-clip border-t border-slate-200/70"
+      className="relative w-full bg-[#F6F7F9] py-12 sm:py-16 lg:py-20 px-4 sm:px-6 lg:px-10 overflow-x-clip border-t border-slate-200/70"
       aria-labelledby="security-obsessed-heading"
     >
-      <div className="max-w-7xl mx-auto">
-        {/* Upper editorial header row + desktop overlapping studio 3D keys */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 lg:gap-8 mb-6 lg:mb-0">
+      <div className="max-w-5xl mx-auto">
+        {/* Upper editorial header row + compact overlapping studio 3D keys */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 sm:gap-6 mb-5 lg:mb-0">
           <motion.div
             initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, amount: 0.25 }}
             transition={{ duration: shouldReduceMotion ? 0 : 0.45, ease: [0.16, 1, 0.3, 1] }}
-            className="max-w-2xl space-y-4 lg:pb-10"
+            className="max-w-xl space-y-2.5 sm:space-y-3 sm:pb-6"
           >
             <h2
               id="security-obsessed-heading"
-              className="landing-display-heading text-4xl sm:text-5xl lg:text-6xl text-slate-950"
+              className="landing-display-heading text-3xl sm:text-4xl lg:text-5xl text-slate-950"
             >
               Security obsessed, on your behalf
             </h2>
-            <p className="text-sm sm:text-base lg:text-[17px] text-slate-600 max-w-xl leading-relaxed">
+            <p className="text-xs sm:text-sm lg:text-[15px] text-slate-600 max-w-lg leading-relaxed">
               Protecting student information, securing payments, and keeping hostel operations under control.
             </p>
           </motion.div>
@@ -104,7 +104,7 @@ export function SecurityObsessedSection() {
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, amount: 0.2 }}
             transition={{ duration: shouldReduceMotion ? 0 : 0.5, ease: [0.16, 1, 0.3, 1] }}
-            className="flex justify-center lg:justify-end shrink-0 lg:-mb-6 lg:mr-2 relative z-20 pointer-events-none select-none"
+            className="flex justify-center sm:justify-end shrink-0 sm:-mb-4 sm:mr-1 relative z-20 pointer-events-none select-none"
           >
             <motion.div
               className="will-change-transform"
@@ -117,14 +117,14 @@ export function SecurityObsessedSection() {
                 height={720}
                 loading="lazy"
                 decoding="async"
-                className="landing-keys-float w-56 h-56 sm:w-64 sm:h-64 lg:w-[296px] lg:h-[296px] xl:w-[328px] xl:h-[328px] object-contain mix-blend-multiply [filter:contrast(1.03)_brightness(1.01)] [mask-image:radial-gradient(closest-side,black_62%,rgba(0,0,0,0.45)_82%,transparent_98%)] [-webkit-mask-image:radial-gradient(closest-side,black_62%,rgba(0,0,0,0.45)_82%,transparent_98%)]"
+                className="landing-keys-float w-40 h-40 sm:w-48 sm:h-48 lg:w-56 lg:h-56 object-contain mix-blend-multiply [filter:contrast(1.03)_brightness(1.01)] [mask-image:radial-gradient(closest-side,black_62%,rgba(0,0,0,0.45)_82%,transparent_98%)] [-webkit-mask-image:radial-gradient(closest-side,black_62%,rgba(0,0,0,0.45)_82%,transparent_98%)]"
               />
             </motion.div>
           </motion.div>
         </div>
 
-        {/* Three white chamfered benefit cards */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-5 relative z-10">
+        {/* Three compact white chamfered benefit cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 relative z-10">
           {SECURITY_BENEFITS.map((benefit, idx) => {
             const Icon = benefit.icon;
             return (
@@ -138,18 +138,18 @@ export function SecurityObsessedSection() {
                   delay: shouldReduceMotion ? 0 : idx * 0.06,
                   ease: [0.16, 1, 0.3, 1],
                 }}
-                className={`bg-white border border-slate-200/90 rounded-2xl landing-card-chamfer p-6 sm:p-7 shadow-sm flex flex-col justify-between transition-[transform,box-shadow] duration-200 hover:shadow-md ${
+                className={`bg-white border border-slate-200/90 rounded-2xl landing-card-chamfer p-4 sm:p-5 shadow-sm flex flex-col justify-between transition-[transform,box-shadow] duration-200 hover:shadow-md ${
                   shouldReduceMotion ? '' : 'hover:-translate-y-1'
                 }`}
               >
                 <div>
-                  <div className="bg-[#0B0E14] text-[#D3FC38] rounded-xl w-10 h-10 flex items-center justify-center mb-7 sm:mb-8 shrink-0">
-                    <Icon className="w-5 h-5" aria-hidden="true" />
+                  <div className="bg-[#0B0E14] text-[#D3FC38] rounded-lg w-8 h-8 flex items-center justify-center mb-4 sm:mb-5 shrink-0">
+                    <Icon className="w-4 h-4" aria-hidden="true" />
                   </div>
-                  <h3 className="font-display font-bold text-2xl sm:text-[26px] leading-tight tracking-tight text-slate-950 mb-2.5">
+                  <h3 className="font-display font-bold text-xl sm:text-[22px] leading-tight tracking-tight text-slate-950 mb-1.5">
                     {benefit.title}
                   </h3>
-                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  <p className="text-xs text-slate-600 leading-relaxed">
                     {benefit.description}
                   </p>
                 </div>
@@ -160,7 +160,7 @@ export function SecurityObsessedSection() {
 
         {/* Bottom 5-tile architectural assurance bar (no orphan holes across breakpoints) */}
         <div
-          className="flex flex-wrap lg:flex-nowrap justify-center gap-3 mt-5"
+          className="flex flex-wrap lg:flex-nowrap justify-center gap-2.5 sm:gap-3 mt-3.5 sm:mt-4"
           aria-label="Verified Hosteliq security and operational assurances"
         >
           {ARCHITECTURAL_ASSURANCES.map((item, idx) => (
@@ -174,12 +174,12 @@ export function SecurityObsessedSection() {
                 delay: shouldReduceMotion ? 0 : idx * 0.05,
                 ease: [0.16, 1, 0.3, 1],
               }}
-              className="w-[calc(50%-6px)] last:w-full sm:w-[calc(33.333%-8px)] sm:last:w-[calc(33.333%-8px)] lg:w-auto lg:last:w-auto lg:flex-1 bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col justify-between gap-2 transition-[transform,box-shadow] duration-200 hover:shadow-md"
+              className="w-[calc(50%-5px)] last:w-full sm:w-[calc(33.333%-8px)] sm:last:w-[calc(33.333%-8px)] lg:w-auto lg:last:w-auto lg:flex-1 bg-white border border-slate-200/90 rounded-xl p-3 sm:p-4 shadow-sm flex flex-col justify-between gap-1.5 transition-[transform,box-shadow] duration-200 hover:shadow-md"
             >
-              <span className="font-display font-extrabold text-2xl sm:text-[28px] leading-none tracking-tight text-slate-950">
+              <span className="font-display font-extrabold text-xl sm:text-2xl leading-none tracking-tight text-slate-950">
                 {item.metric}
               </span>
-              <span className="text-xs text-slate-600 leading-snug">
+              <span className="text-[11px] text-slate-600 leading-snug">
                 {item.label}
               </span>
             </motion.div>
