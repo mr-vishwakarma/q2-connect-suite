@@ -196,6 +196,34 @@
   }
 }
 
+/* Layer 5 — Hero Golden-Hour Directional Sunbeams & Ambient Vignette */
+.hero-ps-sunbeams {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  background:
+    linear-gradient(
+      118deg,
+      transparent 40%,
+      rgba(255, 241, 210, 0.18) 54%,
+      rgba(255, 232, 184, 0.08) 64%,
+      transparent 78%
+    ),
+    radial-gradient(
+      68% 62% at calc(var(--ps-lx, 78%) * 0.35 + 62%) calc(var(--ps-ly, 34%) * 0.4 + 20%),
+      rgba(255, 243, 214, calc(0.18 + var(--ps-light-opacity, 0) * 0.24)) 0%,
+      rgba(255, 235, 194, 0.06) 44%,
+      transparent 75%
+    ),
+    radial-gradient(
+      85% 75% at 50% 45%,
+      transparent 56%,
+      rgba(26, 20, 14, 0.16) 100%
+    );
+  transition: opacity 220ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .landing-pill-cta,
   .landing-cta-arrow,
@@ -215,7 +243,8 @@
 
   .landing-scroll-progress,
   .landing-tilt-glare,
-  .landing-typing-cursor {
+  .landing-typing-cursor,
+  .hero-ps-sunbeams {
     display: none;
   }
 }

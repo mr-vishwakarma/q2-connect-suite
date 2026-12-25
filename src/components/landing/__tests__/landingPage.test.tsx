@@ -171,4 +171,40 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     expect(kycEl?.textContent).toMatch(/Verified Student KYC/i);
     expect(wardenEl?.textContent).toMatch(/Warden & Support/i);
   });
+
+  it('renders the 5-layer spatial 3D parallax Hero scene without colliding with Dashboard Showcase controls', () => {
+    const { container, unmount } = renderLandingPage();
+
+    const heroBg = container.querySelector('[data-hero-scene="spatial-5layer"]');
+    expect(heroBg).toBeInTheDocument();
+
+    const heroLayers = heroBg?.querySelectorAll('[data-parallax-depth]') ?? [];
+    expect(heroLayers).toHaveLength(4);
+    expect(Array.from(heroLayers).map((el) => el.getAttribute('data-parallax-depth'))).toEqual([
+      '0.1',
+      '0.26',
+      '0.5',
+      '0.85',
+    ]);
+
+    expect(heroBg?.querySelector('.hero-ps-sunbeams')).toBeInTheDocument();
+    expect(screen.getByTestId('hero-parallax-motion-toggle')).toBeInTheDocument();
+
+    const heroImgs = heroBg?.querySelectorAll('img') ?? [];
+    expect(heroImgs).toHaveLength(4);
+    heroImgs.forEach((img) => {
+      expect(img.getAttribute('alt')?.trim().length).toBeGreaterThan(0);
+    });
+
+    unmount();
+
+    // Custom heroImageSrc override falls back cleanly to single-image mode
+    const override = render(
+      <MemoryRouter>
+        <StylecraftLandingPage heroImageSrc="/custom-hero.jpg" />
+      </MemoryRouter>
+    );
+    expect(override.container.querySelector('[data-hero-scene="single-image"]')).toBeInTheDocument();
+    expect(override.queryByTestId('hero-parallax-motion-toggle')).not.toBeInTheDocument();
+  });
 });

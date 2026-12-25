@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { MotionConfig, motion, useReducedMotion, useScroll, useSpring } from 'framer-motion';
 import { StylecraftHero } from './StylecraftHero';
 import { SeoHead } from '@/components/seo/SeoHead';
-import defaultHeroLounge from '@/assets/hero-modern-lounge.jpg';
 
 // Defer below-the-fold sections so above-the-fold Hero & Navbar paint instantaneously on first load
 const DashboardShowcaseSection = lazy(() =>
@@ -54,8 +53,6 @@ export interface StylecraftLandingPageProps {
 export function StylecraftLandingPage({ heroImageSrc }: StylecraftLandingPageProps) {
   const navigate = useNavigate();
 
-  const activeImage = heroImageSrc || defaultHeroLounge;
-
   const handleConnect = () => {
     navigate('/connect');
   };
@@ -74,7 +71,7 @@ export function StylecraftLandingPage({ heroImageSrc }: StylecraftLandingPagePro
         <div className="w-full min-h-[100svh] sm:min-h-[100dvh] flex flex-col items-center justify-start sm:justify-center p-1.5 sm:p-3 md:p-4 lg:p-5 box-border">
           <div className="w-full min-h-[calc(100svh-12px)] sm:min-h-[calc(100dvh-24px)] md:min-h-[calc(100dvh-32px)] lg:min-h-[calc(100dvh-40px)] max-w-[1680px] flex-1 flex flex-col bg-white rounded-[20px] xs:rounded-[24px] sm:rounded-[34px] md:rounded-[40px] p-1.5 sm:p-2.5 md:p-3 lg:p-3.5 shadow-[0_25px_60px_-15px_rgba(15,23,42,0.12)] border border-white/80 transition-all duration-300 overflow-x-clip">
             <StylecraftHero
-              imageSrc={activeImage}
+              imageSrc={heroImageSrc}
               onConnect={handleConnect}
             />
           </div>

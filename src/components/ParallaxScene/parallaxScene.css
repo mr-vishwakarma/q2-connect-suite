@@ -66,6 +66,32 @@
   margin-top: 0.75rem;
 }
 
+.ps-controls-overlay-br {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  z-index: 40;
+  margin-top: 0;
+  justify-content: flex-end;
+  pointer-events: auto;
+}
+
+@media (min-width: 640px) {
+  .ps-controls-overlay-br {
+    right: 1.25rem;
+    bottom: 1.125rem;
+  }
+}
+
+.ps-controls-overlay-br .ps-status-note {
+  background-color: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(8px);
+  padding: 0.25rem 0.6rem;
+  border-radius: 9999px;
+  color: #1e293b;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+}
+
 .ps-motion-toggle {
   display: inline-flex;
   align-items: center;

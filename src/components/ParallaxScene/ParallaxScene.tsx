@@ -23,8 +23,12 @@ export interface ParallaxSceneProps {
   children: ReactNode;
   className?: string;
   stageClassName?: string;
+  planeClassName?: string;
   showMotionControl?: boolean;
   controlsClassName?: string;
+  controlsPosition?: 'below' | 'overlay-br';
+  motionToggleTestId?: string;
+  renderLighting?: boolean;
   damping?: number;
   maxTiltDeg?: number;
   perspective?: number;
@@ -75,8 +79,12 @@ export function ParallaxScene({
   children,
   className,
   stageClassName,
+  planeClassName,
   showMotionControl = true,
   controlsClassName,
+  controlsPosition = 'below',
+  motionToggleTestId = 'parallax-motion-toggle',
+  renderLighting = true,
   damping = 0.1,
   maxTiltDeg = 3.5,
   perspective = 1100,
@@ -369,6 +377,56 @@ export function ParallaxScene({
     ? 'Reduced motion active — parallax paused'
     : motionMessage;
 
+  const controlsBlock = showMotionControl ? (
+    <div
+      className={cn(
+        'ps-controls',
+        controlsPosition === 'overlay-br' && 'ps-controls-overlay-br',
+        controlsClassName
+      )}
+    >
+      <button
+        type="button"
+        data-testid={motionToggleTestId}
+        data-state={prefersReducedMotion ? 'reduced' : motionStatus}
+        aria-pressed={motionStatus === 'granted' && !prefersReducedMotion}
+        disabled={isToggleDisabled}
+        onClick={handleToggleMotion}
+        className="ps-motion-toggle"
+      >
+        {motionStatus === 'granted' && !prefersReducedMotion ? (
+          <span aria-hidden="true" className="ps-status-dot" />
+        ) : (
+          <Compass className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        )}
+        <span>{buttonLabel}</span>
+      </button>
+
+      {motionStatus === 'granted' && !prefersReducedMotion && (
+        <button
+          type="button"
+          onClick={recalibrate}
+          className="ps-recalibrate-btn"
+          aria-label="Recalibrate 3D motion center"
+        >
+          <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span>Recenter</span>
+        </button>
+      )}
+
+      <span
+        aria-live="polite"
+        className={
+          motionStatus === 'granted' && !prefersReducedMotion
+            ? 'sr-only'
+            : 'ps-status-note'
+        }
+      >
+        {liveStatusText}
+      </span>
+    </div>
+  ) : null;
+
   return (
     <ParallaxContext.Provider value={contextValue}>
       <div className={cn('relative w-full', className)}>
@@ -379,55 +437,16 @@ export function ParallaxScene({
           aria-label={ariaLabel}
           role={ariaLabel ? 'region' : undefined}
         >
-          <div ref={planeRef} className="ps-plane">
+          <div ref={planeRef} className={cn('ps-plane', planeClassName)}>
             {children}
           </div>
-          {!prefersReducedMotion && <div aria-hidden="true" className="ps-lighting" />}
+          {renderLighting && !prefersReducedMotion && (
+            <div aria-hidden="true" className="ps-lighting" />
+          )}
+          {controlsPosition === 'overlay-br' && controlsBlock}
         </div>
 
-        {showMotionControl && (
-          <div className={cn('ps-controls', controlsClassName)}>
-            <button
-              type="button"
-              data-testid="parallax-motion-toggle"
-              data-state={prefersReducedMotion ? 'reduced' : motionStatus}
-              aria-pressed={motionStatus === 'granted' && !prefersReducedMotion}
-              disabled={isToggleDisabled}
-              onClick={handleToggleMotion}
-              className="ps-motion-toggle"
-            >
-              {motionStatus === 'granted' && !prefersReducedMotion ? (
-                <span aria-hidden="true" className="ps-status-dot" />
-              ) : (
-                <Compass className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span>{buttonLabel}</span>
-            </button>
-
-            {motionStatus === 'granted' && !prefersReducedMotion && (
-              <button
-                type="button"
-                onClick={recalibrate}
-                className="ps-recalibrate-btn"
-                aria-label="Recalibrate 3D motion center"
-              >
-                <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
-                <span>Recenter</span>
-              </button>
-            )}
-
-            <span
-              aria-live="polite"
-              className={
-                motionStatus === 'granted' && !prefersReducedMotion
-                  ? 'sr-only'
-                  : 'ps-status-note'
-              }
-            >
-              {liveStatusText}
-            </span>
-          </div>
-        )}
+        {controlsPosition === 'below' && controlsBlock}
       </div>
     </ParallaxContext.Provider>
   );
