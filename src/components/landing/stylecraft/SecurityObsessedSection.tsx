@@ -1,7 +1,10 @@
 import { useRef } from 'react';
 import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 import { KeyRound, MessageSquare, ShieldCheck, type LucideIcon } from 'lucide-react';
-import securityKeysCluster from '@/assets/landing/security-keys-cluster.jpg';
+import { ParallaxLayer, ParallaxScene } from '@/components/ParallaxScene';
+import securityKeysCluster from '@/assets/landing/cutouts/security-keys-cluster.webp';
+import securityVaultHalo from '@/assets/landing/spatial/security-l2-vault-halo.webp';
+import securityEmeraldSeal from '@/assets/landing/spatial/security-l4-emerald-seal.webp';
 import { TiltCard3D } from './TiltCard3D';
 
 interface SecurityBenefitCard {
@@ -113,22 +116,77 @@ export function SecurityObsessedSection() {
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, amount: 0.2 }}
             transition={{ duration: shouldReduceMotion ? 0 : 0.5, ease: [0.16, 1, 0.3, 1] }}
-            className="flex justify-center sm:justify-end shrink-0 sm:-mb-4 sm:mr-1 relative z-20 pointer-events-none select-none"
+            className="flex justify-center sm:justify-end shrink-0 sm:-mb-5 sm:mr-1 relative z-20"
           >
-            <motion.div
-              className="will-change-transform"
-              style={shouldReduceMotion ? undefined : { y: keysParallaxY, rotate: keysRotate, scale: keysScale }}
+            <ParallaxScene
+              className="w-44 h-44 sm:w-52 sm:h-52 lg:w-60 lg:h-60"
+              stageClassName="relative w-full h-full flex items-center justify-center"
+              planeClassName="relative w-full h-full flex items-center justify-center"
+              showMotionControl={false}
+              renderLighting={false}
+              damping={0.1}
+              maxTiltDeg={5}
+              perspective={900}
             >
-              <img
-                src={securityKeysCluster}
-                alt="3D padlock, brass and steel room keys, RFID fob, and Room 101 Hosteliq metal tag"
-                width={720}
-                height={720}
-                loading="lazy"
-                decoding="async"
-                className="landing-keys-float w-40 h-40 sm:w-48 sm:h-48 lg:w-56 lg:h-56 object-contain mix-blend-multiply [filter:contrast(1.03)_brightness(1.01)] [mask-image:radial-gradient(closest-side,black_62%,rgba(0,0,0,0.45)_82%,transparent_98%)] [-webkit-mask-image:radial-gradient(closest-side,black_62%,rgba(0,0,0,0.45)_82%,transparent_98%)]"
-              />
-            </motion.div>
+              {/* Layer 2 — Translucent frosted lavender & mint glass security halo rings */}
+              <ParallaxLayer
+                depth={0.22}
+                maxMove={12}
+                maxRotate={1}
+                className="pointer-events-none select-none absolute -inset-3 flex items-center justify-center z-0"
+              >
+                <img
+                  src={securityVaultHalo}
+                  alt="Translucent concentric lavender and emerald security halo rings"
+                  width={640}
+                  height={640}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-contain opacity-90"
+                />
+              </ParallaxLayer>
+
+              {/* Layer 3 — Crisp transparent padlock, keys, RFID fob & Hosteliq tag */}
+              <ParallaxLayer
+                depth={0.5}
+                maxMove={18}
+                maxRotate={2}
+                className="pointer-events-none select-none relative z-10 flex items-center justify-center w-full h-full"
+              >
+                <motion.div
+                  className="will-change-transform w-full h-full flex items-center justify-center"
+                  style={shouldReduceMotion ? undefined : { y: keysParallaxY, rotate: keysRotate, scale: keysScale }}
+                >
+                  <img
+                    src={securityKeysCluster}
+                    alt="3D padlock, brass and steel room keys, RFID fob, and Room 101 Hosteliq metal tag"
+                    width={640}
+                    height={640}
+                    loading="lazy"
+                    decoding="async"
+                    className="landing-keys-float w-[92%] h-[92%] object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.18))]"
+                  />
+                </motion.div>
+              </ParallaxLayer>
+
+              {/* Layer 4 — Floating beveled emerald verification shield prism */}
+              <ParallaxLayer
+                depth={0.85}
+                maxMove={26}
+                maxRotate={3.5}
+                className="pointer-events-none select-none absolute -bottom-1 -left-2 sm:-left-4 z-20 w-14 h-14 sm:w-16 sm:h-16"
+              >
+                <img
+                  src={securityEmeraldSeal}
+                  alt="Glossy beveled emerald and obsidian security shield checkmark badge"
+                  width={384}
+                  height={384}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-contain [filter:drop-shadow(0_10px_16px_rgba(15,23,42,0.28))]"
+                />
+              </ParallaxLayer>
+            </ParallaxScene>
           </motion.div>
         </div>
 

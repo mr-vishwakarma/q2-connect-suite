@@ -224,6 +224,21 @@
   transition: opacity 220ms ease;
 }
 
+/* Page 5 — Dark Obsidian Directional Rim Light Sheen */
+.mobile-ps-rimlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  background: radial-gradient(
+    52% 48% at var(--ps-lx, 68%) var(--ps-ly, 42%),
+    rgba(207, 168, 255, calc(0.08 + var(--ps-light-opacity, 0) * 0.14)) 0%,
+    rgba(45, 212, 191, 0.05) 45%,
+    transparent 76%
+  );
+  transition: opacity 220ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .landing-pill-cta,
   .landing-cta-arrow,
@@ -244,7 +259,8 @@
   .landing-scroll-progress,
   .landing-tilt-glare,
   .landing-typing-cursor,
-  .hero-ps-sunbeams {
+  .hero-ps-sunbeams,
+  .mobile-ps-rimlight {
     display: none;
   }
 }

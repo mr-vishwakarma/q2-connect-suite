@@ -207,4 +207,41 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     expect(override.container.querySelector('[data-hero-scene="single-image"]')).toBeInTheDocument();
     expect(override.queryByTestId('hero-parallax-motion-toggle')).not.toBeInTheDocument();
   });
+
+  it('wires transparent WebP cutouts and spatial depth across Pages 3, 4, and 5', async () => {
+    const { container } = renderLandingPage();
+
+    await screen.findByRole('heading', { name: /Hostel operations at your fingertips/i }, { timeout: 4000 });
+
+    const featureSrc = readFileSync(
+      resolve(process.cwd(), 'src/components/landing/stylecraft/FeaturePillarsSection.tsx'),
+      'utf8'
+    );
+    expect(featureSrc).toContain('cutouts/feature-rooms-beds.webp');
+    expect(featureSrc).not.toContain('createEdgeBlendStyle');
+
+    const securitySrc = readFileSync(
+      resolve(process.cwd(), 'src/components/landing/stylecraft/SecurityObsessedSection.tsx'),
+      'utf8'
+    );
+    expect(securitySrc).toContain('security-l2-vault-halo.webp');
+    expect(securitySrc).toContain('security-l4-emerald-seal.webp');
+    expect(securitySrc).not.toContain('mix-blend-multiply');
+
+    const mobileSrc = readFileSync(
+      resolve(process.cwd(), 'src/components/landing/stylecraft/MobileAppShowcaseSection.tsx'),
+      'utf8'
+    );
+    expect(mobileSrc).toContain('mobile-l1-obsidian-bg.webp');
+    expect(mobileSrc).toContain('mobile-l4-rfid-card.webp');
+    expect(mobileSrc).toContain('mobile-l4-qr-tile.webp');
+    expect(mobileSrc).not.toContain('mix-blend-lighten');
+
+    const securitySection = container.querySelector('#security');
+    expect(securitySection?.querySelectorAll('[data-parallax-depth]')).toHaveLength(3);
+
+    const mobileSection = container.querySelector('#mobile-portal');
+    expect(mobileSection?.querySelectorAll('[data-parallax-depth]')).toHaveLength(6);
+    expect(mobileSection?.querySelector('.mobile-ps-rimlight')).toBeInTheDocument();
+  });
 });

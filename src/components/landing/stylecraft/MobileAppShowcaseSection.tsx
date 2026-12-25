@@ -20,7 +20,11 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import mobileWardenCluster from '@/assets/landing/mobile-warden-cluster.jpg';
+import { ParallaxLayer, ParallaxScene } from '@/components/ParallaxScene';
+import mobileWardenCluster from '@/assets/landing/cutouts/mobile-warden-cluster.webp';
+import mobileObsidianBg from '@/assets/landing/spatial/mobile-l1-obsidian-bg.webp';
+import mobileRfidCard from '@/assets/landing/spatial/mobile-l4-rfid-card.webp';
+import mobileQrTile from '@/assets/landing/spatial/mobile-l4-qr-tile.webp';
 
 type QuickActionTab = 'allotment' | 'payments' | 'daily';
 
@@ -139,17 +143,42 @@ export function MobileAppShowcaseSection() {
     <section
       ref={sectionRef}
       id="mobile-portal"
-      className="relative w-full bg-[#080C12] text-white py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 overflow-hidden"
+      className="relative w-full bg-[#080C12] text-white overflow-hidden"
       aria-labelledby="mobile-showcase-heading"
     >
-      {/* Ambient obsidian radial lighting with subtle vertical parallax */}
-      <motion.div
-        style={shouldReduceMotion ? undefined : { y: glowParallaxY }}
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_22%_38%,rgba(59,124,246,0.14),transparent_52%),radial-gradient(ellipse_at_72%_52%,rgba(45,212,191,0.1),transparent_48%)] will-change-transform"
-        aria-hidden="true"
-      />
+      <ParallaxScene
+        className="w-full"
+        stageClassName="relative w-full py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 overflow-hidden"
+        planeClassName="relative w-full"
+        showMotionControl={false}
+        renderLighting={false}
+        damping={0.09}
+        maxTiltDeg={0}
+        perspective={1200}
+      >
+        {/* Layer 1 — Dark moody architectural studio atmosphere (subtle spatial depth) */}
+        <ParallaxLayer
+          depth={0.08}
+          maxMove={10}
+          maxRotate={0}
+          className="pointer-events-none select-none absolute -inset-[4%] w-[108%] h-[108%] z-0"
+        >
+          <motion.img
+            src={mobileObsidianBg}
+            alt="Dark obsidian architectural studio backdrop with soft sapphire, teal, and violet atmospheric lighting"
+            width={1600}
+            height={900}
+            loading="lazy"
+            decoding="async"
+            style={shouldReduceMotion ? undefined : { y: glowParallaxY }}
+            className="w-full h-full object-cover object-center opacity-90 will-change-transform"
+          />
+        </ParallaxLayer>
 
-      <div className="relative z-10 max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center">
+        {/* Layer 5 — Dynamic subtle obsidian rim light & directional sheen */}
+        <div aria-hidden="true" className="mobile-ps-rimlight" />
+
+        <div className="relative z-10 max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center">
         {/* Left Column: Editorial Headline, Coral Portal Card & Truthful Facts */}
         <motion.div
           initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 18 }}
@@ -236,34 +265,93 @@ export function MobileAppShowcaseSection() {
             className="relative w-full flex flex-col sm:flex-row items-center justify-center lg:justify-end gap-4 sm:gap-0 mx-auto lg:mx-0"
             style={{ perspective: '1200px' }}
           >
-            {/* Glowing 3D hostel cluster positioned beside the phone bezel with opposing scroll parallax */}
-            <motion.div
-              style={
-                shouldReduceMotion
-                  ? undefined
-                  : { y: clusterY, rotate: clusterRotate, scale: clusterScale }
-              }
-              className="hidden sm:flex items-end justify-center w-40 md:w-40 lg:w-44 xl:w-60 aspect-square shrink-0 sm:-mr-6 md:-mr-8 lg:-mr-6 xl:-mr-5 z-0 pointer-events-none select-none self-center sm:mt-16 will-change-transform"
+            {/* Layer 2 — Rear subtle frosted orbital halo ring behind the cluster & phone */}
+            <ParallaxLayer
+              depth={0.26}
+              maxMove={14}
+              maxRotate={1}
+              className="hidden sm:block pointer-events-none absolute right-2 top-8 w-[380px] h-[380px] lg:w-[440px] lg:h-[440px] rounded-full border border-[#CFA8FF]/18 bg-[radial-gradient(circle,rgba(59,124,246,0.10)_0%,rgba(45,212,191,0.06)_48%,transparent_72%)] z-0"
+            >
+              <span aria-hidden="true" />
+            </ParallaxLayer>
+
+            {/* Layer 4 — Floating matte-obsidian smart RFID keycard (top-left foreground) */}
+            <ParallaxLayer
+              depth={0.82}
+              maxMove={26}
+              maxRotate={3}
+              className="hidden sm:block pointer-events-none select-none absolute -top-6 left-2 lg:left-4 xl:left-6 w-20 lg:w-24 xl:w-28 aspect-square z-30"
             >
               <img
-                src={mobileWardenCluster}
-                alt="3D glowing glass hostel building, gold room key, rupee coin, and bunk bed for mobile warden management"
-                width={720}
-                height={720}
+                src={mobileRfidCard}
+                alt="Floating matte-obsidian smart RFID hostel keycard with electric-lime edge trim"
+                width={320}
+                height={320}
                 loading="lazy"
                 decoding="async"
-                className="w-full h-full object-contain mix-blend-lighten [mask-image:radial-gradient(closest-side,black_54%,rgba(0,0,0,0.42)_76%,transparent_95%)] [-webkit-mask-image:radial-gradient(closest-side,black_54%,rgba(0,0,0,0.42)_76%,transparent_95%)]"
+                className="w-full h-full object-contain [filter:drop-shadow(0_16px_24px_rgba(0,0,0,0.6))]"
               />
-            </motion.div>
+            </ParallaxLayer>
 
-            {/* Realistic Dark Phone Bezel with subtle scroll-linked 3D rotation & zoom */}
+            {/* Layer 4 — Floating smoked-glass coral QR verification tile (bottom-right foreground) */}
+            <ParallaxLayer
+              depth={0.82}
+              maxMove={28}
+              maxRotate={3}
+              className="hidden sm:block pointer-events-none select-none absolute -bottom-7 -right-2 lg:-right-4 w-20 lg:w-24 xl:w-28 aspect-square z-30"
+            >
+              <img
+                src={mobileQrTile}
+                alt="Floating dark smoked-glass and coral QR receipt verification tile"
+                width={320}
+                height={320}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-contain [filter:drop-shadow(0_16px_24px_rgba(0,0,0,0.65))]"
+              />
+            </ParallaxLayer>
+
+            {/* Layer 3a — Glowing transparent 3D glass hostel cluster */}
+            <ParallaxLayer
+              depth={0.44}
+              maxMove={18}
+              maxRotate={1.5}
+              className="hidden sm:flex items-end justify-center w-40 md:w-40 lg:w-44 xl:w-60 aspect-square shrink-0 sm:-mr-6 md:-mr-8 lg:-mr-6 xl:-mr-5 z-10 pointer-events-none select-none self-center sm:mt-16"
+            >
+              <motion.div
+                style={
+                  shouldReduceMotion
+                    ? undefined
+                    : { y: clusterY, rotate: clusterRotate, scale: clusterScale }
+                }
+                className="w-full h-full will-change-transform"
+              >
+                <img
+                  src={mobileWardenCluster}
+                  alt="3D glowing glass hostel building, gold room key, rupee coin, and bunk bed for mobile warden management"
+                  width={640}
+                  height={640}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-contain [filter:drop-shadow(0_20px_30px_rgba(0,0,0,0.55))]"
+                />
+              </motion.div>
+            </ParallaxLayer>
+
+            {/* Layer 3b — Realistic Dark Phone Bezel (interactive tabs stay razor-sharp!) */}
+            <ParallaxLayer
+              depth={0.32}
+              maxMove={12}
+              maxRotate={1}
+              className="relative z-20 shrink w-full max-w-[330px] sm:max-w-[348px] xl:max-w-[368px]"
+            >
             <motion.div
               style={
                 shouldReduceMotion
                   ? undefined
                   : { y: phoneY, rotateY: phoneRotateY, scale: phoneScale, transformStyle: 'preserve-3d' }
               }
-              className="w-full max-w-[330px] sm:max-w-[348px] xl:max-w-[368px] shrink rounded-[36px] border-[6px] border-slate-800/90 bg-[#0D1117] ring-1 ring-white/10 shadow-[0_30px_80px_-15px_rgba(0,0,0,0.85)] overflow-hidden relative z-10 will-change-transform"
+              className="w-full rounded-[36px] border-[6px] border-slate-800/90 bg-[#0D1117] ring-1 ring-white/10 shadow-[0_30px_80px_-15px_rgba(0,0,0,0.85)] overflow-hidden relative will-change-transform"
             >
               {/* Top Phone Status Bar */}
               <div className="flex items-center justify-between px-5 pt-3 pb-2 text-slate-200">
@@ -432,9 +520,11 @@ export function MobileAppShowcaseSection() {
                 </div>
               </div>
             </motion.div>
+            </ParallaxLayer>
           </div>
         </motion.div>
       </div>
+      </ParallaxScene>
     </section>
   );
 }

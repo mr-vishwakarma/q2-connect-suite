@@ -3,10 +3,10 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { TiltCard3D } from './TiltCard3D';
-import featureRoomsBedsImg from '@/assets/landing/feature-rooms-beds.jpg';
-import featureStudentRosterImg from '@/assets/landing/feature-student-roster.jpg';
-import featureFeesPaymentsImg from '@/assets/landing/feature-fees-payments.jpg';
-import featureDailyOpsImg from '@/assets/landing/feature-daily-ops.jpg';
+import featureRoomsBedsImg from '@/assets/landing/cutouts/feature-rooms-beds.webp';
+import featureStudentRosterImg from '@/assets/landing/cutouts/feature-student-roster.webp';
+import featureFeesPaymentsImg from '@/assets/landing/cutouts/feature-fees-payments.webp';
+import featureDailyOpsImg from '@/assets/landing/cutouts/feature-daily-ops.webp';
 
 interface FeaturePillar {
   id: string;
@@ -19,7 +19,7 @@ interface FeaturePillar {
   imageAlt: string;
   cardSurfaceClass: string;
   wrapperShadowClass: string;
-  topEdgeHex: string;
+  haloBgClass: string;
   focusOffsetClass: string;
 }
 
@@ -38,7 +38,7 @@ const FEATURE_PILLARS: FeaturePillar[] = [
     cardSurfaceClass: 'bg-[#D3FC38] text-[#080D17]',
     wrapperShadowClass:
       'drop-shadow-[0_10px_24px_rgba(10,13,20,0.06)] hover:drop-shadow-[0_18px_36px_rgba(10,13,20,0.12)] focus-within:drop-shadow-[0_18px_36px_rgba(10,13,20,0.12)]',
-    topEdgeHex: '#D3FC38',
+    haloBgClass: 'bg-white/40 border-white/55',
     focusOffsetClass: 'focus-visible:ring-offset-[#D3FC38]',
   },
   {
@@ -55,7 +55,7 @@ const FEATURE_PILLARS: FeaturePillar[] = [
     cardSurfaceClass: 'bg-[#3D7EF6] text-[#080D17]',
     wrapperShadowClass:
       'drop-shadow-[0_10px_24px_rgba(10,13,20,0.07)] hover:drop-shadow-[0_18px_36px_rgba(10,13,20,0.14)] focus-within:drop-shadow-[0_18px_36px_rgba(10,13,20,0.14)]',
-    topEdgeHex: '#3D7EF6',
+    haloBgClass: 'bg-white/22 border-white/35',
     focusOffsetClass: 'focus-visible:ring-offset-[#3D7EF6]',
   },
   {
@@ -72,7 +72,7 @@ const FEATURE_PILLARS: FeaturePillar[] = [
     cardSurfaceClass: 'bg-[#FF986D] text-[#080D17]',
     wrapperShadowClass:
       'drop-shadow-[0_10px_24px_rgba(10,13,20,0.06)] hover:drop-shadow-[0_18px_36px_rgba(10,13,20,0.12)] focus-within:drop-shadow-[0_18px_36px_rgba(10,13,20,0.12)]',
-    topEdgeHex: '#FF986D',
+    haloBgClass: 'bg-white/32 border-white/45',
     focusOffsetClass: 'focus-visible:ring-offset-[#FF986D]',
   },
   {
@@ -90,21 +90,10 @@ const FEATURE_PILLARS: FeaturePillar[] = [
       'bg-white border border-slate-200/90 sm:border-0 text-[#080D17]',
     wrapperShadowClass:
       'drop-shadow-[0_10px_26px_rgba(15,23,42,0.07)] hover:drop-shadow-[0_18px_38px_rgba(15,23,42,0.12)] focus-within:drop-shadow-[0_18px_38px_rgba(15,23,42,0.12)]',
-    topEdgeHex: '#FFFFFF',
+    haloBgClass: 'bg-[#CFA8FF]/16 border-[#CFA8FF]/30',
     focusOffsetClass: 'focus-visible:ring-offset-white',
   },
 ];
-
-function createEdgeBlendStyle(hexColor: string) {
-  return {
-    backgroundImage: [
-      `linear-gradient(to bottom, ${hexColor} 0%, transparent 16%)`,
-      `linear-gradient(to top, ${hexColor} 0%, transparent 16%)`,
-      `linear-gradient(to right, ${hexColor} 0%, transparent 16%)`,
-      `linear-gradient(to left, ${hexColor} 0%, transparent 16%)`,
-    ].join(', '),
-  };
-}
 
 /**
  * Editorial 4-pillar product feature showcase section ("Everything your hostel needs").
@@ -173,27 +162,30 @@ export function FeaturePillarsSection() {
                     card.cardSurfaceClass
                   )}
                 >
-                  {/* Upper 3D Visual Container */}
+                  {/* Upper Multi-Layer 3D Cutout Visual Container */}
                   <div className="px-2.5 pt-3.5 sm:px-4 sm:pt-5 pb-1 flex items-center justify-center">
                     <div className="relative w-full aspect-[5/4] flex items-center justify-center">
-                      <div className="landing-tilt-art relative h-full aspect-square max-w-full flex items-center justify-center overflow-hidden">
+                      {/* Rear soft depth ring sitting beneath the transparent cutout */}
+                      <div
+                        aria-hidden="true"
+                        className={cn(
+                          'pointer-events-none absolute w-[74%] aspect-square rounded-full border transition-transform duration-500 ease-out group-hover:scale-105',
+                          card.haloBgClass
+                        )}
+                      />
+                      <div className="landing-tilt-art relative z-10 h-full aspect-square max-w-full flex items-center justify-center">
                         <img
                           src={card.image}
                           alt={card.imageAlt}
-                          width={720}
-                          height={720}
+                          width={640}
+                          height={640}
                           loading="lazy"
                           decoding="async"
                           className={cn(
-                            'w-full h-full object-contain select-none',
+                            'w-full h-full object-contain select-none [filter:drop-shadow(0_14px_18px_rgba(8,13,23,0.18))]',
                             !shouldReduceMotion &&
-                              'transition-transform duration-500 ease-out group-hover:scale-[1.06]'
+                              'transition-transform duration-500 ease-out group-hover:scale-[1.08]'
                           )}
-                        />
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0"
-                          style={createEdgeBlendStyle(card.topEdgeHex)}
                         />
                       </div>
                     </div>
