@@ -26,8 +26,8 @@ export function HeroBackground({
     offset: ['start start', 'end start'],
   });
 
-  const y = useTransform(scrollYProgress, [0, 1], ['-2%', '6%']);
-  const scale = useTransform(scrollYProgress, [0, 1], [1.05, 1.1]);
+  const y = useTransform(scrollYProgress, [0, 1], ['-3%', '10%']);
+  const scale = useTransform(scrollYProgress, [0, 1], [1.04, 1.14]);
 
   return (
     <div

@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 import {
   ArrowUpRight,
   Battery,
@@ -122,16 +122,30 @@ const QUICK_ACTIONS: readonly QuickActionItem[] = [
 export function MobileAppShowcaseSection() {
   const shouldReduceMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useState<QuickActionTab>('allotment');
+  const sectionRef = useRef<HTMLElement>(null);
+  const { scrollYProgress } = useScroll({
+    target: sectionRef,
+    offset: ['start end', 'end start'],
+  });
+  const glowParallaxY = useTransform(scrollYProgress, [0, 1], [-18, 18]);
+  const clusterY = useTransform(scrollYProgress, [0, 1], [26, -20]);
+  const clusterRotate = useTransform(scrollYProgress, [0, 1], [-5, 4]);
+  const clusterScale = useTransform(scrollYProgress, [0, 0.5, 1], [0.95, 1.05, 0.98]);
+  const phoneY = useTransform(scrollYProgress, [0, 1], [16, -12]);
+  const phoneRotateY = useTransform(scrollYProgress, [0, 0.45, 1], [-5, 0, 2]);
+  const phoneScale = useTransform(scrollYProgress, [0, 0.45, 1], [0.95, 1, 0.99]);
 
   return (
     <section
+      ref={sectionRef}
       id="mobile-portal"
       className="relative w-full bg-[#080C12] text-white py-16 sm:py-24 lg:py-28 px-4 sm:px-6 lg:px-10 overflow-hidden"
       aria-labelledby="mobile-showcase-heading"
     >
-      {/* Ambient obsidian radial lighting */}
-      <div
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_22%_38%,rgba(59,124,246,0.12),transparent_52%),radial-gradient(ellipse_at_72%_52%,rgba(45,212,191,0.08),transparent_48%)]"
+      {/* Ambient obsidian radial lighting with subtle vertical parallax */}
+      <motion.div
+        style={shouldReduceMotion ? undefined : { y: glowParallaxY }}
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_22%_38%,rgba(59,124,246,0.14),transparent_52%),radial-gradient(ellipse_at_72%_52%,rgba(45,212,191,0.1),transparent_48%)] will-change-transform"
         aria-hidden="true"
       />
 
@@ -218,9 +232,19 @@ export function MobileAppShowcaseSection() {
           }}
           className="lg:col-span-7 flex justify-center lg:justify-end"
         >
-          <div className="relative w-full flex flex-col sm:flex-row items-center justify-center lg:justify-end gap-4 sm:gap-0 mx-auto lg:mx-0">
-            {/* Glowing 3D hostel cluster positioned beside the phone bezel without obstructing UI (hidden on extra-narrow <640px phones) */}
-            <div className="hidden sm:flex items-end justify-center w-40 md:w-40 lg:w-44 xl:w-60 aspect-square shrink-0 sm:-mr-6 md:-mr-8 lg:-mr-6 xl:-mr-5 z-0 pointer-events-none select-none self-center sm:mt-16">
+          <div
+            className="relative w-full flex flex-col sm:flex-row items-center justify-center lg:justify-end gap-4 sm:gap-0 mx-auto lg:mx-0"
+            style={{ perspective: '1200px' }}
+          >
+            {/* Glowing 3D hostel cluster positioned beside the phone bezel with opposing scroll parallax */}
+            <motion.div
+              style={
+                shouldReduceMotion
+                  ? undefined
+                  : { y: clusterY, rotate: clusterRotate, scale: clusterScale }
+              }
+              className="hidden sm:flex items-end justify-center w-40 md:w-40 lg:w-44 xl:w-60 aspect-square shrink-0 sm:-mr-6 md:-mr-8 lg:-mr-6 xl:-mr-5 z-0 pointer-events-none select-none self-center sm:mt-16 will-change-transform"
+            >
               <img
                 src={mobileWardenCluster}
                 alt="3D glowing glass hostel building, gold room key, rupee coin, and bunk bed for mobile warden management"
@@ -230,10 +254,17 @@ export function MobileAppShowcaseSection() {
                 decoding="async"
                 className="w-full h-full object-contain mix-blend-lighten [mask-image:radial-gradient(closest-side,black_54%,rgba(0,0,0,0.42)_76%,transparent_95%)] [-webkit-mask-image:radial-gradient(closest-side,black_54%,rgba(0,0,0,0.42)_76%,transparent_95%)]"
               />
-            </div>
+            </motion.div>
 
-            {/* Realistic Dark Phone Bezel */}
-            <div className="w-full max-w-[330px] sm:max-w-[348px] xl:max-w-[368px] shrink rounded-[36px] border-[6px] border-slate-800/90 bg-[#0D1117] ring-1 ring-white/10 shadow-[0_30px_80px_-15px_rgba(0,0,0,0.85)] overflow-hidden relative z-10">
+            {/* Realistic Dark Phone Bezel with subtle scroll-linked 3D rotation & zoom */}
+            <motion.div
+              style={
+                shouldReduceMotion
+                  ? undefined
+                  : { y: phoneY, rotateY: phoneRotateY, scale: phoneScale, transformStyle: 'preserve-3d' }
+              }
+              className="w-full max-w-[330px] sm:max-w-[348px] xl:max-w-[368px] shrink rounded-[36px] border-[6px] border-slate-800/90 bg-[#0D1117] ring-1 ring-white/10 shadow-[0_30px_80px_-15px_rgba(0,0,0,0.85)] overflow-hidden relative z-10 will-change-transform"
+            >
               {/* Top Phone Status Bar */}
               <div className="flex items-center justify-between px-5 pt-3 pb-2 text-slate-200">
                 <span className="text-[11px] font-semibold tabular-nums">09:41</span>
@@ -400,7 +431,7 @@ export function MobileAppShowcaseSection() {
                   })}
                 </div>
               </div>
-            </div>
+            </motion.div>
           </div>
         </motion.div>
       </div>

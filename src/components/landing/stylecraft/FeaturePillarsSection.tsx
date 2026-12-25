@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { TiltCard3D } from './TiltCard3D';
 import featureRoomsBedsImg from '@/assets/landing/feature-rooms-beds.jpg';
 import featureStudentRosterImg from '@/assets/landing/feature-student-roster.jpg';
 import featureFeesPaymentsImg from '@/assets/landing/feature-fees-payments.jpg';
@@ -137,91 +138,103 @@ export function FeaturePillarsSection() {
           </p>
         </motion.div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4" style={{ perspective: '1100px' }}>
           {FEATURE_PILLARS.map((card, idx) => (
             <motion.div
               key={card.id}
-              initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
+              initial={
+                shouldReduceMotion
+                  ? { opacity: 1, y: 0, scale: 1, rotateX: 0 }
+                  : { opacity: 0, y: 28, scale: 0.93, rotateX: 8 }
+              }
+              whileInView={{ opacity: 1, y: 0, scale: 1, rotateX: 0 }}
               viewport={{ once: true, amount: 0.15 }}
               transition={{
-                duration: shouldReduceMotion ? 0 : 0.48,
-                delay: shouldReduceMotion ? 0 : idx * 0.06,
+                duration: shouldReduceMotion ? 0 : 0.52,
+                delay: shouldReduceMotion ? 0 : idx * 0.07,
                 ease: [0.16, 1, 0.3, 1],
               }}
-              className={cn(
-                'h-full transition-[filter,transform] duration-300',
-                !shouldReduceMotion && 'hover:-translate-y-1 focus-within:-translate-y-1',
-                card.wrapperShadowClass
-              )}
+              className="h-full"
             >
-              <article
+              <TiltCard3D
+                data-tilt-card={card.id}
+                maxTilt={10}
+                perspective={950}
+                glare
+                glareClassName="rounded-2xl sm:rounded-none landing-card-chamfer"
                 className={cn(
-                  'group relative h-full flex flex-col justify-between overflow-hidden rounded-2xl sm:rounded-none landing-card-chamfer',
-                  card.cardSurfaceClass
+                  'h-full transition-[filter] duration-300',
+                  card.wrapperShadowClass
                 )}
               >
-                {/* Upper 3D Visual Container */}
-                <div className="px-2.5 pt-3.5 sm:px-4 sm:pt-5 pb-1 flex items-center justify-center">
-                  <div className="relative w-full aspect-[5/4] flex items-center justify-center">
-                    <div className="relative h-full aspect-square max-w-full flex items-center justify-center overflow-hidden">
-                      <img
-                        src={card.image}
-                        alt={card.imageAlt}
-                        width={720}
-                        height={720}
-                        loading="lazy"
-                        decoding="async"
-                        className={cn(
-                          'w-full h-full object-contain select-none',
-                          !shouldReduceMotion &&
-                            'transition-transform duration-500 ease-out group-hover:scale-[1.03]'
-                        )}
-                      />
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0"
-                        style={createEdgeBlendStyle(card.topEdgeHex)}
-                      />
+                <article
+                  className={cn(
+                    'group relative h-full flex flex-col justify-between overflow-hidden rounded-2xl sm:rounded-none landing-card-chamfer',
+                    card.cardSurfaceClass
+                  )}
+                >
+                  {/* Upper 3D Visual Container */}
+                  <div className="px-2.5 pt-3.5 sm:px-4 sm:pt-5 pb-1 flex items-center justify-center">
+                    <div className="relative w-full aspect-[5/4] flex items-center justify-center">
+                      <div className="landing-tilt-art relative h-full aspect-square max-w-full flex items-center justify-center overflow-hidden">
+                        <img
+                          src={card.image}
+                          alt={card.imageAlt}
+                          width={720}
+                          height={720}
+                          loading="lazy"
+                          decoding="async"
+                          className={cn(
+                            'w-full h-full object-contain select-none',
+                            !shouldReduceMotion &&
+                              'transition-transform duration-500 ease-out group-hover:scale-[1.06]'
+                          )}
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0"
+                          style={createEdgeBlendStyle(card.topEdgeHex)}
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Card Copy & Action Footer */}
-                <div className="flex-1 flex flex-col justify-between p-3 sm:p-4 pt-1.5 sm:pt-2">
-                  <div className="space-y-1 sm:space-y-1.5">
-                    <h3 className="font-display font-extrabold text-lg sm:text-2xl leading-[1.04] tracking-tight text-[#080D17]">
-                      {card.title}
-                    </h3>
-                    <p className="text-[11px] sm:text-xs text-[#080D17]/90 leading-snug sm:leading-relaxed">
-                      {card.description}
-                    </p>
-                  </div>
+                  {/* Card Copy & Action Footer */}
+                  <div className="flex-1 flex flex-col justify-between p-3 sm:p-4 pt-1.5 sm:pt-2">
+                    <div className="space-y-1 sm:space-y-1.5">
+                      <h3 className="font-display font-extrabold text-lg sm:text-2xl leading-[1.04] tracking-tight text-[#080D17]">
+                        {card.title}
+                      </h3>
+                      <p className="text-[11px] sm:text-xs text-[#080D17]/90 leading-snug sm:leading-relaxed">
+                        {card.description}
+                      </p>
+                    </div>
 
-                  <div className="pt-3 sm:pt-4 mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-                    <Link
-                      to={card.href}
-                      className={cn(
-                        'group/cta inline-flex items-center justify-center gap-1 rounded-full bg-[#0B0E14] hover:bg-[#171D29] text-white px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 landing-pill-cta focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#080D17] focus-visible:ring-offset-2',
-                        card.focusOffsetClass
-                      )}
-                    >
-                      <span>{card.ctaLabel}</span>
-                      <ArrowRight
+                    <div className="pt-3 sm:pt-4 mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                      <Link
+                        to={card.href}
                         className={cn(
-                          'w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 landing-cta-arrow',
-                          !shouldReduceMotion &&
-                            'transition-transform duration-200 group-hover/cta:translate-x-0.5 group-focus-visible/cta:translate-x-0.5'
+                          'group/cta inline-flex items-center justify-center gap-1 rounded-full bg-[#0B0E14] hover:bg-[#171D29] text-white px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 landing-pill-cta focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#080D17] focus-visible:ring-offset-2',
+                          card.focusOffsetClass
                         )}
-                        aria-hidden="true"
-                      />
-                    </Link>
-                    <span className="hidden sm:inline text-[10px] font-medium text-[#080D17]/80 leading-tight">
-                      {card.microLabel}
-                    </span>
+                      >
+                        <span>{card.ctaLabel}</span>
+                        <ArrowRight
+                          className={cn(
+                            'w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 landing-cta-arrow',
+                            !shouldReduceMotion &&
+                              'transition-transform duration-200 group-hover/cta:translate-x-0.5 group-focus-visible/cta:translate-x-0.5'
+                          )}
+                          aria-hidden="true"
+                        />
+                      </Link>
+                      <span className="hidden sm:inline text-[10px] font-medium text-[#080D17]/80 leading-tight">
+                        {card.microLabel}
+                      </span>
+                    </div>
                   </div>
-                </div>
-              </article>
+                </article>
+              </TiltCard3D>
             </motion.div>
           ))}
         </div>

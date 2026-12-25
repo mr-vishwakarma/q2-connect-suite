@@ -114,6 +114,51 @@
   will-change: transform;
 }
 
+/* 3D Perspective Tilt Stage & Cursor-Tracked Specular Glare */
+.landing-tilt-stage {
+  perspective: 950px;
+  transform-style: preserve-3d;
+}
+
+.landing-tilt-plane {
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.landing-tilt-glare {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 25;
+  opacity: var(--tilt-glare-opacity, 0);
+  transition: opacity 220ms ease;
+  background: radial-gradient(
+    280px circle at var(--tilt-gx, 50%) var(--tilt-gy, 35%),
+    rgba(255, 255, 255, 0.3),
+    rgba(255, 255, 255, 0.08) 42%,
+    transparent 70%
+  );
+  mix-blend-mode: soft-light;
+}
+
+/* Inner parallax artwork shift driven by TiltCard3D CSS vars (clip-path safe!) */
+.landing-tilt-art {
+  transform: translate3d(var(--tilt-ox, 0px), var(--tilt-oy, 0px), 0);
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+@media (max-width: 639px) {
+  .landing-tilt-stage {
+    perspective: none;
+  }
+
+  .landing-tilt-glare {
+    display: none;
+  }
+}
+
 @keyframes landingKeysFloat {
   0%,
   100% {
@@ -131,13 +176,17 @@
   .landing-scroll-progress,
   .landing-footer-link,
   .landing-footer-link::after,
-  .landing-keys-float {
+  .landing-keys-float,
+  .landing-tilt-plane,
+  .landing-tilt-art,
+  .landing-tilt-glare {
     transition: none !important;
     animation: none !important;
     transform: none !important;
   }
 
-  .landing-scroll-progress {
+  .landing-scroll-progress,
+  .landing-tilt-glare {
     display: none;
   }
 }

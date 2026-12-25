@@ -160,8 +160,28 @@ export function DashboardShowcaseSection() {
     target: stageRef,
     offset: ['start end', 'end start'],
   });
-  const emblemParallaxUp = useTransform(scrollYProgress, [0, 1], [14, -14]);
-  const emblemParallaxDown = useTransform(scrollYProgress, [0, 1], [-12, 12]);
+  const purpleScale = useTransform(scrollYProgress, [0, 0.5, 1], [0.92, 1, 0.97]);
+  const purpleY = useTransform(scrollYProgress, [0, 1], [18, -14]);
+
+  const leftPanelY = useTransform(scrollYProgress, [0, 0.5, 1], [26, 0, -10]);
+  const leftPanelRotateX = useTransform(scrollYProgress, [0, 0.45, 1], [7, 0, -2]);
+  const leftPanelRotateY = useTransform(scrollYProgress, [0, 0.45, 1], [4, 0, -1]);
+  const leftPanelScale = useTransform(scrollYProgress, [0, 0.45, 1], [0.95, 1, 0.99]);
+
+  const rightPanelY = useTransform(scrollYProgress, [0, 0.5, 1], [42, -8, -20]);
+  const rightPanelRotateX = useTransform(scrollYProgress, [0, 0.45, 1], [8, 0, -2]);
+  const rightPanelRotateY = useTransform(scrollYProgress, [0, 0.45, 1], [-4, 0, 1]);
+  const rightPanelScale = useTransform(scrollYProgress, [0, 0.45, 1], [0.94, 1, 0.99]);
+
+  const emblem1Y = useTransform(scrollYProgress, [0, 1], [22, -24]);
+  const emblem1Rotate = useTransform(scrollYProgress, [0, 1], [-12, 4]);
+  const emblem2Y = useTransform(scrollYProgress, [0, 1], [-18, 22]);
+  const emblem2Rotate = useTransform(scrollYProgress, [0, 1], [10, -6]);
+  const emblem3Y = useTransform(scrollYProgress, [0, 1], [-22, 18]);
+  const emblem3Rotate = useTransform(scrollYProgress, [0, 1], [16, -2]);
+  const emblem4Y = useTransform(scrollYProgress, [0, 1], [24, -18]);
+  const emblem4Rotate = useTransform(scrollYProgress, [0, 1], [-8, 8]);
+  const emblemScale = useTransform(scrollYProgress, [0, 0.5, 1], [0.92, 1.06, 0.98]);
   const panelData = LEFT_PANEL_DATA[activeTab];
 
   return (
@@ -175,17 +195,19 @@ export function DashboardShowcaseSection() {
         <div
           ref={stageRef}
           className="relative mx-auto max-w-[780px] px-2 py-4 sm:px-10 sm:py-8 lg:px-12 lg:py-8"
+          style={{ perspective: '1200px' }}
         >
-          {/* Smaller Vibrant Purple Backdrop Slab so dark 3D cards extend beyond & overlay it */}
-          <div
+          {/* Smaller Vibrant Purple Backdrop Slab with scroll-linked zoom & counter-parallax */}
+          <motion.div
             aria-hidden="true"
-            className="ds-purple-stage bg-[#CFA8FF] pointer-events-none absolute inset-x-1 top-8 bottom-8 sm:inset-x-6 sm:top-12 sm:bottom-12 lg:inset-x-8 lg:top-14 lg:bottom-14 rounded-[26px] sm:rounded-[34px]"
+            style={shouldReduceMotion ? undefined : { scale: purpleScale, y: purpleY }}
+            className="ds-purple-stage bg-[#CFA8FF] pointer-events-none absolute inset-x-1 top-8 bottom-8 sm:inset-x-6 sm:top-12 sm:bottom-12 lg:inset-x-8 lg:top-14 lg:bottom-14 rounded-[26px] sm:rounded-[34px] will-change-transform"
           />
 
-          {/* 4 Glossy Hosteliq 3D Emblems placed playfully around/on top corners of the composition */}
+          {/* 4 Glossy Hosteliq 3D Emblems with distinct rotational + vertical parallax */}
           <motion.div
-            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 top-1 left-0 md:top-2 md:-left-2 lg:top-1 lg:-left-3 -rotate-6"
-            style={shouldReduceMotion ? undefined : { y: emblemParallaxUp }}
+            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 top-1 left-0 md:top-2 md:-left-2 lg:top-1 lg:-left-3"
+            style={shouldReduceMotion ? undefined : { y: emblem1Y, rotate: emblem1Rotate, scale: emblemScale }}
           >
             <img
               src={emblemHostelCube}
@@ -198,8 +220,8 @@ export function DashboardShowcaseSection() {
             />
           </motion.div>
           <motion.div
-            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 bottom-14 -left-2 md:bottom-16 md:-left-3 lg:bottom-16 lg:-left-4 rotate-6"
-            style={shouldReduceMotion ? undefined : { y: emblemParallaxDown }}
+            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 bottom-14 -left-2 md:bottom-16 md:-left-3 lg:bottom-16 lg:-left-4"
+            style={shouldReduceMotion ? undefined : { y: emblem2Y, rotate: emblem2Rotate, scale: emblemScale }}
           >
             <img
               src={emblemKeycardCube}
@@ -212,8 +234,8 @@ export function DashboardShowcaseSection() {
             />
           </motion.div>
           <motion.div
-            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 -top-2 right-2 md:-top-3 md:right-1 lg:-top-2 lg:right-0 rotate-12"
-            style={shouldReduceMotion ? undefined : { y: emblemParallaxDown }}
+            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 -top-2 right-2 md:-top-3 md:right-1 lg:-top-2 lg:right-0"
+            style={shouldReduceMotion ? undefined : { y: emblem3Y, rotate: emblem3Rotate, scale: emblemScale }}
           >
             <img
               src={emblemSecurityPrism}
@@ -226,8 +248,8 @@ export function DashboardShowcaseSection() {
             />
           </motion.div>
           <motion.div
-            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 bottom-2 right-1 md:bottom-3 md:right-0 lg:bottom-4 lg:-right-2 -rotate-6"
-            style={shouldReduceMotion ? undefined : { y: emblemParallaxUp }}
+            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 bottom-2 right-1 md:bottom-3 md:right-0 lg:bottom-4 lg:-right-2"
+            style={shouldReduceMotion ? undefined : { y: emblem4Y, rotate: emblem4Rotate, scale: emblemScale }}
           >
             <img
               src={emblemCoinBadge}
@@ -242,13 +264,20 @@ export function DashboardShowcaseSection() {
 
           {/* Dual Floating 3D Dark Dashboard Panels */}
           <div className="relative z-20 max-w-[660px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-5 items-start">
-            {/* LEFT FLOATING PANEL (Lower-left offset on desktop) */}
+            {/* LEFT FLOATING PANEL (scroll-linked 3D tilt-in) */}
             <motion.div
-              initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.2 }}
-              transition={{ duration: shouldReduceMotion ? 0 : 0.5, ease: [0.16, 1, 0.3, 1] }}
-              className="ds-dark-panel bg-[#0B0D12] border border-white/15 rounded-2xl p-3.5 sm:p-4 text-white lg:mt-6 min-w-0"
+              style={
+                shouldReduceMotion
+                  ? undefined
+                  : {
+                      y: leftPanelY,
+                      rotateX: leftPanelRotateX,
+                      rotateY: leftPanelRotateY,
+                      scale: leftPanelScale,
+                      transformStyle: 'preserve-3d',
+                    }
+              }
+              className="ds-dark-panel bg-[#0B0D12] border border-white/15 rounded-2xl p-3.5 sm:p-4 text-white lg:mt-6 min-w-0 will-change-transform"
             >
               {/* Top Interactive Mini-Tabs */}
               <div className="flex items-center justify-between gap-2 mb-3.5">
@@ -418,17 +447,20 @@ export function DashboardShowcaseSection() {
               </div>
             </motion.div>
 
-            {/* RIGHT FLOATING PANEL (Elevated higher-right offset on desktop) */}
+            {/* RIGHT FLOATING PANEL (scroll-linked 3D tilt-in) */}
             <motion.div
-              initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.2 }}
-              transition={{
-                duration: shouldReduceMotion ? 0 : 0.5,
-                delay: shouldReduceMotion ? 0 : 0.08,
-                ease: [0.16, 1, 0.3, 1],
-              }}
-              className="ds-dark-panel bg-[#0B0D12] border border-white/15 rounded-2xl p-3.5 sm:p-4 text-white space-y-3 lg:mb-6 lg:-mt-3 min-w-0"
+              style={
+                shouldReduceMotion
+                  ? undefined
+                  : {
+                      y: rightPanelY,
+                      rotateX: rightPanelRotateX,
+                      rotateY: rightPanelRotateY,
+                      scale: rightPanelScale,
+                      transformStyle: 'preserve-3d',
+                    }
+              }
+              className="ds-dark-panel bg-[#0B0D12] border border-white/15 rounded-2xl p-3.5 sm:p-4 text-white space-y-3 lg:mb-6 lg:-mt-3 min-w-0 will-change-transform"
             >
               {/* Top Header */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
@@ -635,9 +667,9 @@ export function DashboardShowcaseSection() {
 
         {/* Centered Editorial Headline & Caption Below the Visual Stage */}
         <motion.div
-          initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.3 }}
+          initial={shouldReduceMotion ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 18, scale: 0.95 }}
+          whileInView={{ opacity: 1, y: 0, scale: 1 }}
+          viewport={{ once: true, amount: 0.25 }}
           transition={{ duration: shouldReduceMotion ? 0 : 0.55, ease: [0.16, 1, 0.3, 1] }}
           className="text-center max-w-xl mx-auto mt-6 sm:mt-8 space-y-2.5 sm:space-y-3"
         >

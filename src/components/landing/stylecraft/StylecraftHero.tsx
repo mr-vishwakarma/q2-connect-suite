@@ -1,4 +1,5 @@
-import { motion, useReducedMotion } from 'framer-motion';
+import { useRef } from 'react';
+import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 import { ArrowUpRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { HeroBackground } from './HeroBackground';
@@ -13,6 +14,14 @@ export interface StylecraftHeroProps {
 export function StylecraftHero({ imageSrc, onConnect }: StylecraftHeroProps) {
   const navigate = useNavigate();
   const shouldReduceMotion = useReducedMotion();
+  const sectionRef = useRef<HTMLElement>(null);
+  const { scrollYProgress } = useScroll({
+    target: sectionRef,
+    offset: ['start start', 'end start'],
+  });
+  const foregroundY = useTransform(scrollYProgress, [0, 1], [0, -28]);
+  const foregroundScale = useTransform(scrollYProgress, [0, 1], [1, 0.94]);
+  const foregroundOpacity = useTransform(scrollYProgress, [0, 0.85], [1, 0.45]);
   const activeImage = imageSrc || defaultHeroLounge;
 
   const handleConnect = () => {
@@ -25,6 +34,7 @@ export function StylecraftHero({ imageSrc, onConnect }: StylecraftHeroProps) {
 
   return (
     <section
+      ref={sectionRef}
       className="relative w-full h-full flex-1 rounded-[16px] sm:rounded-[24px] md:rounded-[30px] overflow-hidden flex flex-col justify-between min-h-[420px] sm:min-h-[520px] md:min-h-[600px] shadow-[inset_0_0_80px_rgba(0,0,0,0.3)]"
       aria-label="Hostel IQ Platform Introduction"
     >
@@ -35,7 +45,14 @@ export function StylecraftHero({ imageSrc, onConnect }: StylecraftHeroProps) {
       <StylecraftNavbar onConnect={handleConnect} />
 
       {/* 3. Centered Editorial Headline, Supporting Text & Compact Rounded CTA */}
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center text-center px-4 sm:px-8 md:px-12 py-6 sm:py-10 md:py-14 max-w-4xl mx-auto my-auto">
+      <motion.div
+        style={
+          shouldReduceMotion
+            ? undefined
+            : { y: foregroundY, scale: foregroundScale, opacity: foregroundOpacity }
+        }
+        className="relative z-10 flex-1 flex flex-col items-center justify-center text-center px-4 sm:px-8 md:px-12 py-6 sm:py-10 md:py-14 max-w-4xl mx-auto my-auto will-change-transform"
+      >
         <motion.div
           initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
@@ -77,7 +94,7 @@ export function StylecraftHero({ imageSrc, onConnect }: StylecraftHeroProps) {
             </span>
           </button>
         </motion.div>
-      </div>
+      </motion.div>
 
       {/* Bottom spacer for aesthetic vertical equilibrium */}
       <div className="h-[32px] sm:h-[48px] md:h-[60px] pointer-events-none" />

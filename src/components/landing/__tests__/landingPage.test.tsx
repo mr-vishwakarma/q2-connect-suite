@@ -133,4 +133,26 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     );
     expect(landingSource).toContain('<MotionConfig reducedMotion="user">');
   });
+
+  it('wires 3D corner-tilt cards on all four feature pillars and left/center/right reveals on security cards', async () => {
+    const { container } = renderLandingPage();
+
+    await screen.findByRole('heading', { name: /Security obsessed, on your behalf/i }, { timeout: 4000 });
+
+    // All 4 feature pillar cards wrapped in TiltCard3D
+    for (const id of ['rooms-beds', 'student-roster', 'fees-payments', 'daily-operations']) {
+      expect(container.querySelector(`[data-tilt-card="${id}"]`)).toBeInTheDocument();
+    }
+
+    // Security directional reveals: left / center / right + 3D tilt wrappers
+    const accessEl = container.querySelector('[data-reveal-direction="left"]');
+    const kycEl = container.querySelector('[data-reveal-direction="center"]');
+    const wardenEl = container.querySelector('[data-reveal-direction="right"]');
+    expect(accessEl).toBeInTheDocument();
+    expect(kycEl).toBeInTheDocument();
+    expect(wardenEl).toBeInTheDocument();
+    expect(accessEl?.textContent).toMatch(/Secure Access Control/i);
+    expect(kycEl?.textContent).toMatch(/Verified Student KYC/i);
+    expect(wardenEl?.textContent).toMatch(/Warden & Support/i);
+  });
 });
