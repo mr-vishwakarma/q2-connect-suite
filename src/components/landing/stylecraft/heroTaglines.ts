@@ -9,20 +9,20 @@ export interface HeroTaglineItem {
 export const HERO_TAGLINES: readonly HeroTaglineItem[] = [
   {
     text: 'Your Hostel. Under Control.',
-    // Refined soft emerald green — crisp and calm over the dark lounge photo
-    colorClass: 'text-[#86EFAC]',
-    cursorClass: 'bg-[#86EFAC] shadow-[0_0_8px_rgba(134,239,172,0.55)]',
+    // Deep emerald green (same hue, darker & richer)
+    colorClass: 'text-[#15803D]',
+    cursorClass: 'bg-[#15803D] shadow-[0_0_8px_rgba(21,128,61,0.5)]',
   },
   {
     text: 'Every Room. Every Student. One Platform.',
-    // Soft luminous lavender / purple
-    colorClass: 'text-[#DFC4FF]',
-    cursorClass: 'bg-[#DFC4FF] shadow-[0_0_8px_rgba(223,196,255,0.55)]',
+    // Deep purple (same hue, darker & richer)
+    colorClass: 'text-[#7E22CE]',
+    cursorClass: 'bg-[#7E22CE] shadow-[0_0_8px_rgba(126,34,206,0.5)]',
   },
   {
     text: 'Less Paperwork. Smarter Hostel Management.',
-    // Warm champagne yellow harmonizing with the peach-ivory page canvas
-    colorClass: 'text-[#FDE68A]',
-    cursorClass: 'bg-[#FDE68A] shadow-[0_0_8px_rgba(253,230,138,0.55)]',
+    // Deep golden yellow (same hue, darker & richer)
+    colorClass: 'text-[#CA8A04]',
+    cursorClass: 'bg-[#CA8A04] shadow-[0_0_8px_rgba(202,138,4,0.5)]',
   },
 ];

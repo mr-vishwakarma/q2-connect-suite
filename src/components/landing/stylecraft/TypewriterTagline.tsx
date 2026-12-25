@@ -99,7 +99,7 @@ export function TypewriterTagline({
         <span
           aria-hidden="true"
           className={cn(
-            'transition-colors duration-200 drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)]',
+            'transition-colors duration-200 drop-shadow-[0_1px_4px_rgba(0,0,0,0.25)]',
             displayedItem.colorClass
           )}
         >
