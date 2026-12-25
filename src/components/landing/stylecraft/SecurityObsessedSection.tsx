@@ -6,6 +6,7 @@ import securityKeysCluster from '@/assets/landing/cutouts/security-keys-cluster.
 import securityVaultHalo from '@/assets/landing/spatial/security-l2-vault-halo.webp';
 import securityEmeraldSeal from '@/assets/landing/spatial/security-l4-emerald-seal.webp';
 import { TiltCard3D } from './TiltCard3D';
+import { SkeletonImage } from './SkeletonImage';
 
 interface SecurityBenefitCard {
   id: string;
@@ -135,7 +136,9 @@ export function SecurityObsessedSection() {
                 maxRotate={1}
                 className="pointer-events-none select-none absolute -inset-3 flex items-center justify-center z-0"
               >
-                <img
+                <SkeletonImage
+                  tone="light"
+                  skeletonClassName="rounded-full"
                   src={securityVaultHalo}
                   alt="Translucent concentric lavender and emerald security halo rings"
                   width={640}
@@ -157,7 +160,9 @@ export function SecurityObsessedSection() {
                   className="will-change-transform w-full h-full flex items-center justify-center"
                   style={shouldReduceMotion ? undefined : { y: keysParallaxY, rotate: keysRotate, scale: keysScale }}
                 >
-                  <img
+                  <SkeletonImage
+                    tone="light"
+                    skeletonClassName="rounded-full"
                     src={securityKeysCluster}
                     alt="3D padlock, brass and steel room keys, RFID fob, and Room 101 Hosteliq metal tag"
                     width={640}
@@ -176,7 +181,9 @@ export function SecurityObsessedSection() {
                 maxRotate={3.5}
                 className="pointer-events-none select-none absolute -bottom-1 -left-2 sm:-left-4 z-20 w-14 h-14 sm:w-16 sm:h-16"
               >
-                <img
+                <SkeletonImage
+                  tone="light"
+                  skeletonClassName="rounded-xl"
                   src={securityEmeraldSeal}
                   alt="Glossy beveled emerald and obsidian security shield checkmark badge"
                   width={384}

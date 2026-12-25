@@ -46,9 +46,6 @@ export function StylecraftHero({ imageSrc, onConnect }: StylecraftHeroProps) {
         className="h-full flex-1 flex flex-col"
         stageClassName="w-full h-full flex-1 flex flex-col justify-between overflow-hidden rounded-[inherit]"
         planeClassName="w-full h-full flex-1 flex flex-col justify-between"
-        showMotionControl={useSpatialScene}
-        controlsPosition="overlay-br"
-        motionToggleTestId="hero-parallax-motion-toggle"
         renderLighting={false}
         damping={0.09}
         maxTiltDeg={0}

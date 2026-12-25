@@ -316,7 +316,64 @@ describe('Spatial Parallax Engine (ParallaxScene / ParallaxLayer / useDeviceOrie
     expect(screen.getByText('Floating emblem badge')).toBeVisible();
     expect(container.querySelector('.ps-stage')).toBeInTheDocument();
     expect(container.querySelectorAll('.ps-layer')).toHaveLength(3);
-    expect(container.querySelector('[aria-live="polite"]')).toBeInTheDocument();
+    // By default no visible switch-on toggle button is rendered
+    expect(screen.queryByTestId('parallax-motion-toggle')).not.toBeInTheDocument();
+  });
+
+  it('auto-attaches deviceorientation on mount for non-iOS browsers without any button and detaches on unmount', () => {
+    // Non-iOS DeviceOrientationEvent has no requestPermission() method
+    installDeviceOrientationMock();
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+
+    const { unmount } = render(
+      <ParallaxScene>
+        <ParallaxLayer depth={0.6}>
+          <span>Auto tilt active</span>
+        </ParallaxLayer>
+      </ParallaxScene>
+    );
+
+    expect(screen.queryByTestId('parallax-motion-toggle')).not.toBeInTheDocument();
+    const handler = addSpy.mock.calls.find(([type]) => type === 'deviceorientation')?.[1];
+    expect(handler).toBeDefined();
+
+    unmount();
+    expect(
+      removeSpy.mock.calls.some(
+        ([type, removed]) => type === 'deviceorientation' && removed === handler
+      )
+    ).toBe(true);
+  });
+
+  it('unlocks iOS requestPermission silently once on first gesture across sibling scenes when no toggle button is shown', async () => {
+    const requestPermission = vi.fn().mockResolvedValue('granted' as const);
+    installDeviceOrientationMock(requestPermission);
+
+    render(
+      <>
+        <ParallaxScene>
+          <ParallaxLayer depth={0.4}>
+            <span>Scene A</span>
+          </ParallaxLayer>
+        </ParallaxScene>
+        <ParallaxScene>
+          <ParallaxLayer depth={0.8}>
+            <span>Scene B</span>
+          </ParallaxLayer>
+        </ParallaxScene>
+      </>
+    );
+
+    // Must not call requestPermission on mount (iOS WebKit restriction)
+    expect(requestPermission).not.toHaveBeenCalled();
+
+    // First natural tap anywhere on the page unlocks once across BOTH sibling scenes
+    await act(async () => {
+      window.dispatchEvent(new Event('click'));
+    });
+
+    expect(requestPermission).toHaveBeenCalledTimes(1);
   });
 
   it('runs a single rAF loop on pointermove, scales translate3d proportionally by depth, honors invert, and resets on pointerleave', () => {
@@ -441,7 +498,7 @@ describe('Spatial Parallax Engine (ParallaxScene / ParallaxLayer / useDeviceOrie
       installDeviceOrientationMock(requestPermission);
 
       render(
-        <ParallaxScene>
+        <ParallaxScene showMotionControl>
           <ParallaxLayer depth={0.6}>
             <span>Card</span>
           </ParallaxLayer>
@@ -469,7 +526,7 @@ describe('Spatial Parallax Engine (ParallaxScene / ParallaxLayer / useDeviceOrie
       const removeSpy = vi.spyOn(window, 'removeEventListener');
 
       const { unmount } = render(
-        <ParallaxScene>
+        <ParallaxScene showMotionControl>
           <ParallaxLayer depth={0.6}>
             <span>Card</span>
           </ParallaxLayer>
@@ -613,7 +670,7 @@ describe('Spatial Parallax Engine (ParallaxScene / ParallaxLayer / useDeviceOrie
       installDeviceOrientationMock(requestPermission);
 
       const firstRender = render(
-        <ParallaxScene>
+        <ParallaxScene showMotionControl>
           <ParallaxLayer depth={0.5}>
             <span>Content stays visible</span>
           </ParallaxLayer>
@@ -642,7 +699,7 @@ describe('Spatial Parallax Engine (ParallaxScene / ParallaxLayer / useDeviceOrie
 
       // Remounting in the same session must respect sessionStorage and avoid re-prompting.
       render(
-        <ParallaxScene>
+        <ParallaxScene showMotionControl>
           <ParallaxLayer depth={0.5}>
             <span>Reloaded content</span>
           </ParallaxLayer>

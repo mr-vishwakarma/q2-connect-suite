@@ -1,9 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { MemoryRouter } from 'react-router-dom';
 import { StylecraftLandingPage } from '@/components/landing/stylecraft/StylecraftLandingPage';
+import {
+  ConnectCtaSkeleton,
+  DashboardShowcaseSkeleton,
+  FeaturePillarsSkeleton,
+  LandingFooterSkeleton,
+  MobileAppShowcaseSkeleton,
+  SecurityObsessedSkeleton,
+} from '@/components/landing/stylecraft/LandingSectionSkeletons';
+import { SkeletonImage } from '@/components/landing/stylecraft/SkeletonImage';
 
 function renderLandingPage() {
   return render(
@@ -139,7 +148,7 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     expect(dashboardSrc).not.toContain('mix-blend-multiply');
     expect(dashboardSrc).toContain('ParallaxScene');
     expect(dashboardSrc).toContain('BackElementsLayer');
-    expect(screen.getByTestId('parallax-motion-toggle')).toBeInTheDocument();
+    expect(screen.queryByTestId('parallax-motion-toggle')).not.toBeInTheDocument();
 
     // Root landing wrapper uses <MotionConfig reducedMotion="user"> and extracted warm peach-ivory canvas
     const landingSource = readFileSync(
@@ -188,7 +197,8 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     ]);
 
     expect(heroBg?.querySelector('.hero-ps-sunbeams')).toBeInTheDocument();
-    expect(screen.getByTestId('hero-parallax-motion-toggle')).toBeInTheDocument();
+    expect(screen.queryByTestId('hero-parallax-motion-toggle')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-testid*="parallax-motion-toggle"]')).not.toBeInTheDocument();
 
     const heroImgs = heroBg?.querySelectorAll('img') ?? [];
     expect(heroImgs).toHaveLength(4);
@@ -243,5 +253,32 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     const mobileSection = container.querySelector('#mobile-portal');
     expect(mobileSection?.querySelectorAll('[data-parallax-depth]')).toHaveLength(6);
     expect(mobileSection?.querySelector('.mobile-ps-rimlight')).toBeInTheDocument();
+  });
+
+  it('renders geometry-matched section skeletons and fades SkeletonImage on load', () => {
+    const { container, unmount } = render(
+      <>
+        <DashboardShowcaseSkeleton />
+        <FeaturePillarsSkeleton />
+        <SecurityObsessedSkeleton />
+        <MobileAppShowcaseSkeleton />
+        <ConnectCtaSkeleton />
+        <LandingFooterSkeleton />
+      </>
+    );
+
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(6);
+    unmount();
+
+    const imgTest = render(
+      <SkeletonImage src="/sample-asset.webp" alt="Sample 3D asset" width={120} height={120} />
+    );
+    const img = screen.getByRole('img', { name: 'Sample 3D asset' });
+    expect(img).toHaveClass('opacity-0');
+    expect(imgTest.container.querySelector('.animate-pulse')).toBeInTheDocument();
+
+    fireEvent.load(img);
+    expect(img).toHaveClass('opacity-100');
+    expect(imgTest.container.querySelector('.animate-pulse')).not.toBeInTheDocument();
   });
 });

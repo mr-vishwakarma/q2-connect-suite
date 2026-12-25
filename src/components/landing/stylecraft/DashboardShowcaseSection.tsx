@@ -17,6 +17,7 @@ import emblemSecurityPrism from '@/assets/landing/emblem-security-prism.png';
 import emblemCoinBadge from '@/assets/landing/emblem-coin-badge.png';
 import { ParallaxLayer, ParallaxScene } from '@/components/ParallaxScene';
 import { BackElementsLayer } from '@/components/ParallaxScene/BackElementsLayer';
+import { SkeletonImage } from './SkeletonImage';
 import './DashboardShowcaseSection.css';
 
 type LeftTabId = 'overview' | 'complaints' | 'suggestions' | 'rooms';
@@ -201,8 +202,6 @@ export function DashboardShowcaseSection() {
           damping={0.1}
           maxTiltDeg={3.5}
           perspective={1100}
-          showMotionControl
-          controlsClassName="mt-3"
         >
           <div ref={stageRef} className="relative w-full">
             {/* Layer 1 — Background: Compact atmospheric purple backdrop slab (moves least) */}
@@ -238,7 +237,9 @@ export function DashboardShowcaseSection() {
                 className="ds-emblem-parallax absolute top-1 left-0 md:top-2 md:-left-2 lg:top-1 lg:-left-3"
                 style={shouldReduceMotion ? undefined : { y: emblem1Y, rotate: emblem1Rotate, scale: emblemScale }}
               >
-                <img
+                <SkeletonImage
+                  tone="light"
+                  skeletonClassName="rounded-2xl"
                   src={emblemHostelCube}
                   alt="3D glossy Hosteliq isometric hostel building emblem"
                   width={320}
@@ -252,7 +253,9 @@ export function DashboardShowcaseSection() {
                 className="ds-emblem-parallax absolute bottom-14 -left-2 md:bottom-16 md:-left-3 lg:bottom-16 lg:-left-4"
                 style={shouldReduceMotion ? undefined : { y: emblem2Y, rotate: emblem2Rotate, scale: emblemScale }}
               >
-                <img
+                <SkeletonImage
+                  tone="light"
+                  skeletonClassName="rounded-2xl"
                   src={emblemKeycardCube}
                   alt="3D glossy Hosteliq digital keycard access cube emblem"
                   width={320}
@@ -266,7 +269,9 @@ export function DashboardShowcaseSection() {
                 className="ds-emblem-parallax absolute -top-2 right-2 md:-top-3 md:right-1 lg:-top-2 lg:right-0"
                 style={shouldReduceMotion ? undefined : { y: emblem3Y, rotate: emblem3Rotate, scale: emblemScale }}
               >
-                <img
+                <SkeletonImage
+                  tone="light"
+                  skeletonClassName="rounded-2xl"
                   src={emblemSecurityPrism}
                   alt="3D glossy Hosteliq verified security shield prism emblem"
                   width={320}
@@ -280,7 +285,9 @@ export function DashboardShowcaseSection() {
                 className="ds-emblem-parallax absolute bottom-2 right-1 md:bottom-3 md:right-0 lg:bottom-4 lg:-right-2"
                 style={shouldReduceMotion ? undefined : { y: emblem4Y, rotate: emblem4Rotate, scale: emblemScale }}
               >
-                <img
+                <SkeletonImage
+                  tone="light"
+                  skeletonClassName="rounded-full"
                   src={emblemCoinBadge}
                   alt="3D glossy Hosteliq residency ledger coin badge emblem"
                   width={320}

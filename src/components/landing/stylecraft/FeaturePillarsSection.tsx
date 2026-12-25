@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { TiltCard3D } from './TiltCard3D';
+import { SkeletonImage } from './SkeletonImage';
 import featureRoomsBedsImg from '@/assets/landing/cutouts/feature-rooms-beds.webp';
 import featureStudentRosterImg from '@/assets/landing/cutouts/feature-student-roster.webp';
 import featureFeesPaymentsImg from '@/assets/landing/cutouts/feature-fees-payments.webp';
@@ -174,7 +175,9 @@ export function FeaturePillarsSection() {
                         )}
                       />
                       <div className="landing-tilt-art relative z-10 h-full aspect-square max-w-full flex items-center justify-center">
-                        <img
+                        <SkeletonImage
+                          tone="light"
+                          skeletonClassName="rounded-full"
                           src={card.image}
                           alt={card.imageAlt}
                           width={640}

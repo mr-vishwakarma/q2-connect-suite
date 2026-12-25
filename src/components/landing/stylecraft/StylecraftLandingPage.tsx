@@ -3,6 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import { MotionConfig, motion, useReducedMotion, useScroll, useSpring } from 'framer-motion';
 import { StylecraftHero } from './StylecraftHero';
 import { SeoHead } from '@/components/seo/SeoHead';
+import {
+  ConnectCtaSkeleton,
+  DashboardShowcaseSkeleton,
+  FeaturePillarsSkeleton,
+  LandingFooterSkeleton,
+  MobileAppShowcaseSkeleton,
+  SecurityObsessedSkeleton,
+} from './LandingSectionSkeletons';
 
 // Defer below-the-fold sections so above-the-fold Hero & Navbar paint instantaneously on first load
 const DashboardShowcaseSection = lazy(() =>
@@ -77,36 +85,36 @@ export function StylecraftLandingPage({ heroImageSrc }: StylecraftLandingPagePro
           </div>
         </div>
 
-        {/* Below-the-fold sections hydrated asynchronously with height-reserved placeholders */}
+        {/* Below-the-fold sections hydrated asynchronously with geometry-matched zero-CLS skeletons */}
         <main className="w-full flex flex-col">
           {/* Stage 2: Dashboard Showcase */}
-          <Suspense fallback={<div className="w-full min-h-[560px] sm:min-h-[620px] bg-transparent" aria-hidden="true" />}>
+          <Suspense fallback={<DashboardShowcaseSkeleton />}>
             <DashboardShowcaseSection />
           </Suspense>
 
           {/* Stage 3: Colorful Feature Pillars (#platform) */}
-          <Suspense fallback={<div className="w-full min-h-[520px] sm:min-h-[560px] bg-transparent" aria-hidden="true" />}>
+          <Suspense fallback={<FeaturePillarsSkeleton />}>
             <FeaturePillarsSection />
           </Suspense>
 
           {/* Stage 4: Security Obsessed & Architecture Assurances (#security) */}
-          <Suspense fallback={<div className="w-full min-h-[500px] sm:min-h-[560px] bg-transparent border-t border-slate-900/10" aria-hidden="true" />}>
+          <Suspense fallback={<SecurityObsessedSkeleton />}>
             <SecurityObsessedSection />
           </Suspense>
 
           {/* Stage 5: Mobile Operations Portal Showcase (#mobile-portal) */}
-          <Suspense fallback={<div className="w-full min-h-[680px] sm:min-h-[760px] bg-[#080C12]" aria-hidden="true" />}>
+          <Suspense fallback={<MobileAppShowcaseSkeleton />}>
             <MobileAppShowcaseSection />
           </Suspense>
 
           {/* Stage 6: Connect With Us CTA */}
-          <Suspense fallback={<div className="w-full min-h-[340px] sm:min-h-[380px] bg-white border-t border-slate-100" aria-hidden="true" />}>
+          <Suspense fallback={<ConnectCtaSkeleton />}>
             <ConnectCtaSection />
           </Suspense>
         </main>
 
         {/* Stage 7: Footer */}
-        <Suspense fallback={<div className="w-full min-h-[280px] sm:min-h-[320px] bg-white border-t border-slate-200/80" aria-hidden="true" />}>
+        <Suspense fallback={<LandingFooterSkeleton />}>
           <LandingFooter />
         </Suspense>
       </div>

@@ -80,7 +80,7 @@ export function ParallaxScene({
   className,
   stageClassName,
   planeClassName,
-  showMotionControl = true,
+  showMotionControl = false,
   controlsClassName,
   controlsPosition = 'below',
   motionToggleTestId = 'parallax-motion-toggle',
@@ -242,6 +242,10 @@ export function ParallaxScene({
   } = useDeviceOrientation({
     targetRef,
     enabled: motionEnabled,
+    // Auto-start immediately on Android/non-iOS; on iOS, unlock silently on first tap
+    // when no explicit manual toggle button is rendered.
+    autoStart: motionEnabled && !showMotionControl,
+    unlockOnFirstGesture: motionEnabled && !showMotionControl,
     onActivity: scheduleFrame,
   });
 

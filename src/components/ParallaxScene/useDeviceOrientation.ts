@@ -25,6 +25,10 @@ interface DeviceOrientationEventConstructorWithPermission {
 export interface UseDeviceOrientationOptions {
   targetRef: MutableRefObject<ParallaxVector>;
   enabled?: boolean;
+  /** Automatically enable gyroscope tilt on mount (immediately on Android/non-iOS). */
+  autoStart?: boolean;
+  /** On iOS Safari where requestPermission requires a gesture, unlock once on the user's first tap. */
+  unlockOnFirstGesture?: boolean;
   onActivity?: () => void;
 }
 
@@ -36,6 +40,20 @@ export interface UseDeviceOrientationResult {
   disableMotion: () => void;
   recalibrate: () => void;
   message: string;
+}
+
+// Module-level shared permission lock keyed by DeviceOrientationEvent constructor
+// so sibling ParallaxScene instances on the same page prompt iOS Safari at most once.
+let lastCtorRef: unknown = null;
+let sharedPermissionPromise: Promise<DeviceOrientationPermissionResult> | null = null;
+let sharedPermissionResult: DeviceOrientationPermissionResult | null = null;
+
+function syncSharedPermissionCache(ctor: unknown) {
+  if (lastCtorRef !== ctor) {
+    lastCtorRef = ctor;
+    sharedPermissionPromise = null;
+    sharedPermissionResult = null;
+  }
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -83,8 +101,12 @@ function getInitialStatus(): MotionSensorStatus {
 }
 
 /**
- * Optional opt-in gyroscope parallax hook for mobile browsers.
- * - NEVER invokes `DeviceOrientationEvent.requestPermission()` automatically on mount.
+ * Gyroscope parallax hook for mobile browsers.
+ * - On Android / non-iOS browsers (no `requestPermission`), auto-attaches on mount
+ *   when `enabled && autoStart` is true (zero switch-on button required).
+ * - On iOS Safari (`requestPermission` present), never calls `requestPermission()` on mount.
+ *   When `unlockOnFirstGesture` is true, requests permission silently on the user's first
+ *   ordinary tap anywhere on the page via a shared lock across sibling scenes.
  * - Persists denial in `sessionStorage` (`hosteliq:3d-motion-denied`) to avoid re-prompting.
  * - Calibrates baseline on the first valid `{ beta, gamma }` sample, clamps relative
  *   deltas to `±20°`, applies low-pass smoothing (`alpha = 0.14`), and writes normalized
@@ -93,6 +115,8 @@ function getInitialStatus(): MotionSensorStatus {
 export function useDeviceOrientation({
   targetRef,
   enabled = true,
+  autoStart = true,
+  unlockOnFirstGesture = false,
   onActivity,
 }: UseDeviceOrientationOptions): UseDeviceOrientationResult {
   const isSupported = useMemo(() => isDeviceOrientationSupported(), []);
@@ -102,6 +126,7 @@ export function useDeviceOrientation({
 
   const isMountedRef = useRef(true);
   const listenerAttachedRef = useRef(false);
+  const userDisabledRef = useRef(false);
   const baselineRef = useRef<{ beta: number; gamma: number } | null>(null);
   const smoothedRef = useRef<ParallaxVector>({ x: 0, y: 0 });
   const targetRefStable = useRef(targetRef);
@@ -129,8 +154,16 @@ export function useDeviceOrientation({
       return;
     }
 
-    const deltaGamma = clamp(gamma - baselineRef.current.gamma, -MAX_RELATIVE_TILT_DEG, MAX_RELATIVE_TILT_DEG);
-    const deltaBeta = clamp(beta - baselineRef.current.beta, -MAX_RELATIVE_TILT_DEG, MAX_RELATIVE_TILT_DEG);
+    const deltaGamma = clamp(
+      gamma - baselineRef.current.gamma,
+      -MAX_RELATIVE_TILT_DEG,
+      MAX_RELATIVE_TILT_DEG
+    );
+    const deltaBeta = clamp(
+      beta - baselineRef.current.beta,
+      -MAX_RELATIVE_TILT_DEG,
+      MAX_RELATIVE_TILT_DEG
+    );
 
     const rawX = deltaGamma / MAX_RELATIVE_TILT_DEG;
     const rawY = deltaBeta / MAX_RELATIVE_TILT_DEG;
@@ -173,6 +206,7 @@ export function useDeviceOrientation({
 
   const enableMotion = useCallback(async () => {
     if (!enabledRef.current) return;
+    userDisabledRef.current = false;
 
     if (!isDeviceOrientationSupported()) {
       detachListener();
@@ -187,12 +221,27 @@ export function useDeviceOrientation({
     }
 
     const ctor = window.DeviceOrientationEvent as unknown as DeviceOrientationEventConstructorWithPermission;
+    syncSharedPermissionCache(ctor);
 
     if (typeof ctor.requestPermission === 'function') {
+      if (sharedPermissionResult === 'granted') {
+        attachListener();
+        setStatus('granted');
+        return;
+      }
+      if (sharedPermissionResult === 'denied') {
+        detachListener();
+        setStatus('denied');
+        return;
+      }
+
       try {
-        const result = await ctor.requestPermission();
-        if (!isMountedRef.current) return;
-        if (!enabledRef.current) return;
+        if (!sharedPermissionPromise) {
+          sharedPermissionPromise = ctor.requestPermission();
+        }
+        const result = await sharedPermissionPromise;
+        sharedPermissionResult = result;
+        if (!isMountedRef.current || !enabledRef.current || userDisabledRef.current) return;
 
         if (result === 'granted') {
           attachListener();
@@ -203,6 +252,8 @@ export function useDeviceOrientation({
           setStatus('denied');
         }
       } catch {
+        sharedPermissionResult = 'denied';
+        sharedPermissionPromise = null;
         if (!isMountedRef.current) return;
         detachListener();
         persistDeniedInSession();
@@ -216,6 +267,7 @@ export function useDeviceOrientation({
   }, [attachListener, detachListener]);
 
   const disableMotion = useCallback(() => {
+    userDisabledRef.current = true;
     detachListener();
     resetValues();
     setStatus((prev) => {
@@ -227,6 +279,56 @@ export function useDeviceOrientation({
   const recalibrate = useCallback(() => {
     resetValues();
   }, [resetValues]);
+
+  // Auto-start immediately on Android/non-iOS browsers (no switch-on button required),
+  // and optionally unlock iOS Safari silently on the user's first ordinary tap.
+  useEffect(() => {
+    if (!enabled || !autoStart || userDisabledRef.current) return;
+    if (!isDeviceOrientationSupported()) {
+      setStatus('unsupported');
+      return;
+    }
+    if (readDeniedFromSession()) {
+      setStatus('denied');
+      return;
+    }
+
+    const ctor = window.DeviceOrientationEvent as unknown as DeviceOrientationEventConstructorWithPermission;
+    syncSharedPermissionCache(ctor);
+
+    if (typeof ctor.requestPermission !== 'function') {
+      attachListener();
+      setStatus('granted');
+      return;
+    }
+
+    if (sharedPermissionResult === 'granted') {
+      attachListener();
+      setStatus('granted');
+      return;
+    }
+
+    if (!unlockOnFirstGesture || sharedPermissionResult === 'denied') {
+      return;
+    }
+
+    const cleanupGestureListeners = () => {
+      window.removeEventListener('touchend', handleFirstGesture);
+      window.removeEventListener('click', handleFirstGesture);
+    };
+
+    const handleFirstGesture = () => {
+      cleanupGestureListeners();
+      void enableMotion();
+    };
+
+    window.addEventListener('touchend', handleFirstGesture, { passive: true, once: true });
+    window.addEventListener('click', handleFirstGesture, { passive: true, once: true });
+
+    return () => {
+      cleanupGestureListeners();
+    };
+  }, [attachListener, autoStart, enableMotion, enabled, unlockOnFirstGesture]);
 
   useEffect(() => {
     if (!enabled && listenerAttachedRef.current) {

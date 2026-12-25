@@ -25,6 +25,7 @@ import mobileWardenCluster from '@/assets/landing/cutouts/mobile-warden-cluster.
 import mobileObsidianBg from '@/assets/landing/spatial/mobile-l1-obsidian-bg.webp';
 import mobileRfidCard from '@/assets/landing/spatial/mobile-l4-rfid-card.webp';
 import mobileQrTile from '@/assets/landing/spatial/mobile-l4-qr-tile.webp';
+import { SkeletonImage } from './SkeletonImage';
 
 type QuickActionTab = 'allotment' | 'payments' | 'daily';
 
@@ -282,7 +283,9 @@ export function MobileAppShowcaseSection() {
               maxRotate={3}
               className="hidden sm:block pointer-events-none select-none absolute -top-6 left-2 lg:left-4 xl:left-6 w-20 lg:w-24 xl:w-28 aspect-square z-30"
             >
-              <img
+              <SkeletonImage
+                tone="dark"
+                skeletonClassName="rounded-xl"
                 src={mobileRfidCard}
                 alt="Floating matte-obsidian smart RFID hostel keycard with electric-lime edge trim"
                 width={320}
@@ -300,7 +303,9 @@ export function MobileAppShowcaseSection() {
               maxRotate={3}
               className="hidden sm:block pointer-events-none select-none absolute -bottom-7 -right-2 lg:-right-4 w-20 lg:w-24 xl:w-28 aspect-square z-30"
             >
-              <img
+              <SkeletonImage
+                tone="dark"
+                skeletonClassName="rounded-xl"
                 src={mobileQrTile}
                 alt="Floating dark smoked-glass and coral QR receipt verification tile"
                 width={320}
@@ -326,7 +331,9 @@ export function MobileAppShowcaseSection() {
                 }
                 className="w-full h-full will-change-transform"
               >
-                <img
+                <SkeletonImage
+                  tone="dark"
+                  skeletonClassName="rounded-3xl"
                   src={mobileWardenCluster}
                   alt="3D glowing glass hostel building, gold room key, rupee coin, and bunk bed for mobile warden management"
                   width={640}
