@@ -4,7 +4,10 @@
  * ========================================================================== */
 
 :root {
-  --hl-canvas: #f6f7f9;
+  --hl-canvas: #faebd8;
+  --hl-canvas-peach: #f8e4cb;
+  --hl-canvas-apricot: #f8e7cd;
+  --hl-canvas-ivory: #fdf6ec;
   --hl-surface: #ffffff;
   --hl-ink: #0a0d14;
   --hl-muted: #4b5563;
@@ -109,6 +112,30 @@
   transform: scaleX(1);
 }
 
+/* Warm peach-cream gradient canvas extracted from brand reference palette (pure CSS) */
+.landing-warm-canvas {
+  background-color: #faebd8;
+  background-image:
+    radial-gradient(circle at 92% 10%, #ffffff 0%, #fdf6ec 28%, rgba(250, 235, 216, 0) 60%),
+    radial-gradient(circle at 6% 62%, #ffffff 0%, #fcf2e6 26%, rgba(250, 235, 216, 0) 58%),
+    linear-gradient(135deg, #f8e4cb 0%, #faebd8 46%, #f8e7cd 100%);
+}
+
+.landing-typing-cursor {
+  animation: landingCursorBlink 0.9s steps(2, start) infinite;
+}
+
+@keyframes landingCursorBlink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
 .landing-keys-float {
   animation: landingKeysFloat 7s ease-in-out infinite;
   will-change: transform;
@@ -179,14 +206,16 @@
   .landing-keys-float,
   .landing-tilt-plane,
   .landing-tilt-art,
-  .landing-tilt-glare {
+  .landing-tilt-glare,
+  .landing-typing-cursor {
     transition: none !important;
     animation: none !important;
     transform: none !important;
   }
 
   .landing-scroll-progress,
-  .landing-tilt-glare {
+  .landing-tilt-glare,
+  .landing-typing-cursor {
     display: none;
   }
 }

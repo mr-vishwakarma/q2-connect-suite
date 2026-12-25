@@ -116,7 +116,7 @@ export function FeaturePillarsSection() {
     <section
       id="platform"
       aria-labelledby="feature-pillars-heading"
-      className="w-full bg-[#F6F7F9] py-12 sm:py-16 lg:py-20 px-3 sm:px-6 lg:px-10 overflow-x-clip"
+      className="w-full bg-transparent py-12 sm:py-16 lg:py-20 px-3 sm:px-6 lg:px-10 overflow-x-clip"
     >
       <div className="max-w-[1120px] mx-auto">
         <motion.div

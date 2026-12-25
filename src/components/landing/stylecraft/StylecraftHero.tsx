@@ -2,8 +2,10 @@ import { useRef } from 'react';
 import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 import { ArrowUpRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { Badge } from '@/components/ui/badge';
 import { HeroBackground } from './HeroBackground';
 import { StylecraftNavbar } from './StylecraftNavbar';
+import { TypewriterTagline } from './TypewriterTagline';
 import defaultHeroLounge from '@/assets/hero-modern-lounge.jpg';
 
 export interface StylecraftHeroProps {
@@ -57,16 +59,28 @@ export function StylecraftHero({ imageSrc, onConnect }: StylecraftHeroProps) {
           initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: shouldReduceMotion ? 0 : 0.6, ease: [0.16, 1, 0.3, 1] }}
-          className="space-y-3 sm:space-y-4 md:space-y-5"
+          className="space-y-3 sm:space-y-4 w-full max-w-4xl"
         >
-          {/* Main Headline with multi-stage shadow for effortless readability against the warm room */}
-          <h1 className="text-[28px] xs:text-[34px] sm:text-5xl md:text-6xl lg:text-[64px] font-bold text-white tracking-tight leading-[1.08] drop-shadow-[0_3px_12px_rgba(0,0,0,0.8)] filter drop-shadow-[0_8px_32px_rgba(0,0,0,0.5)] font-sans">
-            A Smarter Way to Manage <br className="hidden sm:inline" />
-            Your Hostel
+          {/* Shadcn Badge Eyebrow */}
+          <div className="flex justify-center">
+            <Badge
+              variant="outline"
+              className="rounded-full border-[#F8E4CB]/45 bg-[#FDF6EC]/15 backdrop-blur-md text-[#FDF6EC] px-3.5 py-1 text-[11px] sm:text-xs font-semibold tracking-wide shadow-sm"
+            >
+              Modern Hostel Management Platform
+            </Badge>
+          </div>
+
+          {/* Static Main Heading (never shifts height as taglines type/erase below) */}
+          <h1 className="text-[38px] xs:text-[46px] sm:text-6xl md:text-7xl lg:text-[76px] font-extrabold text-white tracking-tight leading-[1.02] drop-shadow-[0_3px_12px_rgba(0,0,0,0.8)] filter drop-shadow-[0_8px_32px_rgba(0,0,0,0.5)] font-sans">
+            Hosteliq
           </h1>
 
+          {/* Rotating Typed Taglines (fixed height prevents layout jump) */}
+          <TypewriterTagline holdDurationMs={1800} />
+
           {/* Supporting Description */}
-          <p className="text-[13px] xs:text-sm sm:text-base md:text-lg text-white font-medium max-w-2xl mx-auto leading-relaxed drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] px-1 sm:px-2">
+          <p className="text-[13px] xs:text-sm sm:text-base md:text-lg text-[#FDF6EC] font-medium max-w-2xl mx-auto leading-relaxed drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] px-1 sm:px-2">
             One platform for managing hostel operations, students, rooms and payments.
           </p>
         </motion.div>

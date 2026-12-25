@@ -188,7 +188,7 @@ export function DashboardShowcaseSection() {
     <section
       id="dashboard-showcase"
       aria-labelledby="dashboard-showcase-heading"
-      className="relative w-full bg-[#F6F7F9] py-10 sm:py-14 lg:py-16 px-4 sm:px-6 lg:px-10 overflow-x-clip"
+      className="relative w-full bg-transparent py-10 sm:py-14 lg:py-16 px-4 sm:px-6 lg:px-10 overflow-x-clip"
     >
       <div className="max-w-5xl mx-auto">
         {/* Visual Stage: Compact Purple Backdrop Slab + 3D Overlapping Dark Panels + 4 Corner Emblems on Top */}

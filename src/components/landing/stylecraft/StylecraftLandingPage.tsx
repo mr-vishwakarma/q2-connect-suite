@@ -62,7 +62,7 @@ export function StylecraftLandingPage({ heroImageSrc }: StylecraftLandingPagePro
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen w-full bg-[#E2E6EA] flex flex-col antialiased font-sans selection:bg-[#E8503A] selection:text-white overflow-x-clip">
+      <div className="min-h-screen w-full landing-warm-canvas flex flex-col antialiased font-sans selection:bg-[#E8503A] selection:text-white overflow-x-clip">
         <LandingScrollProgress />
         <SeoHead
           title="Hosteliq — Hostel Management Platform & Top Hostels Near Me Across India"
@@ -83,17 +83,17 @@ export function StylecraftLandingPage({ heroImageSrc }: StylecraftLandingPagePro
         {/* Below-the-fold sections hydrated asynchronously with height-reserved placeholders */}
         <main className="w-full flex flex-col">
           {/* Stage 2: Dashboard Showcase */}
-          <Suspense fallback={<div className="w-full min-h-[680px] sm:min-h-[760px] bg-[#F6F7F9]" aria-hidden="true" />}>
+          <Suspense fallback={<div className="w-full min-h-[560px] sm:min-h-[620px] bg-transparent" aria-hidden="true" />}>
             <DashboardShowcaseSection />
           </Suspense>
 
           {/* Stage 3: Colorful Feature Pillars (#platform) */}
-          <Suspense fallback={<div className="w-full min-h-[600px] sm:min-h-[640px] bg-[#F6F7F9]" aria-hidden="true" />}>
+          <Suspense fallback={<div className="w-full min-h-[520px] sm:min-h-[560px] bg-transparent" aria-hidden="true" />}>
             <FeaturePillarsSection />
           </Suspense>
 
           {/* Stage 4: Security Obsessed & Architecture Assurances (#security) */}
-          <Suspense fallback={<div className="w-full min-h-[560px] sm:min-h-[620px] bg-[#F6F7F9] border-t border-slate-200/70" aria-hidden="true" />}>
+          <Suspense fallback={<div className="w-full min-h-[500px] sm:min-h-[560px] bg-transparent border-t border-slate-900/10" aria-hidden="true" />}>
             <SecurityObsessedSection />
           </Suspense>
 

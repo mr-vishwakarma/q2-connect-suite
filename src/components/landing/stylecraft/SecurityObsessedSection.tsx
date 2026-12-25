@@ -84,7 +84,7 @@ export function SecurityObsessedSection() {
     <section
       ref={sectionRef}
       id="security"
-      className="relative w-full bg-[#F6F7F9] py-12 sm:py-16 lg:py-20 px-4 sm:px-6 lg:px-10 overflow-x-clip border-t border-slate-200/70"
+      className="relative w-full bg-transparent py-12 sm:py-16 lg:py-20 px-4 sm:px-6 lg:px-10 overflow-x-clip border-t border-slate-900/10"
       aria-labelledby="security-obsessed-heading"
     >
       <div className="max-w-5xl mx-auto">

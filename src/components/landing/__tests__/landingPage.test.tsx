@@ -18,8 +18,13 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     renderLandingPage();
 
     expect(
-      screen.getByRole('heading', { name: /A Smarter Way to Manage Your Hostel/i })
+      screen.getByRole('heading', { level: 1, name: /^Hosteliq$/i })
     ).toBeInTheDocument();
+
+    const typedTagline = screen.getByTestId('hero-typed-tagline');
+    expect(typedTagline).toHaveAttribute('data-active-tagline', 'Your Hostel. Under Control.');
+    expect(screen.getByText(/Every Room\. Every Student\. One Platform\./i)).toBeInTheDocument();
+    expect(screen.getByText(/Less Paperwork\. Smarter Hostel Management\./i)).toBeInTheDocument();
 
     const platformLink = screen.getByRole('link', { name: 'Platform' });
     const featuresLink = screen.getByRole('link', { name: 'Features' });
@@ -126,12 +131,13 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     const allotmentTab = document.getElementById('mobile-qa-tab-allotment');
     expect(allotmentTab).toHaveAttribute('aria-controls', 'mobile-quick-action-panel');
 
-    // Root landing wrapper uses <MotionConfig reducedMotion="user">
+    // Root landing wrapper uses <MotionConfig reducedMotion="user"> and extracted warm peach-ivory canvas
     const landingSource = readFileSync(
       resolve(process.cwd(), 'src/components/landing/stylecraft/StylecraftLandingPage.tsx'),
       'utf8'
     );
     expect(landingSource).toContain('<MotionConfig reducedMotion="user">');
+    expect(landingSource).toContain('landing-warm-canvas');
   });
 
   it('wires 3D corner-tilt cards on all four feature pillars and left/center/right reveals on security cards', async () => {
