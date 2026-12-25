@@ -6,6 +6,7 @@ const {
   getPublicHostelDetail,
   getDynamicSitemapXml,
 } = require('../controllers/publicDirectory.controller');
+const { getPublicIdentityBySlug } = require('../controllers/hostelIdentity.controller');
 
 const publicDirLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -18,6 +19,7 @@ router.use(publicDirLimiter);
 
 router.get('/hostels', listPublicHostels);
 router.get('/hostels/:slug', getPublicHostelDetail);
+router.get('/identity/:slug', getPublicIdentityBySlug);
 router.get('/sitemap.xml', getDynamicSitemapXml);
 
 module.exports = router;

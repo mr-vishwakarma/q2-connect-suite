@@ -29,6 +29,7 @@ import {
 import { HostelBranch, FeatureDefinition } from '@/types';
 import { toast } from 'react-toastify';
 import { getErrorMessage } from '@/utils/errorHandling';
+import { OrgPublicIdentityPanel } from '@/components/super-admin/OrgPublicIdentityPanel';
 
 export default function OrganizationDetail() {
   const { id } = useParams<{ id: string }>();
@@ -344,6 +345,9 @@ export default function OrganizationDetail() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Public Hostel Identity Page Management */}
+      {id && <OrgPublicIdentityPanel organizationId={id} onUpdated={() => void loadData(false)} />}
 
       {/* Branches & Feature Gating Tabs */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

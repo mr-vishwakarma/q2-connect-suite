@@ -4,8 +4,34 @@ const organizationSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
     slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    slugAliases: { type: [String], default: [] },
     logo: { type: String },
+    logoFileId: { type: String, trim: true },
+    coverImage: { type: String, trim: true },
+    coverImageFileId: { type: String, trim: true },
     tagline: { type: String, trim: true },
+    description: { type: String, trim: true, maxlength: 2000 },
+    amenities: { type: [String], default: [] },
+    galleryImages: [
+      {
+        url: { type: String, trim: true },
+        fileId: { type: String, trim: true },
+        caption: { type: String, trim: true, maxlength: 140 },
+      },
+    ],
+    diningInfo: { type: String, trim: true, maxlength: 600 },
+    accommodationInfo: { type: String, trim: true, maxlength: 600 },
+    publicPhone: { type: String, trim: true },
+    publicEmail: { type: String, trim: true, lowercase: true },
+    googleMapsUrl: { type: String, trim: true },
+    website: { type: String, trim: true },
+    publicProfileStatus: {
+      type: String,
+      enum: ['NOT_STARTED', 'IN_PROGRESS', 'READY_FOR_REVIEW', 'PUBLISHED', 'UNPUBLISHED'],
+      default: 'NOT_STARTED',
+    },
+    publicProfileUpdatedAt: { type: Date },
+    publicProfilePublishedAt: { type: Date },
     legalName: { type: String, trim: true },
     contactEmail: { type: String, required: true, lowercase: true, trim: true },
     phone: { type: String, trim: true },
@@ -60,5 +86,7 @@ const organizationSchema = new mongoose.Schema(
 organizationSchema.index({ status: 1, createdAt: -1 });
 organizationSchema.index({ isDeleted: 1, createdAt: -1 });
 organizationSchema.index({ contactEmail: 1 });
+organizationSchema.index({ slugAliases: 1 }, { sparse: true });
+organizationSchema.index({ publicProfileStatus: 1, isDeleted: 1 });
 
 module.exports = mongoose.model('Organization', organizationSchema);

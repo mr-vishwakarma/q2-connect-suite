@@ -15,6 +15,9 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { INDIAN_STATES, getCitiesForState } from '@/constants/locations';
+import { HostelSlugField } from '@/components/super-admin/HostelSlugField';
+import { suggestShortSlug } from '@/utils/hostelSlug';
+import type { SlugAvailabilityStatus } from '@/services/api/publicIdentity.service';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -268,6 +271,8 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCheckingAvailability, setIsCheckingAvailability] = useState(false);
+  const [slugStatus, setSlugStatus] = useState<SlugAvailabilityStatus | 'CHECKING'>('INVALID');
+  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
   const [isUploadingAadhaar, setIsUploadingAadhaar] = useState(false);
   const [provisioningResult, setProvisioningResult] = useState<TenantOnboardingResult | null>(null);
   const [isResendingAdmin, setIsResendingAdmin] = useState(false);
@@ -491,13 +496,13 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
     }
   }, [formData.adminEmail, formData.adminUsername, formData.wardenEmail, formData.wardenUsername]);
 
-  // Slug auto-generator
+  // Smart short slug auto-generator ("Indeyes Boys Hostel" -> "indeyes")
   const handleNameChange = (val: string) => {
-    const slug = val.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-');
+    const suggested = suggestShortSlug(val);
     setFormData((prev) => ({
       ...prev,
       name: val,
-      slug: prev.slug === '' || prev.slug === prev.name.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-') ? slug : prev.slug,
+      slug: !slugManuallyEdited ? suggested : prev.slug,
       branchName: prev.branchName === '' ? `${val} - Main Campus` : prev.branchName,
     }));
   };
@@ -550,6 +555,22 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
     if (step === 1) {
       if (!formData.name.trim()) {
         toast.error('Organization Brand Name is required');
+        return false;
+      }
+      if (!formData.slug?.trim()) {
+        toast.error('Hostel Public URL slug is required');
+        return false;
+      }
+      if (slugStatus === 'TAKEN') {
+        toast.error('That public URL slug is already in use. Please choose an available alternative.');
+        return false;
+      }
+      if (slugStatus === 'RESERVED') {
+        toast.error('That slug is a reserved system URL. Please pick another short identifier.');
+        return false;
+      }
+      if (slugStatus === 'INVALID') {
+        toast.error('Please enter a valid 4–20 character lowercase public slug.');
         return false;
       }
       if (!formData.contactEmail.trim() || !formData.contactEmail.includes('@')) {
@@ -1256,7 +1277,7 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="orgType">Organization Type</Label>
                   <select
@@ -1272,15 +1293,6 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                   </select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="slug">Slug URL Identifier</Label>
-                  <Input
-                    id="slug"
-                    placeholder="apex-living"
-                    value={formData.slug}
-                    onChange={(e) => setFormData({ ...formData, slug: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
                   <Label htmlFor="contactEmail">Official Contact Email *</Label>
                   <Input
                     id="contactEmail"
@@ -1292,6 +1304,16 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                   />
                 </div>
               </div>
+
+              <HostelSlugField
+                id="slug"
+                value={formData.slug || ''}
+                hostelName={formData.name}
+                city={formData.city}
+                onChange={(slug) => setFormData((prev) => ({ ...prev, slug }))}
+                onStatusChange={setSlugStatus}
+                onUserEdit={() => setSlugManuallyEdited(true)}
+              />
 
               {/* Aadhaar Verification Card */}
               <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/5 space-y-3">

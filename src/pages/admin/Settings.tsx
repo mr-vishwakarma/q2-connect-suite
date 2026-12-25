@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -28,6 +29,7 @@ import {
   Phone,
   Mail,
   MapPin,
+  Globe,
 } from 'lucide-react';
 import { useHostel } from '@/contexts/HostelContext';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -328,6 +330,30 @@ export default function AdminSettings() {
 
         {/* 1. HOSTEL & BRANCH PROFILE */}
         <TabsContent value="profile" className="space-y-6 mt-4">
+          <Card className="border-primary/30 bg-primary/5">
+            <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <span className="w-9 h-9 rounded-lg bg-primary/15 text-purple-300 flex items-center justify-center shrink-0">
+                  <Globe className="w-4 h-4" />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-foreground">
+                    Public Hostel Identity Page
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Complete your logo, cover photo, description, amenities, gallery, and shareable QR link for students.
+                  </p>
+                </div>
+              </div>
+              <Button asChild size="sm" className="bg-primary hover:bg-primary/90 shrink-0 gap-1.5">
+                <Link to="/admin/hostel-profile">
+                  <span>Complete Hostel Profile</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+
           <Card className="border-border">
             <CardHeader className="border-b border-border/60 pb-4">
               <div className="flex items-center justify-between">

@@ -52,6 +52,20 @@ const UPLOAD_CATEGORIES = {
     folderPrefix: 'logos',
     ownerModel: 'Organization',
   },
+  ORGANIZATION_COVER: {
+    maxSizeBytes: 5 * 1024 * 1024, // 5 MB
+    allowedMimes: ['image/jpeg', 'image/png', 'image/webp'],
+    allowedExtensions: ['.jpg', '.jpeg', '.png', '.webp'],
+    folderPrefix: 'covers',
+    ownerModel: 'Organization',
+  },
+  ORGANIZATION_GALLERY: {
+    maxSizeBytes: 5 * 1024 * 1024, // 5 MB
+    allowedMimes: ['image/jpeg', 'image/png', 'image/webp'],
+    allowedExtensions: ['.jpg', '.jpeg', '.png', '.webp'],
+    folderPrefix: 'gallery',
+    ownerModel: 'Organization',
+  },
   ORGANIZATION_AADHAAR: {
     maxSizeBytes: 5 * 1024 * 1024, // 5 MB
     allowedMimes: ['image/jpeg', 'image/png', 'application/pdf'],

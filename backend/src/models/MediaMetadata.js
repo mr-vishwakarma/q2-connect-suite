@@ -65,6 +65,8 @@ const mediaMetadataSchema = new mongoose.Schema(
         'MESS_LEAVE_DOCUMENT',
         'FEE_RECEIPT',
         'ORGANIZATION_LOGO',
+        'ORGANIZATION_COVER',
+        'ORGANIZATION_GALLERY',
         'ORGANIZATION_AADHAAR',
         'HOSTEL_POLICY_ASSET',
         'STUDENT_REGISTRATION_DOC',

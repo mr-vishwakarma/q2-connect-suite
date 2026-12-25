@@ -1,4 +1,11 @@
 const Organization = require('../models/Organization');
+const {
+  validateSlugFormat,
+  suggestShortSlug,
+  buildAlternativeSlugs,
+} = require('../utils/slug.util');
+const { computePublicProfileCompletion, sanitizeSafeUrl } = require('../utils/hostelIdentity.util');
+const cacheService = require('./cache.service');
 const Hostel = require('../models/Hostel');
 const Membership = require('../models/Membership');
 const Subscription = require('../models/Subscription');
@@ -392,10 +399,26 @@ const organizationService = {
       }
     }
 
-    const slug = (data.slug || data.name.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-')).trim();
-    const existing = await Organization.findOne({ slug });
+    const rawSlugInput =
+      data.slug && String(data.slug).trim() !== '' ? String(data.slug).trim() : suggestShortSlug(data.name);
+    const slugValidation = validateSlugFormat(rawSlugInput);
+    if (!slugValidation.valid) {
+      throw createHttpError(slugValidation.message, 400, slugValidation.status || 'INVALID_SLUG');
+    }
+    const slug = slugValidation.slug;
+    const existing = await Organization.findOne({
+      isDeleted: { $ne: true },
+      $or: [{ slug }, { slugAliases: slug }],
+    });
     if (existing) {
-      throw createHttpError(`Organization with slug identifier '${slug}' already exists`, 409, 'SLUG_CONFLICT');
+      const suggestions = buildAlternativeSlugs(slug, data.city);
+      const err = createHttpError(
+        `Public URL "/${slug}" is already in use. Try: ${suggestions.join(', ')}`,
+        409,
+        'SLUG_CONFLICT'
+      );
+      err.suggestions = suggestions;
+      throw err;
     }
 
     const adminName = data.adminName && data.adminName.trim() ? data.adminName.trim() : null;
@@ -521,6 +544,26 @@ const organizationService = {
             pan: data.pan || '',
             orgType: data.orgType || 'Multi-Branch Chain',
             primaryColor: data.primaryColor || '#f59e0b',
+            logo: data.logo ? sanitizeSafeUrl(data.logo) : undefined,
+            tagline: data.tagline ? String(data.tagline).trim().slice(0, 160) : undefined,
+            description: data.description ? String(data.description).trim().slice(0, 2000) : undefined,
+            coverImage: data.coverImage ? sanitizeSafeUrl(data.coverImage) : undefined,
+            amenities: Array.isArray(data.amenities) ? data.amenities : [],
+            publicProfileStatus: computePublicProfileCompletion(
+              {
+                name: data.name,
+                slug,
+                address: data.address || data.propertyAddress || '',
+                city: data.city || '',
+                state: data.state || '',
+                logo: data.logo || '',
+                tagline: data.tagline || '',
+                description: data.description || '',
+                coverImage: data.coverImage || '',
+                amenities: Array.isArray(data.amenities) ? data.amenities : [],
+              },
+              null
+            ).derivedStatus,
             status: initialOrgStatus,
             ...(idempotencyKey ? { onboardingIdempotencyKey: idempotencyKey } : {}),
           },
@@ -622,6 +665,12 @@ const organizationService = {
             name: data.branchName ? data.branchName.trim() : `${data.name} - Main Branch`,
             code: branchCode,
             address: data.propertyAddress || data.address || '',
+            city: data.city || '',
+            state: data.state || '',
+            pincode: data.pincode || '',
+            country: data.country || 'India',
+            logo: data.logo ? sanitizeSafeUrl(data.logo) : undefined,
+            tagline: data.tagline ? String(data.tagline).trim().slice(0, 160) : undefined,
             capacity: Number(data.capacity) || 100,
             floors: Number(data.floors) || 1,
             totalRooms: Number(data.totalRooms) || 10,
@@ -875,6 +924,12 @@ const organizationService = {
       wardenUser.invitationEmailError = wEmailErr.message;
     }
     await wardenUser.save();
+
+    await cacheService.invalidateKeys([
+      cacheService.CACHE_KEYS.publicDirectoryEligibleOrgs(),
+      cacheService.CACHE_KEYS.publicDirectoryFacets(),
+      cacheService.CACHE_KEYS.publicSitemapXml(),
+    ]);
 
     return {
       idempotentReplay: false,

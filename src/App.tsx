@@ -87,6 +87,8 @@ const OurTeam = lazy(() => import("./pages/OurTeam"));
 const HostelsDirectory = lazy(() => import("./pages/HostelsDirectory"));
 const HostelPublicDetail = lazy(() => import("./pages/HostelPublicDetail"));
 const HostelManagementSystem = lazy(() => import("./pages/HostelManagementSystem"));
+const HostelIdentityPage = lazy(() => import("./pages/HostelIdentityPage"));
+const HostelPublicProfile = lazy(() => import("./pages/admin/HostelPublicProfile"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const OAuthCallback = lazy(() => import("./pages/OAuthCallback"));
@@ -159,6 +161,8 @@ const adminTitles: Record<string, string> = {
   "/admin/cashflow": "Cashflow & P&L",
   "/admin/leave-requests": "Leave Requests",
   "/admin/support": "Support Tickets",
+  "/admin/settings": "Settings",
+  "/admin/hostel-profile": "Complete Hostel Profile",
   "/admin/notifications": "Notifications",
 };
 
@@ -328,6 +332,7 @@ const App = () => (
                 <Route path="leave-requests" element={<LeaveRequests />} />
                 <Route path="laundry" element={<LaundryManagement />} />
                 <Route path="settings" element={<AdminOnlyRoute><AdminSettings /></AdminOnlyRoute>} />
+                <Route path="hostel-profile" element={<AdminOnlyRoute><HostelPublicProfile /></AdminOnlyRoute>} />
                 <Route path="notifications" element={<Notifications />} />
               </Route>
 
@@ -353,6 +358,9 @@ const App = () => (
                 <Route path="reports" element={<PlatformReports />} />
                 <Route path="settings" element={<PlatformSettings />} />
               </Route>
+
+              {/* Dynamic Root-Level Hostel Identity Page (e.g. hosteliq.in/indeyes) — strictly placed after ALL explicit routes */}
+              <Route path="/:hostelSlug" element={<HostelIdentityPage />} />
 
               {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
               <Route path="*" element={<NotFound />} />

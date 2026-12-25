@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const superAdminController = require('../controllers/superAdmin.controller');
+const hostelIdentityController = require('../controllers/hostelIdentity.controller');
 const customizationRequestController = require('../controllers/customizationRequest.controller');
 const supportTicketController = require('../controllers/supportTicket.controller');
 const { getSuperAdminFeatureUsageSummary } = require('../controllers/featureUsage.controller');
@@ -17,9 +18,14 @@ router.get('/analytics/dashboard', superAdminController.getDashboardStats);
 router.get('/analytics/detailed', superAdminController.getDetailedAnalytics);
 router.get('/feature-usage/summary', getSuperAdminFeatureUsageSummary);
 
-// 2. Organizations
+// 2. Organizations & Public Hostel Identity
+router.get('/slug-check', hostelIdentityController.checkSlugAvailability);
 router.get('/organizations', superAdminController.getOrganizations);
 router.get('/organizations/:id', superAdminController.getOrganization);
+router.get('/organizations/:id/public-identity', hostelIdentityController.getSuperAdminPublicIdentity);
+router.get('/organizations/:id/public-identity/preview', hostelIdentityController.previewSuperAdminPublicIdentity);
+router.patch('/organizations/:id/public-identity', hostelIdentityController.updateSuperAdminPublicIdentityStatus);
+router.patch('/organizations/:id/slug', hostelIdentityController.changeOrganizationSlug);
 router.post('/organizations', superAdminController.createOrganization);
 router.put('/organizations/:id', superAdminController.updateOrganization);
 router.patch('/organizations/:id/suspend', superAdminController.suspendOrganization);
