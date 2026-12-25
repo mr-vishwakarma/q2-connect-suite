@@ -25,6 +25,8 @@ router.get('/organizations/:id', superAdminController.getOrganization);
 router.get('/organizations/:id/public-identity', hostelIdentityController.getSuperAdminPublicIdentity);
 router.get('/organizations/:id/public-identity/preview', hostelIdentityController.previewSuperAdminPublicIdentity);
 router.patch('/organizations/:id/public-identity', hostelIdentityController.updateSuperAdminPublicIdentityStatus);
+router.post('/organizations/:id/public-identity/approve', hostelIdentityController.approvePendingPublicIdentityChanges);
+router.post('/organizations/:id/public-identity/discard', hostelIdentityController.discardPendingPublicIdentityChanges);
 router.patch('/organizations/:id/slug', hostelIdentityController.changeOrganizationSlug);
 router.post('/organizations', superAdminController.createOrganization);
 router.put('/organizations/:id', superAdminController.updateOrganization);

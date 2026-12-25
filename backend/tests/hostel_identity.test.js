@@ -7,10 +7,14 @@ const {
   buildAlternativeSlugs,
 } = require('../src/utils/slug.util');
 const {
+  DEFAULT_BRAND_THEME,
   computePublicProfileCompletion,
   resolveNextPublicStatus,
   serializePublicIdentity,
   sanitizeSafeUrl,
+  sanitizeHexColor,
+  sanitizeVideoUrl,
+  applyPublicIdentitySnapshot,
 } = require('../src/utils/hostelIdentity.util');
 
 test('suggestShortSlug generates short memorable slugs from official hostel names', () => {
@@ -45,7 +49,7 @@ test('buildAlternativeSlugs produces clean conflict alternatives skipping taken 
   assert.ok(alts.length >= 2);
 });
 
-test('computePublicProfileCompletion calculates strictly from real fields and respects lifecycle', () => {
+test('computePublicProfileCompletion requires only core public fields and treats optional media gracefully', () => {
   const bareOrg = {
     name: 'Indeyes Boys Hostel',
     slug: 'indeyes',
@@ -57,8 +61,8 @@ test('computePublicProfileCompletion calculates strictly from real fields and re
   assert.equal(c0.isReady, false);
   assert.equal(c0.derivedStatus, 'NOT_STARTED');
   assert.equal(c0.completedCount, 3);
-  assert.equal(c0.totalRequired, 8);
-  assert.equal(c0.percentage, 38);
+  assert.equal(c0.totalRequired, 5);
+  assert.equal(c0.percentage, 60);
 
   const partialOrg = { ...bareOrg, tagline: 'Safe student living' };
   const c1 = computePublicProfileCompletion(partialOrg, null);
@@ -67,11 +71,8 @@ test('computePublicProfileCompletion calculates strictly from real fields and re
 
   const completeOrg = {
     ...bareOrg,
-    logo: 'https://ik.imagekit.io/demo/logo.png',
-    coverImage: 'https://ik.imagekit.io/demo/cover.png',
-    tagline: 'Safe, modern student living near major campuses',
     description: 'Clean rooms, nutritious daily meals, high-speed Wi-Fi, and 24/7 security for students.',
-    amenities: ['WIFI', 'MESS_FOOD'],
+    publicPhone: '+91 98765 00001',
   };
   const c2 = computePublicProfileCompletion(completeOrg, null);
   assert.equal(c2.isReady, true);
@@ -84,7 +85,7 @@ test('computePublicProfileCompletion calculates strictly from real fields and re
   assert.equal(resolveNextPublicStatus('IN_PROGRESS', c2), 'READY_FOR_REVIEW');
 });
 
-test('serializePublicIdentity never exposes private KYC or internal admin fields', () => {
+test('serializePublicIdentity includes editorial sections and never exposes private KYC or internal fields', () => {
   const serialized = serializePublicIdentity(
     {
       _id: 'org-1',
@@ -93,9 +94,28 @@ test('serializePublicIdentity never exposes private KYC or internal admin fields
       logo: 'https://ik.imagekit.io/demo/sunrise-logo.png',
       coverImage: 'https://ik.imagekit.io/demo/sunrise-cover.png',
       tagline: 'Warm safe campus home',
+      heroHeadline: 'Graceful Living. Crafted for Students.',
+      heroHighlight: { eyebrow: 'ADMISSIONS OPEN', title: '2026 Session', subtitle: 'Guided campus tours' },
+      aboutHeading: 'A Thoughtful Student Residence',
+      aboutImage: 'https://ik.imagekit.io/demo/sunrise-about.jpg',
+      aboutVideoUrl: 'https://youtu.be/dQw4w9WgXcQ',
+      highlights: [{ icon: 'shield', title: '24/7 Security', subtitle: 'Warden on campus' }],
       description: 'Modern accommodation with study halls and security.',
       amenities: ['WIFI'],
+      amenitiesBgImage: 'https://ik.imagekit.io/demo/sunrise-campus.jpg',
+      accommodationCards: [
+        {
+          title: 'Twin Sharing Suite',
+          category: 'Rooms',
+          description: 'Bright airy rooms with individual study desks.',
+          sharingLabel: '2-Sharing',
+          imageUrl: 'https://ik.imagekit.io/demo/twin.jpg',
+        },
+      ],
       galleryImages: [{ url: 'https://ik.imagekit.io/demo/room.jpg', caption: 'Twin Room' }],
+      locationMapImage: 'https://ik.imagekit.io/demo/map.png',
+      nearbyDestinations: [{ category: 'college', label: 'LNCT University', distance: '1.2 km' }],
+      brandTheme: { primaryColor: '#1b3a5c', accentColor: '#c9a24b', surfaceColor: '#faf8f5' },
       contactEmail: 'private-owner@secret.com',
       phone: '9999999999',
       aadhaarNumber: '123456789012',
@@ -108,6 +128,17 @@ test('serializePublicIdentity never exposes private KYC or internal admin fields
     [{ _id: 'h-1', name: 'Main Wing', city: 'Indore', state: 'MP', capacity: 80, totalRooms: 30, genderType: 'GIRLS', amenities: ['CCTV_SECURITY'] }]
   );
 
+  assert.equal(serialized.heroHeadline, 'Graceful Living. Crafted for Students.');
+  assert.equal(serialized.heroHighlight.title, '2026 Session');
+  assert.equal(serialized.aboutVideoUrl, 'https://youtu.be/dQw4w9WgXcQ');
+  assert.equal(serialized.highlights.length, 1);
+  assert.equal(serialized.accommodationCards.length, 1);
+  assert.equal(serialized.nearbyDestinations.length, 1);
+  assert.deepEqual(serialized.brandTheme, {
+    primaryColor: '#1b3a5c',
+    accentColor: '#c9a24b',
+    surfaceColor: '#faf8f5',
+  });
   assert.equal(serialized.publicEmail, 'info@sunrise.in');
   assert.equal(serialized.publicPhone, '+91 98765 11111');
   assert.equal('contactEmail' in serialized, false);
@@ -118,8 +149,46 @@ test('serializePublicIdentity never exposes private KYC or internal admin fields
   assert.deepEqual(serialized.amenities, ['WIFI', 'CCTV_SECURITY']);
 });
 
-test('sanitizeSafeUrl permits http/https only and rejects javascript/data URIs', () => {
+test('applyPublicIdentitySnapshot keeps approved content live while owner edits await Super Admin approval', () => {
+  const approvedSnapshot = {
+    name: 'Green Residency',
+    slug: 'green-old',
+    canonicalUrl: 'https://hosteliq.in/green-old',
+    tagline: 'Approved live tagline',
+    description: 'Approved description that must stay live.',
+    amenities: ['WIFI'],
+    brandTheme: { ...DEFAULT_BRAND_THEME },
+  };
+  const orgWithPendingEdit = {
+    name: 'Green Residency',
+    slug: 'green',
+    tagline: 'Unapproved pending edit tagline',
+    description: 'Pending draft edit awaiting review.',
+    publicProfileStatus: 'PUBLISHED',
+    publicProfilePublishedAt: new Date('2026-12-01'),
+    hasPendingChanges: true,
+    publishedSnapshot: approvedSnapshot,
+  };
+
+  const publicResult = applyPublicIdentitySnapshot(orgWithPendingEdit, []);
+  assert.equal(publicResult.tagline, 'Approved live tagline');
+  assert.equal(publicResult.description, 'Approved description that must stay live.');
+  // Canonical slug updates immediately after authorized slug change
+  assert.equal(publicResult.slug, 'green');
+  assert.equal(publicResult.canonicalUrl, 'https://hosteliq.in/green');
+});
+
+test('sanitizers permit only safe URLs, valid hex colors, and embeddable video hosts', () => {
   assert.equal(sanitizeSafeUrl('https://hosteliq.in/indeyes'), 'https://hosteliq.in/indeyes');
   assert.equal(sanitizeSafeUrl('javascript:alert(1)'), '');
   assert.equal(sanitizeSafeUrl('data:text/html,<script>'), '');
+
+  assert.equal(sanitizeHexColor('#143D2B', '#000000'), '#143d2b');
+  assert.equal(sanitizeHexColor('red; background:url(x)', '#143d2b'), '#143d2b');
+
+  assert.equal(sanitizeVideoUrl('https://www.youtube.com/watch?v=abc123'), 'https://www.youtube.com/watch?v=abc123');
+  assert.equal(sanitizeVideoUrl('https://vimeo.com/123456'), 'https://vimeo.com/123456');
+  assert.equal(sanitizeVideoUrl('https://ik.imagekit.io/demo/tour.mp4'), 'https://ik.imagekit.io/demo/tour.mp4');
+  assert.equal(sanitizeVideoUrl('https://evil.example.com/script'), '');
+  assert.equal(sanitizeVideoUrl('javascript:alert(1)'), '');
 });

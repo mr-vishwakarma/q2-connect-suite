@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SeoHead } from '@/components/seo/SeoHead';
 import { HostelIdentityView } from '@/components/hostel-identity/HostelIdentityView';
+import '@/styles/hostelIdentity.css';
 import {
   publicIdentityService,
   type PublicHostelIdentity,
@@ -31,7 +32,8 @@ export default function HostelIdentityPage() {
   const [retryKey, setRetryKey] = useState(0);
 
   const normalizedSlug = (hostelSlug || '').trim().toLowerCase();
-  const blockedAsSystemRoute = !normalizedSlug || isReservedSlug(normalizedSlug) || !isValidSlugCandidate(normalizedSlug);
+  const blockedAsSystemRoute =
+    !normalizedSlug || isReservedSlug(normalizedSlug) || !isValidSlugCandidate(normalizedSlug);
 
   useEffect(() => {
     if (blockedAsSystemRoute) return;
@@ -108,29 +110,28 @@ export default function HostelIdentityPage() {
       <div
         role="status"
         aria-label="Loading hostel identity page"
-        className="min-h-screen w-full bg-[#07070b] text-white"
+        className="hi-editorial min-h-screen w-full"
       >
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between border-b border-white/10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 h-16 sm:h-[76px] flex items-center justify-between border-b border-[var(--hi-border)]">
           <div className="flex items-center gap-3">
-            <Skeleton className="w-9 h-9 rounded-lg bg-white/10" />
-            <Skeleton className="h-4 w-36 bg-white/10" />
+            <Skeleton className="w-9 h-9 rounded-lg bg-[#143d2b]/10" />
+            <Skeleton className="h-5 w-40 bg-[#143d2b]/10" />
           </div>
-          <Skeleton className="h-9 w-20 rounded-full bg-primary/30" />
+          <Skeleton className="h-9 w-28 rounded-md bg-[#143d2b]/15" />
         </div>
-        <Skeleton className="h-64 w-full rounded-none bg-white/5" />
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 -mt-12 space-y-6">
-          <div className="flex items-end gap-4">
-            <Skeleton className="w-24 h-24 rounded-2xl bg-white/15 shrink-0" />
-            <div className="space-y-2.5 flex-1">
-              <Skeleton className="h-5 w-32 rounded-full bg-white/10" />
-              <Skeleton className="h-9 w-64 sm:w-96 bg-white/10" />
-              <Skeleton className="h-4 w-full max-w-md bg-white/10" />
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-16 sm:py-24 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+          <div className="lg:col-span-6 space-y-5">
+            <Skeleton className="h-3 w-36 bg-[#b89b5e]/25" />
+            <Skeleton className="h-14 w-full max-w-md bg-[#143d2b]/12" />
+            <Skeleton className="h-14 w-3/4 max-w-sm bg-[#143d2b]/10" />
+            <Skeleton className="h-4 w-full max-w-lg bg-[#143d2b]/10" />
+            <div className="flex gap-3 pt-2">
+              <Skeleton className="h-12 w-40 rounded-md bg-[#143d2b]/20" />
+              <Skeleton className="h-12 w-36 rounded-md bg-[#143d2b]/10" />
             </div>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4">
-            {[0, 1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-16 rounded-xl bg-white/10" />
-            ))}
+          <div className="lg:col-span-6">
+            <Skeleton className="aspect-[4/3] w-full rounded-[1.75rem] bg-[#143d2b]/10" />
           </div>
         </div>
       </div>
@@ -145,25 +146,33 @@ export default function HostelIdentityPage() {
           description="The requested hostel page could not be found on Hosteliq."
           noIndex
         />
-        <div className="min-h-screen w-full bg-[#07070b] text-white flex items-center justify-center px-4">
-          <div className="max-w-md w-full rounded-2xl border border-white/10 bg-[#0e0f15] p-8 text-center space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center mx-auto text-slate-300">
-              <Building2 className="w-6 h-6" aria-hidden="true" />
+        <div className="hi-editorial min-h-screen w-full flex items-center justify-center px-4">
+          <div className="hi-section-card max-w-md w-full rounded-3xl p-8 sm:p-10 text-center space-y-5">
+            <div className="w-14 h-14 rounded-2xl bg-[#143d2b]/8 border border-[var(--hi-border)] flex items-center justify-center mx-auto text-[var(--hi-primary)]">
+              <Building2 className="w-7 h-7" aria-hidden="true" />
             </div>
-            <div className="space-y-1.5">
-              <h1 className="text-xl font-bold text-white">Hostel Page Not Found</h1>
-              <p className="text-sm text-slate-400">
-                No published hostel is registered at <span className="font-mono text-slate-200">/{normalizedSlug}</span>.
+            <div className="space-y-2">
+              <p className="hi-eyebrow">Not Found</p>
+              <h1 className="hi-serif text-3xl font-semibold text-[var(--hi-primary)]">
+                Hostel Page Not Found
+              </h1>
+              <p className="text-sm text-[var(--hi-muted)]">
+                No published hostel is registered at{' '}
+                <span className="font-mono font-medium text-[var(--hi-ink)]">/{normalizedSlug}</span>.
               </p>
             </div>
-            <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-2">
-              <Button asChild className="bg-primary hover:bg-primary/90">
+            <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
+              <Button asChild className="hi-btn-primary border-0">
                 <Link to="/">
                   <ArrowLeft className="w-4 h-4 mr-1.5" />
                   Back to Hosteliq
                 </Link>
               </Button>
-              <Button asChild variant="outline" className="border-white/15 bg-white/5 text-white">
+              <Button
+                asChild
+                variant="outline"
+                className="border-[var(--hi-border)] bg-white text-[var(--hi-primary)] hover:bg-[var(--hi-surface-alt)]"
+              >
                 <Link to="/login">Go to Login</Link>
               </Button>
             </div>
@@ -182,26 +191,31 @@ export default function HostelIdentityPage() {
           description="This hostel identity page is not currently published."
           noIndex
         />
-        <div className="min-h-screen w-full bg-[#07070b] text-white flex items-center justify-center px-4">
-          <div className="max-w-md w-full rounded-2xl border border-white/10 bg-[#0e0f15] p-8 text-center space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mx-auto text-amber-300">
-              <Clock className="w-6 h-6" aria-hidden="true" />
+        <div className="hi-editorial min-h-screen w-full flex items-center justify-center px-4">
+          <div className="hi-section-card max-w-md w-full rounded-3xl p-8 sm:p-10 text-center space-y-5">
+            <div className="w-14 h-14 rounded-2xl bg-[#b89b5e]/15 border border-[#b89b5e]/30 flex items-center justify-center mx-auto text-[#8a6d30]">
+              <Clock className="w-7 h-7" aria-hidden="true" />
             </div>
-            <div className="space-y-1.5">
-              <h1 className="text-xl font-bold text-white">
-                {state.name ? `${state.name}` : 'Hostel Page'} is {isUnpub ? 'Unavailable' : 'Coming Soon'}
+            <div className="space-y-2">
+              <p className="hi-eyebrow">{isUnpub ? 'Unavailable' : 'Coming Soon'}</p>
+              <h1 className="hi-serif text-3xl font-semibold text-[var(--hi-primary)] leading-tight">
+                {state.name || 'Hostel Page'} is {isUnpub ? 'Unavailable' : 'Coming Soon'}
               </h1>
-              <p className="text-sm text-slate-400">
+              <p className="text-sm text-[var(--hi-muted)]">
                 {isUnpub
                   ? 'This hostel identity page is currently unpublished by the administrator.'
                   : 'This hostel profile is still being completed. Students can still sign in directly below.'}
               </p>
             </div>
-            <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-2">
-              <Button asChild className="bg-primary hover:bg-primary/90">
+            <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
+              <Button asChild className="hi-btn-primary border-0">
                 <Link to="/login">Student Login</Link>
               </Button>
-              <Button asChild variant="outline" className="border-white/15 bg-white/5 text-white">
+              <Button
+                asChild
+                variant="outline"
+                className="border-[var(--hi-border)] bg-white text-[var(--hi-primary)] hover:bg-[var(--hi-surface-alt)]"
+              >
                 <Link to="/">Hosteliq Home</Link>
               </Button>
             </div>
@@ -213,18 +227,20 @@ export default function HostelIdentityPage() {
 
   if (state.kind === 'error') {
     return (
-      <div className="min-h-screen w-full bg-[#07070b] text-white flex items-center justify-center px-4">
-        <div className="max-w-md w-full rounded-2xl border border-red-500/30 bg-[#140b0d] p-8 text-center space-y-4">
-          <AlertCircle className="w-10 h-10 text-red-400 mx-auto" aria-hidden="true" />
+      <div className="hi-editorial min-h-screen w-full flex items-center justify-center px-4">
+        <div className="hi-section-card max-w-md w-full rounded-3xl p-8 text-center space-y-4">
+          <AlertCircle className="w-10 h-10 text-red-600 mx-auto" aria-hidden="true" />
           <div className="space-y-1.5">
-            <h1 className="text-lg font-bold text-white">Unable to Load Hostel Page</h1>
-            <p className="text-sm text-slate-300">{state.message}</p>
+            <h1 className="hi-serif text-2xl font-semibold text-[var(--hi-primary)]">
+              Unable to Load Hostel Page
+            </h1>
+            <p className="text-sm text-[var(--hi-muted)]">{state.message}</p>
           </div>
           <Button
             type="button"
             variant="outline"
             onClick={() => setRetryKey((k) => k + 1)}
-            className="border-red-500/40 text-red-200 hover:bg-red-500/15 gap-2"
+            className="border-[var(--hi-border)] text-[var(--hi-primary)] hover:bg-[var(--hi-surface-alt)] gap-2"
           >
             <RefreshCw className="w-4 h-4" />
             Try Again
@@ -237,7 +253,9 @@ export default function HostelIdentityPage() {
   const { data, isPreview } = state;
   const metaDesc =
     data.tagline ||
-    (data.description ? data.description.slice(0, 155) : `Official student welcome page for ${data.name} on Hosteliq.`);
+    (data.description
+      ? data.description.slice(0, 155)
+      : `Official student welcome page for ${data.name} on Hosteliq.`);
 
   return (
     <>

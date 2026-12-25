@@ -1,0 +1,105 @@
+/* Scoped Editorial Hospitality Design System for Multi-Tenant Hostel Identity Pages */
+.hi-editorial {
+  --hi-primary: #143d2b;
+  --hi-primary-dark: #0e2a1e;
+  --hi-accent: #b89b5e;
+  --hi-surface: #faf8f3;
+  --hi-surface-alt: #f1ede3;
+  --hi-ink: #16231c;
+  --hi-muted: #526058;
+  --hi-border: rgba(20, 61, 43, 0.12);
+
+  background-color: var(--hi-surface);
+  color: var(--hi-ink);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  scroll-behavior: smooth;
+  overflow-x: clip;
+}
+
+.hi-editorial .hi-serif {
+  font-family: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+  letter-spacing: -0.01em;
+}
+
+.hi-editorial .hi-eyebrow {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--hi-accent);
+}
+
+.hi-editorial .hi-btn-primary {
+  background-color: var(--hi-primary);
+  color: #ffffff;
+  transition: transform 0.22s ease, opacity 0.22s ease, box-shadow 0.22s ease;
+}
+
+.hi-editorial .hi-btn-primary:hover {
+  opacity: 0.94;
+  transform: translateY(-1px);
+  box-shadow: 0 12px 28px -10px rgba(20, 61, 43, 0.45);
+}
+
+.hi-editorial .hi-btn-primary:focus-visible,
+.hi-editorial a:focus-visible,
+.hi-editorial button:focus-visible {
+  outline: 2px solid var(--hi-accent);
+  outline-offset: 2px;
+}
+
+.hi-editorial .hi-section-card {
+  background: #ffffff;
+  border: 1px solid var(--hi-border);
+  box-shadow: 0 18px 50px -28px rgba(14, 42, 30, 0.18);
+}
+
+.hi-editorial .hi-hover-lift {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease;
+}
+
+.hi-editorial .hi-hover-lift:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 22px 46px -22px rgba(14, 42, 30, 0.24);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hi-editorial {
+    scroll-behavior: auto;
+  }
+  .hi-editorial .hi-btn-primary,
+  .hi-editorial .hi-hover-lift {
+    transition: none;
+    transform: none;
+  }
+}
+
+.hi-editorial .hi-hero-veil {
+  background: linear-gradient(
+    102deg,
+    rgba(250, 248, 243, 0.96) 0%,
+    rgba(250, 248, 243, 0.9) 34%,
+    rgba(250, 248, 243, 0.56) 54%,
+    rgba(14, 42, 30, 0.18) 100%
+  );
+}
+
+@media (max-width: 767px) {
+  .hi-editorial .hi-hero-veil {
+    background: linear-gradient(
+      180deg,
+      rgba(250, 248, 243, 0.88) 0%,
+      rgba(250, 248, 243, 0.8) 52%,
+      rgba(14, 42, 30, 0.34) 100%
+    );
+  }
+}
+
+.hi-editorial .hi-amenities-overlay {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--hi-primary-dark) 94%, transparent) 0%,
+    color-mix(in srgb, var(--hi-primary-dark) 82%, transparent) 46%,
+    color-mix(in srgb, var(--hi-primary-dark) 62%, transparent) 100%
+  );
+}

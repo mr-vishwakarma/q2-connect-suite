@@ -4,22 +4,33 @@ const Hostel = require('../models/Hostel');
 const AuditLog = require('../models/AuditLog');
 const cacheService = require('../services/cache.service');
 const {
-  normalizeSlugInput,
   validateSlugFormat,
   suggestShortSlug,
   buildAlternativeSlugs,
 } = require('../utils/slug.util');
 const {
+  DEFAULT_BRAND_THEME,
   buildCanonicalPublicUrl,
   mergeAmenities,
   computePublicProfileCompletion,
   resolveNextPublicStatus,
   serializePublicIdentity,
   sanitizeSafeUrl,
+  sanitizeVideoUrl,
+  normalizeHeroHighlight,
+  normalizeHighlights,
+  normalizeAccommodationCards,
+  normalizeNearbyDestinations,
+  normalizeBrandTheme,
+  pickEditableSnapshot,
+  applyPublicIdentitySnapshot,
 } = require('../utils/hostelIdentity.util');
 
 const MAX_GALLERY_IMAGES = 8;
-const MAX_AMENITIES = 16;
+const MAX_AMENITIES = 20;
+
+const PUBLIC_ORG_SELECT =
+  'name slug slugAliases logo coverImage tagline heroHeadline heroHighlight aboutHeading aboutImage aboutVideoUrl highlights description amenities amenitiesBgImage accommodationCards galleryImages diningInfo accommodationInfo locationMapImage nearbyDestinations brandTheme address city state pincode country publicPhone publicEmail googleMapsUrl website status publicProfileStatus publishedSnapshot hasPendingChanges pendingChangesSubmittedAt publicProfileUpdatedAt publicProfilePublishedAt updatedAt';
 
 function invalidatePublicIdentityCaches() {
   return cacheService.invalidateKeys([
@@ -79,7 +90,6 @@ async function logAudit(req, action, orgId, details = {}) {
       timestamp: new Date(),
     });
   } catch (err) {
-    // Non-blocking audit logging
     console.warn('[hostelIdentity] AuditLog write skipped:', err.message);
   }
 }
@@ -87,6 +97,7 @@ async function logAudit(req, action, orgId, details = {}) {
 /**
  * GET /api/public/identity/:slug
  * Public unauthenticated lookup for root-level hostel URLs (`hosteliq.in/:hostelSlug`).
+ * Serves `publishedSnapshot` when available so Owner edits awaiting approval never leak live.
  */
 exports.getPublicIdentityBySlug = async (req, res, next) => {
   try {
@@ -105,9 +116,7 @@ exports.getPublicIdentityBySlug = async (req, res, next) => {
       isDeleted: { $ne: true },
       $or: [{ slug }, { slugAliases: slug }],
     })
-      .select(
-        'name slug slugAliases logo coverImage tagline description amenities galleryImages diningInfo accommodationInfo address city state pincode country publicPhone publicEmail googleMapsUrl website status publicProfileStatus publicProfileUpdatedAt publicProfilePublishedAt updatedAt'
-      )
+      .select(PUBLIC_ORG_SELECT)
       .lean();
 
     if (!org || org.status === 'SUSPENDED' || org.status === 'CANCELLED' || org.status === 'ARCHIVED') {
@@ -135,21 +144,26 @@ exports.getPublicIdentityBySlug = async (req, res, next) => {
       });
     }
 
-    const activeHostels = await Hostel.find({
-      organizationId: org._id,
-      status: 'ACTIVE',
-      isDeleted: { $ne: true },
-    })
-      .select('name city state pincode country address genderType capacity totalRooms amenities logo tagline settings.hasMess settings.curfewTime')
-      .sort({ createdAt: 1 })
-      .lean();
+    const activeHostels =
+      org.publishedSnapshot && org.publishedSnapshot.name
+        ? []
+        : await Hostel.find({
+            organizationId: org._id,
+            status: 'ACTIVE',
+            isDeleted: { $ne: true },
+          })
+            .select(
+              'name city state pincode country address genderType capacity totalRooms amenities logo tagline settings.hasMess settings.curfewTime'
+            )
+            .sort({ createdAt: 1 })
+            .lean();
 
     res.set('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
     return res.status(200).json({
       success: true,
       canonicalSlug: org.slug,
       redirectToSlug: isAliasHit ? org.slug : null,
-      data: serializePublicIdentity(org, activeHostels),
+      data: applyPublicIdentitySnapshot(org, activeHostels),
     });
   } catch (err) {
     return next(err);
@@ -238,6 +252,8 @@ function buildCombinedManagementPayload(org, activeHostels) {
     canonicalUrl: buildCanonicalPublicUrl(org.slug),
     organizationStatus: org.status,
     publicProfileStatus: org.publicProfileStatus || completion.derivedStatus,
+    hasPendingChanges: Boolean(org.hasPendingChanges),
+    pendingChangesSubmittedAt: org.pendingChangesSubmittedAt || null,
     publicProfileUpdatedAt: org.publicProfileUpdatedAt || org.updatedAt || null,
     publicProfilePublishedAt: org.publicProfilePublishedAt || null,
     completion,
@@ -263,8 +279,18 @@ function buildCombinedManagementPayload(org, activeHostels) {
       coverImage: org.coverImage || '',
       coverImageFileId: org.coverImageFileId || '',
       tagline: org.tagline || primary?.tagline || '',
+      heroHeadline: org.heroHeadline || '',
+      heroHighlight: normalizeHeroHighlight(org.heroHighlight),
+      aboutHeading: org.aboutHeading || '',
+      aboutImage: org.aboutImage || '',
+      aboutImageFileId: org.aboutImageFileId || '',
+      aboutVideoUrl: org.aboutVideoUrl || '',
+      highlights: normalizeHighlights(org.highlights),
       description: org.description || '',
       amenities: mergeAmenities(org.amenities, primary?.amenities),
+      amenitiesBgImage: org.amenitiesBgImage || '',
+      amenitiesBgImageFileId: org.amenitiesBgImageFileId || '',
+      accommodationCards: normalizeAccommodationCards(org.accommodationCards),
       galleryImages: Array.isArray(org.galleryImages)
         ? org.galleryImages.map((g) => ({
             url: g.url || '',
@@ -274,6 +300,10 @@ function buildCombinedManagementPayload(org, activeHostels) {
         : [],
       diningInfo: org.diningInfo || '',
       accommodationInfo: org.accommodationInfo || '',
+      locationMapImage: org.locationMapImage || '',
+      locationMapImageFileId: org.locationMapImageFileId || '',
+      nearbyDestinations: normalizeNearbyDestinations(org.nearbyDestinations),
+      brandTheme: normalizeBrandTheme(org.brandTheme),
       publicPhone: org.publicPhone || '',
       publicEmail: org.publicEmail || '',
       googleMapsUrl: org.googleMapsUrl || '',
@@ -285,7 +315,6 @@ function buildCombinedManagementPayload(org, activeHostels) {
 
 /**
  * GET /api/hostels/public-profile
- * Hostel Owner loads combined onboarding info + editable fields + real completion status.
  */
 exports.getOwnerPublicProfile = async (req, res, next) => {
   try {
@@ -319,7 +348,9 @@ exports.getOwnerPublicProfile = async (req, res, next) => {
 /**
  * PUT /api/hostels/public-profile
  * Hostel Owner saves additional profile details.
- * Strictly forbids editing `slug`, `slugAliases`, or `publicProfileStatus` directly.
+ * Strictly forbids editing `slug`, `slugAliases`, or publishing directly.
+ * If already PUBLISHED, freezes the current approved snapshot so visitors keep seeing
+ * approved content until Super Admin approves the new edits.
  */
 exports.updateOwnerPublicProfile = async (req, res, next) => {
   try {
@@ -333,9 +364,50 @@ exports.updateOwnerPublicProfile = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Organization not found.' });
     }
 
+    const activeHostels = await Hostel.find({
+      organizationId: org._id,
+      status: 'ACTIVE',
+      isDeleted: { $ne: true },
+    }).sort({ createdAt: 1 });
+    const activeHostelObjs = activeHostels.map((h) => h.toObject());
+
+    const wasPublished = org.publicProfileStatus === 'PUBLISHED';
+    if (wasPublished && !org.publishedSnapshot) {
+      // Freeze the previously approved public view right before applying owner's pending edits
+      org.publishedSnapshot = {
+        ...serializePublicIdentity(org.toObject(), activeHostelObjs),
+        _draftBackup: pickEditableSnapshot(org.toObject()),
+      };
+      org.markModified('publishedSnapshot');
+    }
+
     const body = req.body || {};
 
     if (typeof body.tagline === 'string') org.tagline = body.tagline.trim().slice(0, 160);
+    if (typeof body.heroHeadline === 'string') org.heroHeadline = body.heroHeadline.trim().slice(0, 140);
+    if (body.heroHighlight !== undefined) {
+      org.heroHighlight = normalizeHeroHighlight(body.heroHighlight) || undefined;
+    }
+    if (typeof body.aboutHeading === 'string') org.aboutHeading = body.aboutHeading.trim().slice(0, 120);
+    if (body.aboutImage !== undefined) {
+      const raw = String(body.aboutImage || '').trim();
+      org.aboutImage = raw ? sanitizeSafeUrl(raw) : '';
+      if (typeof body.aboutImageFileId === 'string') org.aboutImageFileId = body.aboutImageFileId.trim();
+    }
+    if (body.aboutVideoUrl !== undefined) {
+      const raw = String(body.aboutVideoUrl || '').trim();
+      const safe = sanitizeVideoUrl(raw);
+      if (raw && !safe) {
+        return res.status(400).json({
+          success: false,
+          message: 'Video URL must be a valid YouTube, Vimeo, or direct MP4/WebM https:// link.',
+        });
+      }
+      org.aboutVideoUrl = safe;
+    }
+    if (Array.isArray(body.highlights)) {
+      org.highlights = normalizeHighlights(body.highlights);
+    }
     if (typeof body.description === 'string') org.description = body.description.trim().slice(0, 2000);
     if (typeof body.diningInfo === 'string') org.diningInfo = body.diningInfo.trim().slice(0, 600);
     if (typeof body.accommodationInfo === 'string') {
@@ -381,8 +453,36 @@ exports.updateOwnerPublicProfile = async (req, res, next) => {
       if (typeof body.coverImageFileId === 'string') org.coverImageFileId = body.coverImageFileId.trim();
     }
 
+    if (body.amenitiesBgImage !== undefined) {
+      const raw = String(body.amenitiesBgImage || '').trim();
+      org.amenitiesBgImage = raw ? sanitizeSafeUrl(raw) : '';
+      if (typeof body.amenitiesBgImageFileId === 'string') {
+        org.amenitiesBgImageFileId = body.amenitiesBgImageFileId.trim();
+      }
+    }
+
+    if (body.locationMapImage !== undefined) {
+      const raw = String(body.locationMapImage || '').trim();
+      org.locationMapImage = raw ? sanitizeSafeUrl(raw) : '';
+      if (typeof body.locationMapImageFileId === 'string') {
+        org.locationMapImageFileId = body.locationMapImageFileId.trim();
+      }
+    }
+
     if (Array.isArray(body.amenities)) {
       org.amenities = mergeAmenities(body.amenities).slice(0, MAX_AMENITIES);
+    }
+
+    if (Array.isArray(body.accommodationCards)) {
+      org.accommodationCards = normalizeAccommodationCards(body.accommodationCards);
+    }
+
+    if (Array.isArray(body.nearbyDestinations)) {
+      org.nearbyDestinations = normalizeNearbyDestinations(body.nearbyDestinations);
+    }
+
+    if (body.brandTheme !== undefined) {
+      org.brandTheme = normalizeBrandTheme(body.brandTheme);
     }
 
     if (Array.isArray(body.galleryImages)) {
@@ -400,21 +500,20 @@ exports.updateOwnerPublicProfile = async (req, res, next) => {
         .slice(0, MAX_GALLERY_IMAGES);
     }
 
-    const activeHostels = await Hostel.find({
-      organizationId: org._id,
-      status: 'ACTIVE',
-      isDeleted: { $ne: true },
-    }).sort({ createdAt: 1 });
-
     const primary = activeHostels[0] || null;
     const completion = computePublicProfileCompletion(org, primary);
     org.publicProfileStatus = resolveNextPublicStatus(org.publicProfileStatus, completion);
     org.publicProfileUpdatedAt = new Date();
 
+    if (wasPublished) {
+      org.hasPendingChanges = true;
+      org.pendingChangesSubmittedAt = new Date();
+    }
+
     await org.save();
 
-    // Keep primary branch branding/amenities synchronized so receipts & directory match
-    if (primary) {
+    // Only sync branch branding immediately when NOT awaiting approval for a live published page
+    if (primary && !wasPublished) {
       if (org.logo) primary.logo = org.logo;
       if (org.tagline) primary.tagline = org.tagline;
       if (Array.isArray(body.amenities)) primary.amenities = org.amenities;
@@ -425,13 +524,15 @@ exports.updateOwnerPublicProfile = async (req, res, next) => {
     await logAudit(req, 'UPDATE_HOSTEL_PUBLIC_PROFILE', org._id, {
       percentage: completion.percentage,
       status: org.publicProfileStatus,
+      hasPendingChanges: Boolean(org.hasPendingChanges),
     });
 
     const freshHostels = activeHostels.map((h) => h.toObject());
     return res.status(200).json({
       success: true,
-      message:
-        completion.isReady && org.publicProfileStatus !== 'PUBLISHED'
+      message: wasPublished
+        ? 'Changes saved for Super Admin review. Your live page continues showing the approved version.'
+        : completion.isReady
           ? 'Profile saved and ready for Super Admin review.'
           : 'Hostel profile progress saved.',
       data: buildCombinedManagementPayload(org.toObject(), freshHostels),
@@ -560,9 +661,8 @@ exports.updateSuperAdminPublicIdentityStatus = async (req, res, next) => {
       organizationId: org._id,
       status: 'ACTIVE',
       isDeleted: { $ne: true },
-    })
-      .sort({ createdAt: 1 })
-      .lean();
+    }).sort({ createdAt: 1 });
+    const activeHostelObjs = activeHostels.map((h) => h.toObject());
     const completion = computePublicProfileCompletion(org, activeHostels[0] || null);
 
     if (nextStatus === 'PUBLISHED' && !completion.isReady) {
@@ -580,14 +680,32 @@ exports.updateSuperAdminPublicIdentityStatus = async (req, res, next) => {
     org.publicProfileUpdatedAt = new Date();
     if (nextStatus === 'PUBLISHED') {
       org.publicProfilePublishedAt = new Date();
+      org.publishedSnapshot = {
+        ...serializePublicIdentity(org.toObject(), activeHostelObjs),
+        _draftBackup: pickEditableSnapshot(org.toObject()),
+      };
+      org.markModified('publishedSnapshot');
+      org.hasPendingChanges = false;
+      org.pendingChangesSubmittedAt = null;
+      if (activeHostels[0]) {
+        if (org.logo) activeHostels[0].logo = org.logo;
+        if (org.tagline) activeHostels[0].tagline = org.tagline;
+        if (Array.isArray(org.amenities)) activeHostels[0].amenities = org.amenities;
+        await activeHostels[0].save();
+      }
     }
     await org.save();
 
     await invalidatePublicIdentityCaches();
-    await logAudit(req, nextStatus === 'PUBLISHED' ? 'PUBLISH_HOSTEL_IDENTITY' : 'UNPUBLISH_HOSTEL_IDENTITY', org._id, {
-      slug: org.slug,
-      percentage: completion.percentage,
-    });
+    await logAudit(
+      req,
+      nextStatus === 'PUBLISHED' ? 'PUBLISH_HOSTEL_IDENTITY' : 'UNPUBLISH_HOSTEL_IDENTITY',
+      org._id,
+      {
+        slug: org.slug,
+        percentage: completion.percentage,
+      }
+    );
 
     return res.status(200).json({
       success: true,
@@ -595,6 +713,154 @@ exports.updateSuperAdminPublicIdentityStatus = async (req, res, next) => {
         nextStatus === 'PUBLISHED'
           ? `Published at ${buildCanonicalPublicUrl(org.slug)}`
           : 'Hostel public identity page unpublished.',
+      data: buildCombinedManagementPayload(org.toObject(), activeHostelObjs),
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /api/super-admin/organizations/:id/public-identity/approve
+ * Approves pending Hostel Owner edits and promotes them into `publishedSnapshot`.
+ */
+exports.approvePendingPublicIdentityChanges = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid organization ID.' });
+    }
+
+    const org = await Organization.findOne({ _id: id, isDeleted: { $ne: true } });
+    if (!org) {
+      return res.status(404).json({ success: false, message: 'Organization not found.' });
+    }
+
+    const activeHostels = await Hostel.find({
+      organizationId: org._id,
+      status: 'ACTIVE',
+      isDeleted: { $ne: true },
+    }).sort({ createdAt: 1 });
+    const activeHostelObjs = activeHostels.map((h) => h.toObject());
+    const completion = computePublicProfileCompletion(org, activeHostels[0] || null);
+
+    if (!completion.isReady) {
+      return res.status(400).json({
+        success: false,
+        code: 'PROFILE_INCOMPLETE',
+        message: `Cannot approve incomplete edits. Missing: ${completion.missingRequired
+          .map((m) => m.label)
+          .join(', ')}.`,
+      });
+    }
+
+    org.publicProfileStatus = 'PUBLISHED';
+    org.publicProfilePublishedAt = new Date();
+    org.publicProfileUpdatedAt = new Date();
+    org.publishedSnapshot = {
+      ...serializePublicIdentity(org.toObject(), activeHostelObjs),
+      _draftBackup: pickEditableSnapshot(org.toObject()),
+    };
+    org.markModified('publishedSnapshot');
+    org.hasPendingChanges = false;
+    org.pendingChangesSubmittedAt = null;
+    await org.save();
+
+    if (activeHostels[0]) {
+      if (org.logo) activeHostels[0].logo = org.logo;
+      if (org.tagline) activeHostels[0].tagline = org.tagline;
+      if (Array.isArray(org.amenities)) activeHostels[0].amenities = org.amenities;
+      await activeHostels[0].save();
+    }
+
+    await invalidatePublicIdentityCaches();
+    await logAudit(req, 'APPROVE_HOSTEL_IDENTITY_CHANGES', org._id, {
+      slug: org.slug,
+      percentage: completion.percentage,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `Approved updates are now live at ${buildCanonicalPublicUrl(org.slug)}`,
+      data: buildCombinedManagementPayload(org.toObject(), activeHostelObjs),
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /api/super-admin/organizations/:id/public-identity/discard
+ * Discards pending Owner edits and restores working fields from the approved `publishedSnapshot`.
+ */
+exports.discardPendingPublicIdentityChanges = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid organization ID.' });
+    }
+
+    const org = await Organization.findOne({ _id: id, isDeleted: { $ne: true } });
+    if (!org) {
+      return res.status(404).json({ success: false, message: 'Organization not found.' });
+    }
+
+    const backup = org.publishedSnapshot?._draftBackup;
+    if (!backup || typeof backup !== 'object') {
+      return res.status(400).json({
+        success: false,
+        message: 'No approved snapshot backup is available to restore.',
+      });
+    }
+
+    Object.assign(org, {
+      logo: backup.logo || '',
+      logoFileId: backup.logoFileId || '',
+      coverImage: backup.coverImage || '',
+      coverImageFileId: backup.coverImageFileId || '',
+      tagline: backup.tagline || '',
+      heroHeadline: backup.heroHeadline || '',
+      heroHighlight: backup.heroHighlight || undefined,
+      aboutHeading: backup.aboutHeading || '',
+      aboutImage: backup.aboutImage || '',
+      aboutImageFileId: backup.aboutImageFileId || '',
+      aboutVideoUrl: backup.aboutVideoUrl || '',
+      highlights: backup.highlights || [],
+      description: backup.description || '',
+      amenities: backup.amenities || [],
+      amenitiesBgImage: backup.amenitiesBgImage || '',
+      amenitiesBgImageFileId: backup.amenitiesBgImageFileId || '',
+      accommodationCards: backup.accommodationCards || [],
+      galleryImages: backup.galleryImages || [],
+      diningInfo: backup.diningInfo || '',
+      accommodationInfo: backup.accommodationInfo || '',
+      locationMapImage: backup.locationMapImage || '',
+      locationMapImageFileId: backup.locationMapImageFileId || '',
+      nearbyDestinations: backup.nearbyDestinations || [],
+      brandTheme: backup.brandTheme || { ...DEFAULT_BRAND_THEME },
+      publicPhone: backup.publicPhone || '',
+      publicEmail: backup.publicEmail || '',
+      googleMapsUrl: backup.googleMapsUrl || '',
+      website: backup.website || '',
+    });
+    org.hasPendingChanges = false;
+    org.pendingChangesSubmittedAt = null;
+    org.publicProfileUpdatedAt = new Date();
+    await org.save();
+
+    const activeHostels = await Hostel.find({
+      organizationId: org._id,
+      status: 'ACTIVE',
+      isDeleted: { $ne: true },
+    })
+      .sort({ createdAt: 1 })
+      .lean();
+
+    await logAudit(req, 'DISCARD_HOSTEL_IDENTITY_CHANGES', org._id, { slug: org.slug });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Pending changes discarded. Working profile restored to live approved version.',
       data: buildCombinedManagementPayload(org.toObject(), activeHostels),
     });
   } catch (err) {
@@ -604,7 +870,6 @@ exports.updateSuperAdminPublicIdentityStatus = async (req, res, next) => {
 
 /**
  * PATCH /api/super-admin/organizations/:id/slug
- * Changes canonical slug while preserving old slug in `slugAliases` so distributed links/QRs continue working.
  */
 exports.changeOrganizationSlug = async (req, res, next) => {
   try {
@@ -658,6 +923,14 @@ exports.changeOrganizationSlug = async (req, res, next) => {
 
     org.slug = newSlug;
     org.slugAliases = Array.from(aliasSet);
+    if (org.publishedSnapshot && typeof org.publishedSnapshot === 'object') {
+      org.publishedSnapshot = {
+        ...org.publishedSnapshot,
+        slug: newSlug,
+        canonicalUrl: buildCanonicalPublicUrl(newSlug),
+      };
+      org.markModified('publishedSnapshot');
+    }
     org.publicProfileUpdatedAt = new Date();
     await org.save();
 

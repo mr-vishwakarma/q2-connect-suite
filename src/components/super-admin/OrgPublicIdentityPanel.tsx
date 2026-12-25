@@ -102,6 +102,42 @@ export function OrgPublicIdentityPanel({
     }
   };
 
+  const handleApprovePending = async () => {
+    if (!data) return;
+    try {
+      setBusyStatus(true);
+      const res = await publicIdentityService.approvePendingChanges(organizationId);
+      setData(res.data);
+      toast.success(res.message);
+      onUpdated?.();
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        'Could not approve pending edits';
+      toast.error(msg);
+    } finally {
+      setBusyStatus(false);
+    }
+  };
+
+  const handleDiscardPending = async () => {
+    if (!data) return;
+    try {
+      setBusyStatus(true);
+      const res = await publicIdentityService.discardPendingChanges(organizationId);
+      setData(res.data);
+      toast.success(res.message);
+      onUpdated?.();
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        'Could not discard pending edits';
+      toast.error(msg);
+    } finally {
+      setBusyStatus(false);
+    }
+  };
+
   const handleChangeSlug = async () => {
     if (!data || !newSlug.trim() || slugStatus !== 'AVAILABLE') return;
     try {
@@ -153,6 +189,11 @@ export function OrgPublicIdentityPanel({
                   <Badge variant="outline" className={`text-[11px] font-semibold ${statusMeta.badgeClass}`}>
                     {statusMeta.label}
                   </Badge>
+                  {data.hasPendingChanges && (
+                    <Badge variant="outline" className="text-[11px] font-semibold bg-amber-500/15 text-amber-300 border-amber-500/35">
+                      Pending Changes
+                    </Badge>
+                  )}
                 </div>
                 <CardDescription className="text-xs font-mono text-purple-300 break-all">
                   {data.canonicalUrl}
@@ -215,6 +256,40 @@ export function OrgPublicIdentityPanel({
         </CardHeader>
 
         <CardContent className="pt-4 space-y-4">
+          {data.hasPendingChanges && (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5 text-xs">
+                <p className="font-semibold text-amber-200">
+                  Owner submitted pending edits awaiting review
+                </p>
+                <p className="text-amber-100/80">
+                  Public visitors continue seeing the last approved version until you approve these changes. Click Preview to inspect the draft.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busyStatus || !data.completion.isReady}
+                  onClick={() => void handleApprovePending()}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs"
+                >
+                  Approve Changes
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busyStatus}
+                  onClick={() => void handleDiscardPending()}
+                  className="text-xs border-amber-400/40 text-amber-100 hover:bg-amber-500/20"
+                >
+                  Discard Pending
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* Completion progress */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-xs">
@@ -295,18 +370,20 @@ export function OrgPublicIdentityPanel({
 
       {/* Full Live Template Preview Modal */}
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
-        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto p-0 border-white/15 bg-[#07070b]">
+        <DialogContent className="max-w-6xl max-h-[92vh] overflow-y-auto p-0 border-border">
           <DialogHeader className="sr-only">
             <DialogTitle>Preview {data.name}</DialogTitle>
-            <DialogDescription>Preview of the dynamic hostel identity page</DialogDescription>
+            <DialogDescription>Preview of the editorial hostel identity page</DialogDescription>
           </DialogHeader>
           <HostelIdentityView
             identity={data.publicPreview}
-            isPreview={!isPublished}
+            isPreview={!isPublished || Boolean(data.hasPendingChanges)}
             previewBannerText={
-              isPublished
-                ? 'Live Published Page Preview'
-                : 'Super Admin Preview — Not publicly visible until published.'
+              data.hasPendingChanges
+                ? 'Draft Preview — Showing Owner pending edits awaiting Super Admin approval.'
+                : isPublished
+                  ? 'Live Published Page Preview'
+                  : 'Super Admin Preview — Not publicly visible until published.'
             }
           />
         </DialogContent>

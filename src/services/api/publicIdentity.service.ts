@@ -15,6 +15,39 @@ export interface PublicGalleryImage {
   caption?: string;
 }
 
+export interface HostelHeroHighlight {
+  eyebrow: string;
+  title: string;
+  subtitle: string;
+}
+
+export interface HostelHighlightItem {
+  icon: string;
+  title: string;
+  subtitle: string;
+}
+
+export interface HostelAccommodationCard {
+  title: string;
+  category: string;
+  description: string;
+  sharingLabel: string;
+  imageUrl: string | null;
+  imageFileId?: string;
+}
+
+export interface HostelNearbyDestination {
+  category: string;
+  label: string;
+  distance: string;
+}
+
+export interface HostelBrandTheme {
+  primaryColor: string;
+  accentColor: string;
+  surfaceColor: string;
+}
+
 export interface PublicBranchSummary {
   id: string;
   name: string;
@@ -33,11 +66,22 @@ export interface PublicHostelIdentity {
   logo: string | null;
   coverImage: string | null;
   tagline: string | null;
+  heroHeadline?: string | null;
+  heroHighlight?: HostelHeroHighlight | null;
+  aboutHeading?: string | null;
+  aboutImage?: string | null;
+  aboutVideoUrl?: string | null;
+  highlights?: HostelHighlightItem[];
   description: string | null;
   amenities: string[];
+  amenitiesBgImage?: string | null;
+  accommodationCards?: HostelAccommodationCard[];
   galleryImages: PublicGalleryImage[];
   diningInfo: string | null;
   accommodationInfo: string | null;
+  locationMapImage?: string | null;
+  nearbyDestinations?: HostelNearbyDestination[];
+  brandTheme?: HostelBrandTheme;
   address: string | null;
   city: string | null;
   state: string | null;
@@ -84,6 +128,8 @@ export interface CombinedHostelIdentityPayload {
   canonicalUrl: string;
   organizationStatus: string;
   publicProfileStatus: PublicProfileStatus;
+  hasPendingChanges?: boolean;
+  pendingChangesSubmittedAt?: string | null;
   publicProfileUpdatedAt: string | null;
   publicProfilePublishedAt: string | null;
   completion: ProfileCompletionSummary;
@@ -109,11 +155,25 @@ export interface CombinedHostelIdentityPayload {
     coverImage: string;
     coverImageFileId: string;
     tagline: string;
+    heroHeadline?: string;
+    heroHighlight?: HostelHeroHighlight | null;
+    aboutHeading?: string;
+    aboutImage?: string;
+    aboutImageFileId?: string;
+    aboutVideoUrl?: string;
+    highlights?: HostelHighlightItem[];
     description: string;
     amenities: string[];
+    amenitiesBgImage?: string;
+    amenitiesBgImageFileId?: string;
+    accommodationCards?: HostelAccommodationCard[];
     galleryImages: PublicGalleryImage[];
     diningInfo: string;
     accommodationInfo: string;
+    locationMapImage?: string;
+    locationMapImageFileId?: string;
+    nearbyDestinations?: HostelNearbyDestination[];
+    brandTheme?: HostelBrandTheme;
     publicPhone: string;
     publicEmail: string;
     googleMapsUrl: string;
@@ -146,11 +206,25 @@ export interface OwnerProfileUpdatePayload {
   coverImage?: string;
   coverImageFileId?: string;
   tagline?: string;
+  heroHeadline?: string;
+  heroHighlight?: HostelHeroHighlight | null;
+  aboutHeading?: string;
+  aboutImage?: string;
+  aboutImageFileId?: string;
+  aboutVideoUrl?: string;
+  highlights?: HostelHighlightItem[];
   description?: string;
   amenities?: string[];
+  amenitiesBgImage?: string;
+  amenitiesBgImageFileId?: string;
+  accommodationCards?: HostelAccommodationCard[];
   galleryImages?: PublicGalleryImage[];
   diningInfo?: string;
   accommodationInfo?: string;
+  locationMapImage?: string;
+  locationMapImageFileId?: string;
+  nearbyDestinations?: HostelNearbyDestination[];
+  brandTheme?: HostelBrandTheme;
   publicPhone?: string;
   publicEmail?: string;
   googleMapsUrl?: string;
@@ -158,13 +232,11 @@ export interface OwnerProfileUpdatePayload {
 }
 
 export const publicIdentityService = {
-  // Public unauthenticated resolution for `hosteliq.in/:hostelSlug`
   async getPublicBySlug(slug: string): Promise<PublicIdentityLookupResponse> {
     const res = await api.get(`/public/identity/${encodeURIComponent(slug)}`);
     return res.data;
   },
 
-  // Super Admin slug availability check
   async checkSlugAvailability(params: {
     slug?: string;
     name?: string;
@@ -175,7 +247,6 @@ export const publicIdentityService = {
     return res.data.data;
   },
 
-  // Hostel Owner profile completion
   async getOwnerProfile(): Promise<CombinedHostelIdentityPayload> {
     const res = await api.get('/hostels/public-profile');
     return res.data.data;
@@ -193,7 +264,6 @@ export const publicIdentityService = {
     return res.data.data;
   },
 
-  // Super Admin organization public identity visibility & controls
   async getSuperAdminIdentity(orgId: string): Promise<CombinedHostelIdentityPayload> {
     const res = await api.get(`/super-admin/organizations/${orgId}/public-identity`);
     return res.data.data;
@@ -209,6 +279,20 @@ export const publicIdentityService = {
     status: 'PUBLISHED' | 'UNPUBLISHED'
   ): Promise<{ message: string; data: CombinedHostelIdentityPayload }> {
     const res = await api.patch(`/super-admin/organizations/${orgId}/public-identity`, { status });
+    return { message: res.data.message, data: res.data.data };
+  },
+
+  async approvePendingChanges(
+    orgId: string
+  ): Promise<{ message: string; data: CombinedHostelIdentityPayload }> {
+    const res = await api.post(`/super-admin/organizations/${orgId}/public-identity/approve`);
+    return { message: res.data.message, data: res.data.data };
+  },
+
+  async discardPendingChanges(
+    orgId: string
+  ): Promise<{ message: string; data: CombinedHostelIdentityPayload }> {
+    const res = await api.post(`/super-admin/organizations/${orgId}/public-identity/discard`);
     return { message: res.data.message, data: res.data.data };
   },
 

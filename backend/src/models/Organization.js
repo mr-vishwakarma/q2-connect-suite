@@ -10,8 +10,37 @@ const organizationSchema = new mongoose.Schema(
     coverImage: { type: String, trim: true },
     coverImageFileId: { type: String, trim: true },
     tagline: { type: String, trim: true },
+    heroHeadline: { type: String, trim: true, maxlength: 140 },
+    heroHighlight: {
+      eyebrow: { type: String, trim: true, maxlength: 40 },
+      title: { type: String, trim: true, maxlength: 60 },
+      subtitle: { type: String, trim: true, maxlength: 160 },
+    },
+    aboutHeading: { type: String, trim: true, maxlength: 120 },
+    aboutImage: { type: String, trim: true },
+    aboutImageFileId: { type: String, trim: true },
+    aboutVideoUrl: { type: String, trim: true },
+    highlights: [
+      {
+        icon: { type: String, trim: true, maxlength: 40 },
+        title: { type: String, trim: true, maxlength: 60 },
+        subtitle: { type: String, trim: true, maxlength: 120 },
+      },
+    ],
     description: { type: String, trim: true, maxlength: 2000 },
     amenities: { type: [String], default: [] },
+    amenitiesBgImage: { type: String, trim: true },
+    amenitiesBgImageFileId: { type: String, trim: true },
+    accommodationCards: [
+      {
+        title: { type: String, trim: true, maxlength: 80 },
+        category: { type: String, trim: true, maxlength: 40 },
+        description: { type: String, trim: true, maxlength: 320 },
+        sharingLabel: { type: String, trim: true, maxlength: 50 },
+        imageUrl: { type: String, trim: true },
+        imageFileId: { type: String, trim: true },
+      },
+    ],
     galleryImages: [
       {
         url: { type: String, trim: true },
@@ -21,6 +50,20 @@ const organizationSchema = new mongoose.Schema(
     ],
     diningInfo: { type: String, trim: true, maxlength: 600 },
     accommodationInfo: { type: String, trim: true, maxlength: 600 },
+    locationMapImage: { type: String, trim: true },
+    locationMapImageFileId: { type: String, trim: true },
+    nearbyDestinations: [
+      {
+        category: { type: String, trim: true, maxlength: 40 },
+        label: { type: String, trim: true, maxlength: 80 },
+        distance: { type: String, trim: true, maxlength: 40 },
+      },
+    ],
+    brandTheme: {
+      primaryColor: { type: String, trim: true },
+      accentColor: { type: String, trim: true },
+      surfaceColor: { type: String, trim: true },
+    },
     publicPhone: { type: String, trim: true },
     publicEmail: { type: String, trim: true, lowercase: true },
     googleMapsUrl: { type: String, trim: true },
@@ -30,6 +73,9 @@ const organizationSchema = new mongoose.Schema(
       enum: ['NOT_STARTED', 'IN_PROGRESS', 'READY_FOR_REVIEW', 'PUBLISHED', 'UNPUBLISHED'],
       default: 'NOT_STARTED',
     },
+    publishedSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+    hasPendingChanges: { type: Boolean, default: false },
+    pendingChangesSubmittedAt: { type: Date, default: null },
     publicProfileUpdatedAt: { type: Date },
     publicProfilePublishedAt: { type: Date },
     legalName: { type: String, trim: true },
