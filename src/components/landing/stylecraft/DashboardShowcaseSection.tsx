@@ -15,6 +15,8 @@ import emblemHostelCube from '@/assets/landing/emblem-hostel-cube.png';
 import emblemKeycardCube from '@/assets/landing/emblem-keycard-cube.png';
 import emblemSecurityPrism from '@/assets/landing/emblem-security-prism.png';
 import emblemCoinBadge from '@/assets/landing/emblem-coin-badge.png';
+import { ParallaxLayer, ParallaxScene } from '@/components/ParallaxScene';
+import { BackElementsLayer } from '@/components/ParallaxScene/BackElementsLayer';
 import './DashboardShowcaseSection.css';
 
 type LeftTabId = 'overview' | 'complaints' | 'suggestions' | 'rooms';
@@ -191,79 +193,113 @@ export function DashboardShowcaseSection() {
       className="relative w-full bg-transparent py-10 sm:py-14 lg:py-16 px-4 sm:px-6 lg:px-10 overflow-x-clip"
     >
       <div className="max-w-5xl mx-auto">
-        {/* Visual Stage: Compact Purple Backdrop Slab + 3D Overlapping Dark Panels + 4 Corner Emblems on Top */}
-        <div
-          ref={stageRef}
-          className="relative mx-auto max-w-[780px] px-2 py-4 sm:px-10 sm:py-8 lg:px-12 lg:py-8"
-          style={{ perspective: '1200px' }}
+        {/* Visual Stage: 5-Layer iPhone-Style Spatial Parallax Composition */}
+        <ParallaxScene
+          ariaLabel="Interactive 3D Hosteliq dashboard showcase"
+          className="mx-auto max-w-[780px]"
+          stageClassName="relative px-2 py-4 sm:px-10 sm:py-8 lg:px-12 lg:py-8"
+          damping={0.1}
+          maxTiltDeg={3.5}
+          perspective={1100}
+          showMotionControl
+          controlsClassName="mt-3"
         >
-          {/* Smaller Vibrant Purple Backdrop Slab with scroll-linked zoom & counter-parallax */}
-          <motion.div
-            aria-hidden="true"
-            style={shouldReduceMotion ? undefined : { scale: purpleScale, y: purpleY }}
-            className="ds-purple-stage bg-[#CFA8FF] pointer-events-none absolute inset-x-1 top-8 bottom-8 sm:inset-x-6 sm:top-12 sm:bottom-12 lg:inset-x-8 lg:top-14 lg:bottom-14 rounded-[26px] sm:rounded-[34px] will-change-transform"
-          />
+          <div ref={stageRef} className="relative w-full">
+            {/* Layer 1 — Background: Compact atmospheric purple backdrop slab (moves least) */}
+            <ParallaxLayer
+              depth={0.08}
+              maxMove={5}
+              className="pointer-events-none absolute inset-x-1 top-8 bottom-8 sm:inset-x-6 sm:top-12 sm:bottom-12 lg:inset-x-8 lg:top-14 lg:bottom-14 z-0"
+            >
+              <motion.div
+                aria-hidden="true"
+                style={shouldReduceMotion ? undefined : { scale: purpleScale, y: purpleY }}
+                className="ds-purple-stage bg-[#CFA8FF] w-full h-full rounded-[26px] sm:rounded-[34px] will-change-transform"
+              />
+            </ParallaxLayer>
 
-          {/* 4 Glossy Hosteliq 3D Emblems with distinct rotational + vertical parallax */}
-          <motion.div
-            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 top-1 left-0 md:top-2 md:-left-2 lg:top-1 lg:-left-3"
-            style={shouldReduceMotion ? undefined : { y: emblem1Y, rotate: emblem1Rotate, scale: emblemScale }}
-          >
-            <img
-              src={emblemHostelCube}
-              alt="3D glossy Hosteliq isometric hostel building emblem"
-              width={320}
-              height={320}
-              loading="lazy"
-              decoding="async"
-              className="ds-emblem-float ds-emblem-delay-1 w-16 h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 aspect-square object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.28))]"
-            />
-          </motion.div>
-          <motion.div
-            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 bottom-14 -left-2 md:bottom-16 md:-left-3 lg:bottom-16 lg:-left-4"
-            style={shouldReduceMotion ? undefined : { y: emblem2Y, rotate: emblem2Rotate, scale: emblemScale }}
-          >
-            <img
-              src={emblemKeycardCube}
-              alt="3D glossy Hosteliq digital keycard access cube emblem"
-              width={320}
-              height={320}
-              loading="lazy"
-              decoding="async"
-              className="ds-emblem-float-alt ds-emblem-delay-2 w-14 h-14 md:w-18 md:h-18 lg:w-20 lg:h-20 aspect-square object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.28))]"
-            />
-          </motion.div>
-          <motion.div
-            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 -top-2 right-2 md:-top-3 md:right-1 lg:-top-2 lg:right-0"
-            style={shouldReduceMotion ? undefined : { y: emblem3Y, rotate: emblem3Rotate, scale: emblemScale }}
-          >
-            <img
-              src={emblemSecurityPrism}
-              alt="3D glossy Hosteliq verified security shield prism emblem"
-              width={320}
-              height={320}
-              loading="lazy"
-              decoding="async"
-              className="ds-emblem-float ds-emblem-delay-3 w-16 h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 aspect-square object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.28))]"
-            />
-          </motion.div>
-          <motion.div
-            className="hidden sm:block pointer-events-none select-none ds-emblem-parallax absolute z-30 bottom-2 right-1 md:bottom-3 md:right-0 lg:bottom-4 lg:-right-2"
-            style={shouldReduceMotion ? undefined : { y: emblem4Y, rotate: emblem4Rotate, scale: emblemScale }}
-          >
-            <img
-              src={emblemCoinBadge}
-              alt="3D glossy Hosteliq residency ledger coin badge emblem"
-              width={320}
-              height={320}
-              loading="lazy"
-              decoding="async"
-              className="ds-emblem-float-alt ds-emblem-delay-4 w-16 h-16 md:w-20 md:h-20 lg:w-[88px] lg:h-[88px] aspect-square object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.28))]"
-            />
-          </motion.div>
+            {/* Layer 2 — Rear Elements: Coordinated inline SVG glass shapes behind dashboard */}
+            <ParallaxLayer
+              depth={0.22}
+              maxMove={12}
+              className="pointer-events-none absolute inset-x-1 top-8 bottom-8 sm:inset-x-6 sm:top-12 sm:bottom-12 lg:inset-x-8 lg:top-14 lg:bottom-14 z-10 overflow-hidden rounded-[26px] sm:rounded-[34px]"
+            >
+              <BackElementsLayer className="w-full h-full" />
+            </ParallaxLayer>
 
-          {/* Dual Floating 3D Dark Dashboard Panels */}
-          <div className="relative z-20 max-w-[660px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-5 items-start">
+            {/* Layer 4 — Foreground Elements: 4 True Transparent PNG 3D Stickers (moves fastest) */}
+            <ParallaxLayer
+              depth={0.7}
+              maxMove={24}
+              maxRotate={2.5}
+              className="hidden sm:block pointer-events-none select-none absolute inset-0 z-30"
+            >
+              <motion.div
+                className="ds-emblem-parallax absolute top-1 left-0 md:top-2 md:-left-2 lg:top-1 lg:-left-3"
+                style={shouldReduceMotion ? undefined : { y: emblem1Y, rotate: emblem1Rotate, scale: emblemScale }}
+              >
+                <img
+                  src={emblemHostelCube}
+                  alt="3D glossy Hosteliq isometric hostel building emblem"
+                  width={320}
+                  height={320}
+                  loading="lazy"
+                  decoding="async"
+                  className="ds-emblem-float ds-emblem-delay-1 w-16 h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 aspect-square object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.28))]"
+                />
+              </motion.div>
+              <motion.div
+                className="ds-emblem-parallax absolute bottom-14 -left-2 md:bottom-16 md:-left-3 lg:bottom-16 lg:-left-4"
+                style={shouldReduceMotion ? undefined : { y: emblem2Y, rotate: emblem2Rotate, scale: emblemScale }}
+              >
+                <img
+                  src={emblemKeycardCube}
+                  alt="3D glossy Hosteliq digital keycard access cube emblem"
+                  width={320}
+                  height={320}
+                  loading="lazy"
+                  decoding="async"
+                  className="ds-emblem-float-alt ds-emblem-delay-2 w-14 h-14 md:w-18 md:h-18 lg:w-20 lg:h-20 aspect-square object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.28))]"
+                />
+              </motion.div>
+              <motion.div
+                className="ds-emblem-parallax absolute -top-2 right-2 md:-top-3 md:right-1 lg:-top-2 lg:right-0"
+                style={shouldReduceMotion ? undefined : { y: emblem3Y, rotate: emblem3Rotate, scale: emblemScale }}
+              >
+                <img
+                  src={emblemSecurityPrism}
+                  alt="3D glossy Hosteliq verified security shield prism emblem"
+                  width={320}
+                  height={320}
+                  loading="lazy"
+                  decoding="async"
+                  className="ds-emblem-float ds-emblem-delay-3 w-16 h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 aspect-square object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.28))]"
+                />
+              </motion.div>
+              <motion.div
+                className="ds-emblem-parallax absolute bottom-2 right-1 md:bottom-3 md:right-0 lg:bottom-4 lg:-right-2"
+                style={shouldReduceMotion ? undefined : { y: emblem4Y, rotate: emblem4Rotate, scale: emblemScale }}
+              >
+                <img
+                  src={emblemCoinBadge}
+                  alt="3D glossy Hosteliq residency ledger coin badge emblem"
+                  width={320}
+                  height={320}
+                  loading="lazy"
+                  decoding="async"
+                  className="ds-emblem-float-alt ds-emblem-delay-4 w-16 h-16 md:w-20 md:h-20 lg:w-[88px] lg:h-[88px] aspect-square object-contain [filter:drop-shadow(0_14px_20px_rgba(15,23,42,0.28))]"
+                />
+              </motion.div>
+            </ParallaxLayer>
+
+            {/* Layer 3 — Main Subject: Live Interactive Dual Dark Dashboard Panels */}
+            <ParallaxLayer
+              depth={0.42}
+              maxMove={16}
+              maxRotate={1.5}
+              className="relative z-20"
+            >
+              <div className="max-w-[660px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-5 items-start">
             {/* LEFT FLOATING PANEL (scroll-linked 3D tilt-in) */}
             <motion.div
               style={
@@ -662,8 +698,10 @@ export function DashboardShowcaseSection() {
                 </div>
               </div>
             </motion.div>
+              </div>
+            </ParallaxLayer>
           </div>
-        </div>
+        </ParallaxScene>
 
         {/* Centered Editorial Headline & Caption Below the Visual Stage */}
         <motion.div

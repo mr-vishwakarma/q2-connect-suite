@@ -12,20 +12,22 @@ Coordinate frame: **`780 × 480` logical stage** (`max-w-[780px]`), `perspective
 
 | Layer | Role | Implementation / Asset | `depth` | `maxMove` | `maxRotate` | Notes |
 | --- | --- | --- | :---: | :---: | :---: | --- |
-| **Layer 1** | Atmospheric Backdrop | CSS `.ds-purple-stage` slab (`#CFA8FF` with two soft radial highlights + inset glass rim) | `0.15` | `8px` | `1°` | `invert: true` for subtle counter-parallax behind the stage. Zero bitmap bytes; scales cleanly from `rounded-[26px]` mobile to `rounded-[34px]` desktop. |
-| **Layer 2** | Rear Geometric Depth Elements | `src/components/ParallaxScene/BackElementsLayer.tsx` inline SVG (`viewBox="0 0 780 480"`, `preserveAspectRatio="xMidYMid slice"`) | `0.35` | `14px` | `1.5°` | Sits strictly between `.ds-purple-stage` and `.ds-dark-panel`. Translucent rounded cards/pills, orbital rings, radial-masked dot matrices, and angled facets using pure SVG gradients (zero `filter: blur(...)`). |
-| **Layer 3** | Hero Focal Content (Dual Dashboards) | Live interactive DOM `.ds-dark-panel` pair (`max-w-[660px]`, `#0B0D12`) | `0.55` (left)<br>`0.62` (right) | `10px` (left)<br>`12px` (right) | `2°` (left)<br>`2.5°` (right) | Restrained travel preserves crisp UI typography, accessible interactive tabs (`Overview`, `Complaints`, `Suggestions`, `Rooms`), donut chart, sparkline, and CTA hit targets. |
-| **Layer 4** | Foreground Floating 3D Emblems | 4 verified transparent RGBA PNG stickers in `src/assets/landing/` (see Section 2) | `0.85`–`1.00` | `22px`–`28px` | `3°`–`4°` | Corner anchors floating above the dark panels (`z-30`, `hidden sm:block`). Strongest parallax separation without obstructing panel text. |
-| **Layer 5** | Directional Light & Cast Shadow Overlay | CSS `.ps-lighting` veil driven by `--ps-lx`, `--ps-ly`, `--ps-light-opacity` | `0` (stage-locked) | `0px` | `0°` | Non-interactive radial specular highlight + inverse soft cast shadow synced to pointer/device-orientation vector. Hidden automatically under `prefers-reduced-motion: reduce`. |
+| **Layer 1** | Atmospheric Backdrop | CSS `.ds-purple-stage` slab (`#CFA8FF` with two soft radial highlights + inset glass rim) | `0.08` | `5px` | `0°` | Furthest backdrop inside `z-0`; scales cleanly from `rounded-[26px]` mobile to `rounded-[34px]` desktop with zero bitmap bytes. |
+| **Layer 2** | Rear Geometric Depth Elements | `src/components/ParallaxScene/BackElementsLayer.tsx` inline SVG (`viewBox="0 0 780 480"`, `preserveAspectRatio="xMidYMid slice"`) | `0.22` | `12px` | `0°` | Sits strictly between `.ds-purple-stage` and `.ds-dark-panel` (`z-10`). Translucent rounded cards/pills, orbital rings, radial-masked dot matrices, and angled facets using pure SVG gradients (zero `filter: blur(...)`). |
+| **Layer 3** | Hero Focal Content (Dual Dashboards) | Live interactive DOM `.ds-dark-panel` pair (`max-w-[660px]`, `#0B0D12`) | `0.42` | `16px` | `1.5°` | Restrained travel inside `z-20` preserves crisp UI typography, accessible interactive tabs (`Overview`, `Complaints`, `Suggestions`, `Rooms`), donut chart, sparkline, and CTA hit targets. |
+| **Layer 4** | Foreground Floating 3D Emblems | 4 verified transparent RGBA PNG stickers in `src/assets/landing/` (see Section 2) | `0.70` | `24px` | `2.5°` | Corner anchors floating above the dark panels (`z-30`, `hidden sm:block`), moving fastest for crisp 3D depth separation without obstructing panel text. |
+| **Layer 5** | Directional Light & Cast Shadow Overlay | CSS `.ps-lighting` veil driven by `--ps-lx`, `--ps-ly`, `--ps-light-opacity` | `0` (stage-locked) | `0px` | `0°` | Non-interactive radial specular highlight + inverse soft cast shadow (`z-40`) synced to pointer/device-orientation vector. Hidden automatically under `prefers-reduced-motion: reduce`. |
 
-### Layer 4 — Per-Emblem Tuning
+### Layer 4 — Shared Group & Corner Anchors
 
-| Corner Anchor | File | `depth` | `maxMove` | `maxRotate` | Desktop Placement |
-| --- | --- | :---: | :---: | :---: | --- |
-| Top-Left | `emblem-hostel-cube.png` | `0.90` | `24px` | `3.5°` | `top-1 left-0` → `lg:top-1 lg:-left-3` (`w-16` → `lg:w-24`) |
-| Bottom-Left | `emblem-keycard-cube.png` | `0.85` | `22px` | `3.0°` | `bottom-14 -left-2` → `lg:bottom-16 lg:-left-4` (`w-14` → `lg:w-20`) |
-| Top-Right | `emblem-security-prism.png` | `1.00` | `28px` | `4.0°` | `-top-2 right-2` → `lg:-top-2 lg:right-0` (`w-16` → `lg:w-24`) |
-| Bottom-Right | `emblem-coin-badge.png` | `0.95` | `26px` | `3.5°` | `bottom-2 right-1` → `lg:bottom-4 lg:-right-2` (`w-16` → `lg:w-[88px]`) |
+All four corner emblems share the Layer 4 `ParallaxLayer` (`depth={0.7}`, `maxMove={24}`, `maxRotate={2.5}`) while retaining independent Framer Motion scroll-linked vertical parallax, rotation, and scale:
+
+| Corner Anchor | File | Desktop Placement | Size Range |
+| --- | --- | --- | --- |
+| Top-Left | `emblem-hostel-cube.png` | `top-1 left-0` → `lg:top-1 lg:-left-3` | `w-16` → `lg:w-24` |
+| Bottom-Left | `emblem-keycard-cube.png` | `bottom-14 -left-2` → `lg:bottom-16 lg:-left-4` | `w-14` → `lg:w-20` |
+| Top-Right | `emblem-security-prism.png` | `-top-2 right-2` → `lg:-top-2 lg:right-0` | `w-16` → `lg:w-24` |
+| Bottom-Right | `emblem-coin-badge.png` | `bottom-2 right-1` → `lg:bottom-4 lg:-right-2` | `w-16` → `lg:w-[88px]` |
 
 ---
 

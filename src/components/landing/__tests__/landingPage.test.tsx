@@ -129,7 +129,7 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     const allotmentTab = document.getElementById('mobile-qa-tab-allotment');
     expect(allotmentTab).toHaveAttribute('aria-controls', 'mobile-quick-action-panel');
 
-    // Transparent PNG corner emblems (no mix-blend-multiply white box artifacts)
+    // Transparent PNG corner emblems (no mix-blend-multiply white box artifacts) + spatial 3D motion control
     const dashboardSrc = readFileSync(
       resolve(process.cwd(), 'src/components/landing/stylecraft/DashboardShowcaseSection.tsx'),
       'utf8'
@@ -137,6 +137,9 @@ describe('Hosteliq Landing Page Regression & Redesign Contract', () => {
     expect(dashboardSrc).toContain('emblem-hostel-cube.png');
     expect(dashboardSrc).not.toContain('emblem-hostel-cube.jpg');
     expect(dashboardSrc).not.toContain('mix-blend-multiply');
+    expect(dashboardSrc).toContain('ParallaxScene');
+    expect(dashboardSrc).toContain('BackElementsLayer');
+    expect(screen.getByTestId('parallax-motion-toggle')).toBeInTheDocument();
 
     // Root landing wrapper uses <MotionConfig reducedMotion="user"> and extracted warm peach-ivory canvas
     const landingSource = readFileSync(
