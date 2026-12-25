@@ -84,14 +84,14 @@ export function TypewriterTagline({
   return (
     <div
       className={cn(
-        'w-full min-h-[4.6rem] xs:min-h-[5.4rem] sm:min-h-[6.8rem] md:min-h-[7.6rem] lg:min-h-[8.2rem] flex items-center justify-center px-1',
+        'w-full min-h-[3.4rem] xs:min-h-[3.8rem] sm:min-h-[4.4rem] md:min-h-[5rem] lg:min-h-[5.4rem] flex items-center justify-center px-1',
         className
       )}
     >
       <h1
         data-testid="hero-typed-tagline"
         data-active-tagline={displayedItem.text}
-        className="text-[28px] xs:text-[32px] sm:text-5xl md:text-[56px] lg:text-[64px] font-extrabold tracking-tight leading-[1.08] font-sans"
+        className="text-[20px] xs:text-[23px] sm:text-3xl md:text-[36px] lg:text-[42px] font-medium tracking-[-0.015em] leading-[1.22] font-sans"
       >
         <span className="sr-only">
           {safeTaglines.map((t) => t.text).join(' ')}
@@ -99,7 +99,7 @@ export function TypewriterTagline({
         <span
           aria-hidden="true"
           className={cn(
-            'transition-colors duration-200 drop-shadow-[0_4px_18px_rgba(0,0,0,0.92)] [text-shadow:0_2px_10px_rgba(0,0,0,0.75)]',
+            'transition-colors duration-200 drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)]',
             displayedItem.colorClass
           )}
         >
@@ -107,7 +107,7 @@ export function TypewriterTagline({
           {!shouldReduceMotion && (
             <span
               className={cn(
-                'landing-typing-cursor inline-block w-[3px] sm:w-[4px] md:w-[5px] h-[0.92em] ml-1.5 align-[-0.1em] rounded-full',
+                'landing-typing-cursor inline-block w-[2px] sm:w-[3px] h-[0.9em] ml-1 align-[-0.1em] rounded-full',
                 displayedItem.cursorClass
               )}
               aria-hidden="true"
