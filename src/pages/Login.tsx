@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { PUBLIC_GOOGLE_CLIENT_ID } from '@/config/env';
-import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -9,12 +7,11 @@ import { AuthLayout } from '@/components/auth/AuthLayout';
 import { SeoHead } from '@/components/seo/SeoHead';
 import { WorkspaceSelector, Workspace } from '@/components/auth/WorkspaceSelector';
 import { GoogleStep2Modal } from '@/components/auth/GoogleStep2Modal';
-import { GoogleInitialDetailsModal } from '@/components/auth/GoogleInitialDetailsModal';
 import { GoogleProfilePreview } from '@/services/api/auth.service';
 import { useAuth } from '@/hooks/useAuth';
 import type { AuthContextType, PolicyStatusSummary, User } from '@/contexts/authContextInstance';
 import { setAuthTokens } from '@/lib/authTokenStore';
-import { api } from '@/lib/api';
+import { api, API_URL } from '@/lib/api';
 import { getErrorMessage } from '@/utils/errorHandling';
 import { toast } from 'react-toastify';
 import {
@@ -91,6 +88,7 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [googleRedirecting, setGoogleRedirecting] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   // MFA / OTP step state
@@ -106,11 +104,6 @@ export default function Login() {
   const [showGoogleStep2, setShowGoogleStep2] = useState(false);
   const [googleSetupToken, setGoogleSetupToken] = useState('');
   const [googleProfileData, setGoogleProfileData] = useState<GoogleProfilePreview | null>(null);
-
-  // Google Initial Details (Step 1) State (Pending Admin Approval)
-  const [showInitialModal, setShowInitialModal] = useState(false);
-  const [initialGoogleProfile, setInitialGoogleProfile] = useState<GoogleProfilePreview | null>(null);
-  const [initialCredential, setInitialCredential] = useState('');
 
   // Workspace selection state
   const [workspaces] = useState<Workspace[]>([]);
@@ -134,7 +127,7 @@ export default function Login() {
       destinationMasked?: string;
     }>;
   };
-  const { signIn, signInWithGoogle, requestGoogleRegistration, refreshProfile, user, isAdmin, policyStatus } = auth;
+  const { signIn, refreshProfile, user, isAdmin, policyStatus } = auth;
   const navigate = useNavigate();
   const oauthCodeHandledRef = useRef(false);
   const setupCodeHandledRef = useRef(false);
@@ -494,151 +487,28 @@ export default function Login() {
     }
   };
 
-  const handleGoogleSuccess = async (credentialResponse: { credential?: string }) => {
-    if (!credentialResponse?.credential) {
-      toast.error('Google Sign In did not return a credential.', { toastId: 'auth-login-error' });
-      return;
-    }
-
-    setIsLoading(true);
-
-    try {
-      const portal = selectedRole || 'student';
-      const result = await signInWithGoogle(credentialResponse.credential, portal);
-      setIsLoading(false);
-
-      if (result.error) {
-        if (result.error.code === 'MFA_REQUIRED' || result.error.requiresMfa || result.status === 'mfa_required') {
-          setMfaData({
-            required: true,
-            mfaToken: result.error.mfaToken,
-            destinationMasked: result.error.destinationMasked || 'your registered email',
-          });
-          setOtpCode('');
-          setErrorBanner(null);
-          setResendCooldown(60);
-          toast.info('Two-factor authentication code sent. Please enter the OTP.', { toastId: 'auth-mfa-info' });
-          return;
-        }
-        const msg = result.error.message || 'Google authentication failed';
-        setErrorBanner(msg);
-        toast.error(msg, { toastId: 'auth-login-error' });
-        return;
+  // Re-enable Continue with Google button if user navigates back via browser bfcache
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setGoogleRedirecting(false);
       }
-
-      if (result.status === 'new_resident' && result.requiresInitialDetails) {
-        setInitialGoogleProfile(result.googleProfile || null);
-        setInitialCredential(credentialResponse.credential);
-        setShowInitialModal(true);
-        toast.info('Google account verified! Please enter your phone number & preferred hostel branch.', { toastId: 'auth-google-info' });
-        return;
-      }
-
-      if (result.status === 'pending_approval') {
-        toast.info(result.message || 'Your registration request is pending admin approval.', { toastId: 'auth-google-info' });
-        return;
-      }
-
-      if (result.status === 'approved' && result.canCompleteSetup) {
-        setGoogleSetupToken(result.setupToken || '');
-        setGoogleProfileData(result.googleProfile || null);
-        setShowGoogleStep2(true);
-        toast.success('Congratulations! Your application has been approved. Please choose your password.', { toastId: 'auth-google-info' });
-        return;
-      }
-
-      const loggedUser = result.user;
-      toast.success(`Welcome ${loggedUser?.name || 'back'}! (Authenticated via Google)`, { toastId: 'auth-login-success' });
-
-      const verifiedRole = loggedUser?.role;
-      const isSuper = Boolean(loggedUser?.isSuperAdmin || verifiedRole === 'super_admin');
-      if (isSuper) {
-        navigate('/super-admin/dashboard', { replace: true });
-      } else if (verifiedRole === 'admin' || verifiedRole === 'warden') {
-        navigate('/admin/dashboard', { replace: true });
-      } else {
-        navigate(resolveStudentDestination(result.policyStatus), { replace: true });
-      }
-    } catch (err: unknown) {
-      setIsLoading(false);
-      const msg = getErrorMessage(err, 'Google authentication failed');
-      setErrorBanner(msg);
-      toast.error(msg, { toastId: 'auth-login-error' });
-    }
-  };
-
-  const handleInitialDetailsSubmit = async (details: { name: string; phone: string; hostel: string }) => {
-    setIsLoading(true);
-    try {
-      const result = await requestGoogleRegistration({
-        credential: initialCredential,
-        name: details.name,
-        phone: details.phone,
-        hostel: details.hostel,
-      });
-
-      setIsLoading(false);
-      setShowInitialModal(false);
-
-      if (result.error) {
-        toast.error(result.error.message || 'Failed to submit registration request', { toastId: 'auth-login-error' });
-        return;
-      }
-
-      toast.success('Registration request submitted! Awaiting hostel administrator approval.', { toastId: 'auth-google-info' });
-    } catch (err: unknown) {
-      setIsLoading(false);
-      toast.error(getErrorMessage(err, 'Submission failed'), { toastId: 'auth-login-error' });
-    }
-  };
-
-  const activeGoogleClientId = PUBLIC_GOOGLE_CLIENT_ID;
-  const hasValidGoogleClientId = Boolean(
-    activeGoogleClientId &&
-    activeGoogleClientId.length > 15 &&
-    !activeGoogleClientId.includes('not-configured') &&
-    !activeGoogleClientId.includes('demo')
-  );
-
-  const handleDemoGoogleLogin = async () => {
-    if (!import.meta.env.DEV) {
-      toast.error('Google Sign-In is currently unavailable. Please use email and password.', {
-        toastId: 'auth-login-error',
-      });
-      return;
-    }
-
-    let emailToUse = identifier?.includes('@') ? identifier.trim() : '';
-    if (!emailToUse) {
-      emailToUse = window.prompt(
-        'Notice: VITE_GOOGLE_CLIENT_ID is not configured in .env.\nEnter your Google email to test Sign-In & Step 2 Setup:',
-        'priya.resident@gmail.com'
-      ) || '';
-    }
-    if (!emailToUse.trim()) return;
-
-    const normalizedEmail = emailToUse.toLowerCase().trim();
-    const mockPayload = {
-      sub: `google_oauth_dev_${Date.now()}`,
-      email: normalizedEmail,
-      email_verified: true,
-      name: normalizedEmail.split('@')[0],
-      picture: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
     };
-    const mockToken = `mockHeader.${btoa(JSON.stringify(mockPayload))}.mockSignature`;
-    await handleGoogleSuccess({ credential: mockToken });
-  };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
 
   const handleSocialGoogleClick = () => {
-    if (!hasValidGoogleClientId) {
-      if (import.meta.env.DEV) {
-        void handleDemoGoogleLogin();
-      } else {
-        toast.error('Google Sign-In is not configured. Please sign in with email and password.', {
-          toastId: 'auth-login-error',
-        });
-      }
+    if (isLoading || googleRedirecting) return;
+    setErrorBanner(null);
+    setGoogleRedirecting(true);
+    const baseApi = API_URL.replace(/\/+$/, '');
+    const params = new URLSearchParams({ portal: selectedRole || 'student' });
+    const returnToParam = searchParams.get('returnTo');
+    if (isSafeReturnTo(returnToParam)) {
+      params.set('returnTo', returnToParam);
     }
+    window.location.assign(`${baseApi}/auth/google?${params.toString()}`);
   };
 
   const config = ROLE_CONFIGS[selectedRole];
@@ -656,7 +526,7 @@ export default function Login() {
   }
 
   return (
-    <GoogleOAuthProvider clientId={activeGoogleClientId || 'test-client-id'}>
+    <>
       <SeoHead
         title="Sign In | Hosteliq Portal"
         description="Sign in to Hosteliq Student, Hostel Admin, or Super Admin Portal."
@@ -864,32 +734,17 @@ export default function Login() {
               <div className="flex-1 h-px bg-white/[0.08]" />
             </div>
 
-            {/* Social Login Button: Google (Apple icon removed) */}
-            <div className="relative w-full h-11 sm:h-12 rounded-xl sm:rounded-2xl bg-[#181924]/80 border border-white/[0.08] hover:bg-white/[0.05] hover:border-white/20 transition-all flex items-center justify-center group overflow-hidden">
-              {hasValidGoogleClientId ? (
-                <div className="absolute inset-0 opacity-0 overflow-hidden flex items-center justify-center cursor-pointer">
-                  <GoogleLogin
-                    onSuccess={handleGoogleSuccess}
-                    onError={() => {
-                      const msg = 'Google Sign In failed. Please check configuration.';
-                      setErrorBanner(msg);
-                      toast.error(msg, { toastId: 'auth-login-error' });
-                    }}
-                    shape="rectangular"
-                    theme="filled_black"
-                    size="large"
-                    width="360"
-                  />
-                </div>
-              ) : null}
-
-              <button
-                type="button"
-                onClick={handleSocialGoogleClick}
-                disabled={isLoading}
-                className="w-full h-full flex items-center justify-center gap-2.5 px-4 text-xs font-semibold text-zinc-200 focus:outline-none"
-                title="Sign in with Google"
-              >
+            {/* Social Login Button: Google (first-party OAuth 2.0 + PKCE redirect flow) */}
+            <button
+              type="button"
+              onClick={handleSocialGoogleClick}
+              disabled={isLoading || googleRedirecting}
+              className="w-full h-11 sm:h-12 rounded-xl sm:rounded-2xl bg-[#181924]/80 border border-white/[0.08] hover:bg-white/[0.05] hover:border-white/20 transition-all flex items-center justify-center gap-2.5 px-4 text-xs font-semibold text-zinc-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/30 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer group"
+              title="Continue with Google"
+            >
+              {googleRedirecting ? (
+                <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin shrink-0" />
+              ) : (
                 <svg className="w-5 h-5 shrink-0 group-hover:scale-105 transition-transform" viewBox="0 0 24 24" aria-hidden="true">
                   <path
                     fill="#4285F4"
@@ -908,9 +763,9 @@ export default function Login() {
                     d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                   />
                 </svg>
-                <span>Continue with Google</span>
-              </button>
-            </div>
+              )}
+              <span>{googleRedirecting ? 'Redirecting to Google...' : 'Continue with Google'}</span>
+            </button>
 
             {/* Understated Connect With Us link */}
             <p className="text-center text-xs text-zinc-400 mt-5 sm:mt-6">
@@ -923,17 +778,6 @@ export default function Login() {
               </Link>
             </p>
           </div>
-        )}
-
-        {/* Google Step 1: Initial Details Modal for New Residents */}
-        {showInitialModal && initialGoogleProfile && (
-          <GoogleInitialDetailsModal
-            isOpen={showInitialModal}
-            googleProfile={initialGoogleProfile}
-            onSubmitDetails={handleInitialDetailsSubmit}
-            onClose={() => setShowInitialModal(false)}
-            isLoading={isLoading}
-          />
         )}
 
         {/* Google Sign-In Step 2 Completion Modal */}
@@ -950,6 +794,6 @@ export default function Login() {
           />
         )}
       </AuthLayout>
-    </GoogleOAuthProvider>
+    </>
   );
 }
