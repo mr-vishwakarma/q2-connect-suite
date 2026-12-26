@@ -252,8 +252,12 @@ export default function FeeHistory() {
     const receiptData = buildFeeReceiptData(p);
     if (!receiptData) return;
     try {
-      const { downloadReceipt } = await import('@/lib/receiptPdf');
-      await downloadReceipt(receiptData);
+      const [{ fetchAuthoritativeReceiptSnapshot }, { downloadFeeReceipt }] = await Promise.all([
+        import('@/services/api/receipt.service'),
+        import('@/lib/receiptPdf'),
+      ]);
+      const snapshot = await fetchAuthoritativeReceiptSnapshot(p.receiptNo);
+      await downloadFeeReceipt(snapshot || receiptData);
     } catch (err) {
       console.error('Failed to download receipt PDF:', err);
       toast.error('Failed to generate receipt PDF');
@@ -264,8 +268,12 @@ export default function FeeHistory() {
     const rec = buildDepositReceiptData(d);
     if (!rec) return;
     try {
-      const { downloadSecurityDepositReceipt } = await import('@/lib/receiptPdf');
-      await downloadSecurityDepositReceipt(rec);
+      const [{ fetchAuthoritativeReceiptSnapshot }, { downloadSecurityDepositReceipt }] = await Promise.all([
+        import('@/services/api/receipt.service'),
+        import('@/lib/receiptPdf'),
+      ]);
+      const snapshot = await fetchAuthoritativeReceiptSnapshot(d.receipt_no);
+      await downloadSecurityDepositReceipt(snapshot || rec);
     } catch (err) {
       console.error('Failed to download security deposit PDF:', err);
       toast.error('Failed to generate security deposit PDF');
@@ -276,8 +284,12 @@ export default function FeeHistory() {
     const rec = buildDepositReceiptData(d);
     if (!rec) return;
     try {
-      const { printSecurityDepositReceipt } = await import('@/lib/receiptPdf');
-      await printSecurityDepositReceipt(rec);
+      const [{ fetchAuthoritativeReceiptSnapshot }, { printSecurityDepositReceipt }] = await Promise.all([
+        import('@/services/api/receipt.service'),
+        import('@/lib/receiptPdf'),
+      ]);
+      const snapshot = await fetchAuthoritativeReceiptSnapshot(d.receipt_no);
+      await printSecurityDepositReceipt(snapshot || rec);
     } catch (err) {
       console.error('Failed to print security deposit receipt:', err);
       toast.error('Failed to print security deposit receipt');

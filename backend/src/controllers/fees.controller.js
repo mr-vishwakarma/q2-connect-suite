@@ -1033,8 +1033,9 @@ const collectPayment = async (req, res) => {
     const primaryReceiptNo = feeReceiptNo || depositReceiptNo;
     let newPaidAmount = (feeRow.paidAmount || 0) + (feeCore > 0 ? feeCore : 0);
 
-    // Build receipt snapshot in memory (zero post-commit re-reads/rewrites)
-    const origin = req.get('origin') || `${req.protocol}://${req.get('host')}`;
+    // Build receipt snapshot in memory (zero post-commit re-reads/rewrites) using trusted canonical URL
+    const { CANONICAL_FRONTEND_URL } = require('../config/domains');
+    const trustedBaseUrl = process.env.CLIENT_URL || CANONICAL_FRONTEND_URL;
     const paymentId = new mongoose.Types.ObjectId();
     const previouslyCollected = breakdown.securityDepositCollected || 0;
     const totalPaidNow = previouslyCollected + numSecDeposit;
@@ -1045,8 +1046,21 @@ const collectPayment = async (req, res) => {
           paidAmount: totalPaidNow,
           status: isDepositSettled ? 'collected' : 'pending',
           collectedDate: now,
+          paymentMode,
           receiptNo: depositReceiptNo,
+          adminName: req.user.name,
+          hostel: actualHostel,
         }
+      : null;
+
+    const depositSnapshot = numSecDeposit > 0 && depositReceiptNo
+      ? receiptService.buildSecurityDepositSnapshot({
+          deposit: depositDocForSnapshot,
+          student,
+          hostel: hostelDoc,
+          organization: organizationDoc,
+          baseUrl: trustedBaseUrl,
+        })
       : null;
 
     const receiptSnapshot = feeCore > 0 && primaryReceiptNo
@@ -1079,10 +1093,10 @@ const collectPayment = async (req, res) => {
           student,
           hostel: hostelDoc,
           organization: organizationDoc,
-          baseUrl: origin,
+          baseUrl: trustedBaseUrl,
           depositDoc: depositDocForSnapshot,
         })
-      : null;
+      : depositSnapshot;
 
     // 2. Create the FeePayment record with embedded immutable receiptSnapshot
     const payments = await FeePayment.create([{
@@ -1133,6 +1147,7 @@ const collectPayment = async (req, res) => {
         pendingDeposit.adminName = req.user.name;
         pendingDeposit.feePaymentId = payment._id;
         pendingDeposit.notes = notes || 'Security deposit collected';
+        if (depositSnapshot) pendingDeposit.receiptSnapshot = depositSnapshot;
         await pendingDeposit.save(session ? { session } : undefined);
       } else {
         await SecurityDeposit.create([{
@@ -1150,6 +1165,7 @@ const collectPayment = async (req, res) => {
           adminName: req.user.name,
           feePaymentId: payment._id,
           notes: notes || 'Security deposit collected',
+          ...(depositSnapshot ? { receiptSnapshot: depositSnapshot } : {}),
         }], sessionOpts);
       }
     }

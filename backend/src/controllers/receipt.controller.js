@@ -1,4 +1,5 @@
 const receiptService = require('../services/receipt.service');
+const { CANONICAL_FRONTEND_URL } = require('../config/domains');
 
 // @desc    Get complete receipt snapshot by receipt number (Admin or Student)
 // @route   GET /api/receipts/:receiptNo
@@ -6,13 +7,13 @@ const receiptService = require('../services/receipt.service');
 const getReceiptDetails = async (req, res) => {
   try {
     const { receiptNo } = req.params;
-    const origin = req.get('origin') || `${req.protocol}://${req.get('host')}`;
+    const trustedBaseUrl = process.env.CLIENT_URL || CANONICAL_FRONTEND_URL;
 
     const receipt = await receiptService.getReceiptByNumber(receiptNo, {
       user: req.user,
       tenant: req.tenant,
       isSuperAdmin: req.tenant?.isSuperAdmin,
-      baseUrl: origin,
+      baseUrl: trustedBaseUrl,
     });
 
     return res.status(200).json({

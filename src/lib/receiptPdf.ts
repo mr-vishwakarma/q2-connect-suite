@@ -9,6 +9,11 @@ export interface ReceiptData {
   student_code?: string;
   room_no: string | null;
   hostel: string;
+  organizationName?: string;
+  logo?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
   month: string;
   billing_period?: string;
   monthly_fee: number;
@@ -34,6 +39,11 @@ export interface FeeReceiptData {
   student_code?: string;
   room_no: string | null;
   hostel: string;
+  organizationName?: string;
+  logo?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
   month: string;
   billing_period?: string;
   monthly_fee: number;
@@ -60,6 +70,12 @@ export interface SecurityDepositReceiptData {
   student_code?: string;
   room_no: string | null;
   hostel: string;
+  organizationName?: string;
+  logo?: string;
+  tagline?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
   deposit_amount: number;
   total_required?: number;
   previously_paid?: number;
@@ -67,6 +83,7 @@ export interface SecurityDepositReceiptData {
   payment_mode: string;
   admin_name?: string | null;
   notes?: string | null;
+  verificationUrl?: string;
 }
 
 export type ReceiptSnapshotInput =
@@ -79,6 +96,7 @@ export type ReceiptSnapshotInput =
       hostel?: string;
       hostel_name?: string;
       hostelName?: string;
+      organizationName?: string;
       branchName?: string;
       student_name?: string;
       studentName?: string;
@@ -120,11 +138,23 @@ export type ReceiptSnapshotInput =
     } & Partial<FeeReceiptSnapshot>);
 
 interface JsPdfWithPlugins {
-  GState?: new (options: { opacity: number }) => unknown;
-  saveGraphicsState?: () => void;
-  setGState?: (gState: unknown) => void;
-  restoreGraphicsState?: () => void;
   lastAutoTable?: { finalY: number };
+}
+
+interface LoadedLogoAsset {
+  dataUrl: string;
+  format: 'PNG' | 'JPEG' | 'WEBP';
+  width: number;
+  height: number;
+}
+
+function getOfficialHostelName(branding?: FeeReceiptSnapshot['branding'], fallback = 'Hostel'): string {
+  const org = String(branding?.organizationName || '').trim();
+  const hostel = String(branding?.hostelName || '').trim();
+  const branch = String(branding?.branchName || '').trim();
+  if (org && org.toLowerCase() !== 'hosteliq') return org;
+  if (hostel && hostel.toLowerCase() !== 'hosteliq') return hostel;
+  return branch || fallback;
 }
 
 function isFeeReceiptSnapshot(value: ReceiptSnapshotInput): value is FeeReceiptSnapshot {
@@ -133,8 +163,66 @@ function isFeeReceiptSnapshot(value: ReceiptSnapshotInput): value is FeeReceiptS
 }
 
 /**
- * Normalizes any fee receipt input into a comprehensive FeeReceiptSnapshot
+ * Loads a hostel logo image into a CORS-safe data URL while preserving its natural dimensions
+ * so jsPDF never crops, stretches, or distorts logos. Returns null gracefully if missing/blocked.
  */
+async function loadLogoForPdf(url?: string | null): Promise<LoadedLogoAsset | null> {
+  if (!url || typeof window === 'undefined') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+
+  try {
+    let dataUrl = '';
+    if (trimmed.startsWith('data:image/')) {
+      dataUrl = trimmed;
+    } else if (/^https?:\/\//i.test(trimmed)) {
+      const response = await fetch(trimmed, { mode: 'cors', credentials: 'omit' });
+      if (!response.ok) return null;
+      const blob = await response.blob();
+      if (!blob.type.startsWith('image/')) return null;
+      dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('FileReader failed'));
+        reader.readAsDataURL(blob);
+      });
+    } else {
+      return null;
+    }
+
+    if (!dataUrl.startsWith('data:image/')) return null;
+
+    const dims = await new Promise<{ width: number; height: number }>((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve({ width: img.naturalWidth || 1, height: img.naturalHeight || 1 });
+      img.onerror = () => resolve({ width: 1, height: 1 });
+      img.src = dataUrl;
+    });
+
+    const format: 'PNG' | 'JPEG' | 'WEBP' = dataUrl.includes('image/jpeg') || dataUrl.includes('image/jpg')
+      ? 'JPEG'
+      : dataUrl.includes('image/webp')
+        ? 'WEBP'
+        : 'PNG';
+
+    return {
+      dataUrl,
+      format,
+      width: dims.width,
+      height: dims.height,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function fitInsideBox(srcW: number, srcH: number, maxW: number, maxH: number): { w: number; h: number } {
+  const safeW = srcW > 0 ? srcW : 1;
+  const safeH = srcH > 0 ? srcH : 1;
+  const ratio = Math.min(maxW / safeW, maxH / safeH);
+  return { w: safeW * ratio, h: safeH * ratio };
+}
+
 function normalizeToSnapshot(input: ReceiptSnapshotInput): FeeReceiptSnapshot {
   if (isFeeReceiptSnapshot(input)) {
     return input;
@@ -142,29 +230,32 @@ function normalizeToSnapshot(input: ReceiptSnapshotInput): FeeReceiptSnapshot {
 
   const raw = input as Record<string, string | number | null | undefined>;
   const receiptNo = String(raw.receipt_no || raw.receiptNo || 'RCPT-001');
-  const hostelName = String(raw.hostel || raw.hostel_name || raw.hostelName || raw.branchName || 'Hostel Campus');
+  const officialName = String(
+    raw.organizationName || raw.hostel_name || raw.hostelName || raw.hostel || raw.branchName || 'Hostel'
+  ).trim();
+  const branchName = String(raw.branchName || raw.hostel || officialName).trim();
   const studentName = String(raw.student_name || raw.studentName || 'Student');
   const username = String(raw.username || 'resident');
   const studentId = String(raw.student_code || raw.studentCode || username);
   const roomNo = String(raw.room_no || raw.roomNo || 'N/A');
   const month = String(raw.month || 'Current Month');
   const billingPeriod = String(raw.billing_period || raw.billingPeriod || month);
-  const paymentMode = String(raw.payment_mode || raw.paymentMode || 'UPI').toUpperCase();
+  const paymentMode = String(raw.payment_mode || raw.paymentMode || 'CASH').toUpperCase();
   const paymentDate = String(raw.payment_date || raw.paymentDate || new Date().toISOString());
-  const amountPaid = raw.amount_paid !== undefined ? Number(raw.amount_paid) : (raw.amount !== undefined ? Number(raw.amount) : 0);
-  const monthlyFee = Number(raw.monthly_fee || raw.amount || amountPaid);
-  const lateFee = Number(raw.late_fee || raw.lateFee || 0);
-  const discount = Number(raw.discount || 0);
-  const remainingBalance = Number(raw.remaining_fee_balance || raw.remainingBalance || 0);
-  const adminName = String(raw.admin_name || raw.adminName || 'Hostel Warden');
-  const notes = raw.notes ? [String(raw.notes)] : [
-    'This is a system-generated receipt and does not require a physical signature.',
-    'For any query, please contact the hostel office.',
-  ];
+  const amountPaid = raw.amount_paid !== undefined ? Number(raw.amount_paid) : raw.amount !== undefined ? Number(raw.amount) : 0;
+  const monthlyFee = Number(raw.monthly_fee ?? raw.amount ?? amountPaid);
+  const lateFee = Number(raw.late_fee ?? raw.lateFee ?? 0);
+  const discount = Number(raw.discount ?? 0);
+  const remainingBalance = Number(raw.remaining_fee_balance ?? raw.remainingBalance ?? 0);
+  const adminName = String(raw.admin_name || raw.adminName || 'Authorized Hostel Representative');
+  const notes = raw.notes
+    ? [String(raw.notes)]
+    : [
+        'This is a computer-generated receipt and does not require a physical signature.',
+        'For any billing query, please contact the hostel office directly.',
+      ];
 
-  const lineItems = [
-    { index: 1, particulars: 'Hostel Rent', amount: monthlyFee, isDeduction: false },
-  ];
+  const lineItems = [{ index: 1, particulars: 'Monthly Hostel Fee', amount: monthlyFee, isDeduction: false }];
   let idx = 2;
   if (lateFee > 0) {
     lineItems.push({ index: idx++, particulars: 'Late Fee / Surcharge', amount: lateFee, isDeduction: false });
@@ -174,10 +265,11 @@ function normalizeToSnapshot(input: ReceiptSnapshotInput): FeeReceiptSnapshot {
   }
 
   const invoiceNo = `INV-${receiptNo.replace(/^RCPT-|^HLQ-/, '')}`;
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://hosteliq.in';
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://www.hosteliq.in';
   const verificationUrl = `${origin}/verify-receipt?no=${encodeURIComponent(receiptNo)}`;
 
   return {
+    receiptType: 'FEE',
     receiptNo,
     invoiceNo,
     issuedAt: paymentDate,
@@ -191,26 +283,27 @@ function normalizeToSnapshot(input: ReceiptSnapshotInput): FeeReceiptSnapshot {
       hour12: true,
     }),
     status: remainingBalance <= 0 ? 'PAID' : 'PARTIALLY PAID',
-    confirmationMessage: remainingBalance <= 0
-      ? 'Payment received successfully.'
-      : `Partial payment received. Balance due: Rs. ${remainingBalance.toLocaleString('en-IN')}`,
+    confirmationMessage:
+      remainingBalance <= 0
+        ? 'Payment received successfully.'
+        : `Partial payment received. Balance due: Rs. ${remainingBalance.toLocaleString('en-IN')}`,
     isFullSettlement: remainingBalance <= 0,
     branding: {
-      organizationName: hostelName,
-      hostelName: hostelName,
-      branchName: hostelName,
-      tagline: String(raw.tagline || 'STUDENT RESIDENCE & ACCOMMODATION'),
+      organizationName: officialName,
+      hostelName: officialName,
+      branchName,
+      tagline: String(raw.tagline || ''),
       logo: String(raw.logo || ''),
-      address: String(raw.address || raw.hostel_address || 'Hostel Campus, Student Living Block'),
-      phone: String(raw.phone || raw.hostel_phone || '+91 98765 43210'),
-      email: String(raw.email || raw.hostel_email || 'office@hosteliq.in'),
+      address: String(raw.address || raw.hostel_address || ''),
+      phone: String(raw.phone || raw.hostel_phone || ''),
+      email: String(raw.email || raw.hostel_email || ''),
     },
     student: {
       name: studentName,
       studentId,
       username,
-      course: String(raw.course || 'B.Tech / Degree Residency'),
-      yearSemester: String(raw.yearSemester || 'Academic Resident'),
+      course: String(raw.course || ''),
+      yearSemester: String(raw.yearSemester || ''),
       roomNo,
     },
     billing: {
@@ -233,8 +326,10 @@ function normalizeToSnapshot(input: ReceiptSnapshotInput): FeeReceiptSnapshot {
       method: paymentMode,
       transactionId: String(raw.transactionId || receiptNo.slice(-10).toUpperCase()),
       paidAmount: amountPaid,
-      paymentStatus: 'Success',
-      bankOrApp: String(raw.bankName || (paymentMode === 'UPI' ? 'UPI' : paymentMode === 'CASH' ? 'Cash Counter' : 'Bank Transfer')),
+      paymentStatus: remainingBalance <= 0 ? 'Success' : 'Partial Success',
+      bankOrApp: String(
+        raw.bankName || (paymentMode === 'UPI' ? 'UPI' : paymentMode === 'CASH' ? 'Cash Counter' : 'Bank Transfer')
+      ),
       receivedBy: adminName,
     },
     verificationUrl,
@@ -243,668 +338,585 @@ function normalizeToSnapshot(input: ReceiptSnapshotInput): FeeReceiptSnapshot {
 }
 
 /**
- * Generates an authoritative Master Hostel Fee Receipt PDF matching the reference template.
- * Layout: A4 portrait, lavender pill, green PAID card, two-card student/billing split,
- * itemized breakdown table, centered pale logo watermark, payment details card, QR code, and footer.
+ * Generates an authoritative, hostel-branded A4 PDF for Fee Payment OR Security Deposit receipts.
+ * Preserves natural logo aspect ratio, displays exact official registered hostel name,
+ * and shows a subtle "Powered by Hosteliq" footer across Student & Hostel Admin downloads.
  */
-export async function generateFeeReceiptPDF(input: FeeReceiptData | FeeReceiptSnapshot | ReceiptData) {
+export async function generateFeeReceiptPDF(input: ReceiptSnapshotInput) {
   const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
     import('jspdf'),
     import('jspdf-autotable'),
   ]);
 
   const snap = normalizeToSnapshot(input);
+  const logoAsset = await loadLogoForPdf(snap.branding?.logo);
+  const isDeposit = snap.receiptType === 'SECURITY_DEPOSIT';
+  const isPaid = snap.status === 'PAID';
+
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const extDoc = doc as unknown as JsPdfWithPlugins;
-  const W = doc.internal.pageSize.getWidth(); // 595.28 pt
-  const H = doc.internal.pageSize.getHeight(); // 841.89 pt
-  const margin = 36;
-  const contentWidth = W - margin * 2; // 523.28 pt
+  const W = doc.internal.pageSize.getWidth();
+  const H = doc.internal.pageSize.getHeight();
+  const margin = 40;
+  const contentWidth = W - margin * 2;
+
+  const officialName = getOfficialHostelName(snap.branding);
+  const distinctBranch =
+    snap.branding?.branchName &&
+    snap.branding.branchName.trim().toLowerCase() !== officialName.trim().toLowerCase()
+      ? snap.branding.branchName.trim()
+      : '';
 
   // ==========================================
-  // 1. Centered Pale Watermark (~4-5% subtle pastel tone, NO text name)
+  // 1. Header: Hostel Logo + Official Registered Name
   // ==========================================
-  const cx = W / 2;
-  const cy = H / 2 - 20;
+  const headerTopY = 38;
+  const logoBoxSize = 48;
+  let textStartX = margin;
 
-  // Use direct pale pastel tone (RGB 246, 243, 252 / #f6f3fc) to ensure absolute subtlety across all PDF engines without relying on fragile GState
-  doc.setDrawColor(246, 243, 252);
-  doc.setFillColor(246, 243, 252);
-  doc.setLineWidth(1.5);
-
-  // Modern pitched roof
-  doc.line(cx - 105, cy - 5, cx, cy - 80);
-  doc.line(cx, cy - 80, cx + 105, cy - 5);
-
-  // Roof ridge peak emblem
-  doc.circle(cx, cy - 38, 10, 'F');
-
-  // Building pillars & portals
-  doc.roundedRect(cx - 80, cy + 10, 32, 75, 4, 4, 'F');
-  doc.roundedRect(cx - 20, cy + 28, 40, 57, 5, 5, 'F');
-  doc.roundedRect(cx + 48, cy + 10, 32, 75, 4, 4, 'F');
-
-  // Foundation Base
-  doc.roundedRect(cx - 95, cy + 92, 190, 10, 3, 3, 'F');
-
-  // ==========================================
-  // 2. Top Header & Issuer Information
-  // ==========================================
-  let y = 40;
-
-  // Left side: Particular Hostel's Name (Top Left), Tagline & Address
-  const particularHostelName =
-    snap.branding.hostelName ||
-    (snap.branding.organizationName && snap.branding.organizationName !== 'Hosteliq'
-      ? snap.branding.organizationName
-      : null) ||
-    snap.branding.branchName ||
-    snap.student?.hostel ||
-    'Hostel Campus';
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
-  doc.setTextColor(15, 23, 42); // Slate 900
-  doc.text(particularHostelName, margin, y);
-
-  doc.setFontSize(7.5);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(124, 58, 237); // Purple 600
-  doc.text(snap.branding.tagline || 'STUDENT RESIDENCE & ACCOMMODATION', margin, y + 11);
-
-  let nextY = y + 25;
-  if (snap.branding.branchName && snap.branding.branchName !== particularHostelName) {
-    doc.setFontSize(10);
+  if (logoAsset) {
+    try {
+      const fitted = fitInsideBox(logoAsset.width, logoAsset.height, logoBoxSize, logoBoxSize);
+      const offsetX = margin + (logoBoxSize - fitted.w) / 2;
+      const offsetY = headerTopY + (logoBoxSize - fitted.h) / 2;
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(margin - 2, headerTopY - 2, logoBoxSize + 4, logoBoxSize + 4, 6, 6, 'S');
+      doc.addImage(logoAsset.dataUrl, logoAsset.format, offsetX, offsetY, fitted.w, fitted.h, undefined, 'FAST');
+      textStartX = margin + logoBoxSize + 14;
+    } catch {
+      textStartX = margin;
+    }
+  } else {
+    // Clean monogram fallback (never Hosteliq logo or another hostel's logo)
+    const initials = officialName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('') || 'H';
+    doc.setFillColor(15, 23, 42);
+    doc.roundedRect(margin, headerTopY, logoBoxSize, logoBoxSize, 8, 8, 'F');
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(30, 41, 59); // Slate 800
-    doc.text(snap.branding.branchName, margin, nextY);
-    nextY += 14;
+    doc.setFontSize(16);
+    doc.setTextColor(255, 255, 255);
+    doc.text(initials, margin + logoBoxSize / 2, headerTopY + 30, { align: 'center' });
+    textStartX = margin + logoBoxSize + 14;
   }
 
+  const maxNameWidth = W - margin - 185 - textStartX;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(16);
+  doc.setTextColor(15, 23, 42);
+  const nameLines = doc.splitTextToSize(officialName, Math.max(150, maxNameWidth));
+  doc.text(nameLines, textStartX, headerTopY + 15);
+  let leftY = headerTopY + 15 + (nameLines.length - 1) * 18 + 13;
+
+  if (distinctBranch) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(51, 65, 85);
+    doc.text(distinctBranch, textStartX, leftY);
+    leftY += 12;
+  }
+
+  if (snap.branding?.tagline) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    const tagLines = doc.splitTextToSize(snap.branding.tagline.toUpperCase(), Math.max(150, maxNameWidth));
+    doc.text(tagLines, textStartX, leftY);
+    leftY += tagLines.length * 9 + 2;
+  }
+
+  let contactY = Math.max(leftY + 6, headerTopY + logoBoxSize + 14);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
-  doc.setTextColor(100, 116, 139); // Slate 500
-  const addressLines = doc.splitTextToSize(snap.branding.address || '', 240);
-  doc.text(addressLines, margin, nextY);
+  doc.setTextColor(71, 85, 105);
+  if (snap.branding?.address) {
+    const addrLines = doc.splitTextToSize(snap.branding.address, 260);
+    doc.text(addrLines, margin, contactY);
+    contactY += addrLines.length * 10 + 2;
+  }
+  if (snap.branding?.phone) {
+    doc.text(`Phone: ${snap.branding.phone}`, margin, contactY);
+    contactY += 11;
+  }
+  if (snap.branding?.email) {
+    doc.text(`Email: ${snap.branding.email}`, margin, contactY);
+    contactY += 11;
+  }
 
-  const contactY = nextY + addressLines.length * 10;
-  doc.text(`Phone: ${snap.branding.phone || 'N/A'}`, margin, contactY);
-  doc.text(`Email: ${snap.branding.email || 'N/A'}`, margin, contactY + 11);
-
-  // Right side: Fee Receipt Pill
-  const pillW = 150;
-  const pillH = 34;
+  // Right side: Receipt Badge + Status + Meta
+  const pillW = 166;
   const pillX = W - margin - pillW;
-  doc.setFillColor(245, 237, 255); // #f5edff
-  doc.setDrawColor(221, 214, 254); // #ddd6fe
-  doc.roundedRect(pillX, 36, pillW, pillH, 8, 8, 'FD');
+  if (isDeposit) {
+    doc.setFillColor(236, 253, 245);
+    doc.setDrawColor(167, 243, 208);
+  } else {
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(203, 213, 225);
+  }
+  doc.roundedRect(pillX, headerTopY, pillW, 38, 6, 6, 'FD');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.setTextColor(126, 34, 206); // Purple 700
-  doc.text('FEE RECEIPT', pillX + pillW / 2, 49, { align: 'center' });
+  doc.setFontSize(8);
+  doc.setTextColor(isDeposit ? 6 : 30, isDeposit ? 95 : 41, isDeposit ? 70 : 59);
+  doc.text(isDeposit ? 'SECURITY DEPOSIT RECEIPT' : 'FEE PAYMENT RECEIPT', pillX + pillW / 2, headerTopY + 14, {
+    align: 'center',
+  });
+  doc.setFontSize(8.5);
+  doc.setTextColor(51, 65, 85);
+  doc.text(`# ${snap.receiptNo}`, pillX + pillW / 2, headerTopY + 28, { align: 'center' });
 
+  // Status Box
+  const statusY = headerTopY + 46;
+  if (isPaid) {
+    doc.setFillColor(236, 253, 245);
+    doc.setDrawColor(167, 243, 208);
+  } else {
+    doc.setFillColor(255, 251, 235);
+    doc.setDrawColor(253, 230, 138);
+  }
+  doc.roundedRect(pillX, statusY, pillW, 24, 5, 5, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105); // Slate 600
-  doc.text(`# ${snap.receiptNo}`, pillX + pillW / 2, 62, { align: 'center' });
+  doc.setTextColor(isPaid ? 6 : 146, isPaid ? 95 : 64, isPaid ? 70 : 14);
+  doc.text(isPaid ? 'STATUS: PAID' : 'STATUS: PARTIALLY PAID', pillX + pillW / 2, statusY + 15.5, {
+    align: 'center',
+  });
 
-  // Right side: Green Confirmation Card
-  const greenW = 165;
-  const greenH = 34;
-  const greenX = W - margin - greenW;
-  doc.setFillColor(236, 253, 245); // #ecfdf5
-  doc.setDrawColor(167, 243, 208); // #a7f3d0
-  doc.roundedRect(greenX, 76, greenW, greenH, 7, 7, 'FD');
-
-  // Green circle checkmark
-  doc.setFillColor(16, 185, 129); // Emerald 500
-  doc.circle(greenX + 16, 93, 8, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.text('✓', greenX + 16, 96, { align: 'center' });
-
-  // Status text
-  doc.setTextColor(4, 120, 87); // Emerald 700
-  doc.setFontSize(10);
-  doc.setFont('helvetica', 'bold');
-  doc.text(snap.status, greenX + 30, 90);
-
-  doc.setTextColor(6, 95, 70);
-  doc.setFontSize(7);
-  doc.setFont('helvetica', 'normal');
-  doc.text(snap.isFullSettlement ? 'Payment received successfully.' : 'Partial payment received.', greenX + 30, 101);
-
-  // Right side: Meta Key-Values Table
-  let metaY = 118;
-  const drawMetaRow = (label: string, val: string) => {
+  // Meta rows
+  let metaY = statusY + 38;
+  doc.setFontSize(7.8);
+  const drawMeta = (label: string, value: string) => {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
-    doc.text(label, W - margin - 120, metaY);
+    doc.text(label, pillX, metaY);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(30, 41, 59);
-    doc.text(`: ${val}`, W - margin - 55, metaY);
+    doc.text(value, W - margin, metaY, { align: 'right' });
     metaY += 12;
   };
+  drawMeta('Issue Date:', snap.receiptDate);
+  drawMeta(isDeposit ? 'Reference:' : 'Invoice No.:', snap.invoiceNo);
 
-  drawMetaRow('Receipt Date', snap.receiptDate);
-  drawMetaRow('Payment Date', snap.paymentDate);
-  drawMetaRow('Invoice No.', snap.invoiceNo);
-  drawMetaRow('Receipt No.', snap.receiptNo);
+  let y = Math.max(contactY, metaY) + 12;
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(1);
+  doc.line(margin, y, W - margin, y);
+  y += 18;
 
   // ==========================================
-  // 3. Side-by-Side Cards (Student & Billing)
+  // 2. Side-by-Side Cards: Student Details & Billing Period
   // ==========================================
-  y = 172;
-  const cardW = (contentWidth - 14) / 2;
-  const cardH = 92;
+  const cardGap = 14;
+  const cardW = (contentWidth - cardGap) / 2;
+  const studentRows: Array<[string, string]> = [
+    ['Name', snap.student.name],
+    ['Student ID', snap.student.studentId],
+  ];
+  if (snap.student.course) studentRows.push(['Course', snap.student.course]);
+  if (snap.student.yearSemester) studentRows.push(['Year / Sem', snap.student.yearSemester]);
+  studentRows.push(['Room No.', snap.student.roomNo || 'N/A']);
 
-  // --- Left Card: Student Details ---
-  const leftX = margin;
-  doc.setFillColor(252, 250, 255); // #fcfaff
-  doc.setDrawColor(237, 233, 254); // #ede9fe
-  doc.roundedRect(leftX, y, cardW, cardH, 7, 7, 'FD');
+  const billingRows: Array<[string, string]> = [
+    [isDeposit ? 'Category' : 'Month', snap.billing.month],
+    ['Due Date', snap.billing.dueDate],
+    ['Paid On', snap.billing.paymentDate],
+    ['Period', snap.billing.billingPeriod],
+  ];
 
+  const cardH = Math.max(studentRows.length, billingRows.length) * 14 + 36;
+
+  // Left card
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.roundedRect(margin, y, cardW, cardH, 6, 6, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
-  doc.setTextColor(109, 40, 217); // Purple 700
-  doc.text('STUDENT DETAILS', leftX + 10, y + 15);
-
-  doc.setDrawColor(241, 238, 255);
-  doc.line(leftX + 10, y + 20, leftX + cardW - 10, y + 20);
-
-  let stuRowY = y + 33;
-  const drawStuRow = (l: string, v: string) => {
+  doc.setTextColor(30, 41, 59);
+  doc.text('STUDENT DETAILS', margin + 12, y + 18);
+  let sy = y + 34;
+  doc.setFontSize(8);
+  for (const [k, v] of studentRows) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
-    doc.text(l, leftX + 10, stuRowY);
+    doc.text(k, margin + 12, sy);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(30, 41, 59);
-    doc.text(`: ${v}`, leftX + 85, stuRowY);
-    stuRowY += 13;
-  };
+    doc.setTextColor(15, 23, 42);
+    doc.text(`: ${v}`, margin + 78, sy, { maxWidth: cardW - 90 });
+    sy += 14;
+  }
 
-  drawStuRow('Name', snap.student.name);
-  drawStuRow('Student ID', snap.student.studentId);
-  drawStuRow('Course', snap.student.course);
-  drawStuRow('Year / Semester', snap.student.yearSemester);
-  drawStuRow('Room No.', snap.student.roomNo);
-
-  // --- Right Card: Billing Period ---
-  const rightX = margin + cardW + 14;
-  doc.setFillColor(252, 250, 255);
-  doc.setDrawColor(237, 233, 254);
-  doc.roundedRect(rightX, y, cardW, cardH, 7, 7, 'FD');
-
+  // Right card
+  const rx = margin + cardW + cardGap;
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.roundedRect(rx, y, cardW, cardH, 6, 6, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
-  doc.setTextColor(109, 40, 217);
-  doc.text('BILLING PERIOD', rightX + 10, y + 15);
-
-  doc.setDrawColor(241, 238, 255);
-  doc.line(rightX + 10, y + 20, rightX + cardW - 10, y + 20);
-
-  let billRowY = y + 33;
-  const drawBillRow = (l: string, v: string) => {
+  doc.setTextColor(30, 41, 59);
+  doc.text(isDeposit ? 'DEPOSIT PERIOD' : 'BILLING PERIOD', rx + 12, y + 18);
+  let by = y + 34;
+  doc.setFontSize(8);
+  for (const [k, v] of billingRows) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
-    doc.text(l, rightX + 10, billRowY);
+    doc.text(k, rx + 12, by);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(30, 41, 59);
-    doc.text(`: ${v}`, rightX + 85, billRowY);
-    billRowY += 13;
-  };
+    doc.setTextColor(15, 23, 42);
+    doc.text(`: ${v}`, rx + 78, by, { maxWidth: cardW - 90 });
+    by += 14;
+  }
 
-  drawBillRow('Month', snap.billing.month);
-  drawBillRow('Due Date', snap.billing.dueDate);
-  drawBillRow('Payment Date', snap.billing.paymentDate);
-  drawBillRow('No. of Days', snap.billing.numberOfDays);
+  y += cardH + 22;
 
   // ==========================================
-  // 4. Fee Breakdown Table
+  // 3. Itemized Financial Breakdown Table
   // ==========================================
-  y = y + cardH + 18;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
-  doc.setTextColor(109, 40, 217);
-  doc.text('FEE BREAKDOWN', margin, y);
-
-  y += 7;
-  const tableBody = snap.lineItems.map((item, idx) => [
-    String(item.index || idx + 1),
-    item.particulars,
-    `${item.isDeduction ? '-' : ''}${Number(item.amount).toLocaleString('en-IN', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`,
-  ]);
+  doc.setTextColor(30, 41, 59);
+  doc.text(isDeposit ? 'DEPOSIT BREAKDOWN' : 'FEE BREAKDOWN', margin, y);
+  y += 8;
 
   autoTable(doc, {
     startY: y,
     head: [['#', 'Particulars', 'Amount (Rs.)']],
-    body: tableBody,
-    theme: 'plain',
-    headStyles: {
-      fillColor: [246, 239, 254], // #f6effe
-      textColor: [51, 65, 85],
-      fontStyle: 'bold',
-      fontSize: 8.5,
-      halign: 'left',
-    },
+    body: snap.lineItems.map((item, idx) => [
+      String(item.index || idx + 1),
+      item.particulars,
+      `${item.isDeduction ? '- ' : ''}${Number(item.amount).toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`,
+    ]),
+    foot: [
+      [
+        '',
+        isDeposit ? 'TOTAL DEPOSIT RECEIVED' : 'TOTAL AMOUNT PAID',
+        `Rs. ${Number(snap.financials.amountPaid || 0).toLocaleString('en-IN', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}`,
+      ],
+    ],
+    theme: 'grid',
     styles: {
-      fontSize: 8,
-      cellPadding: 6,
+      fontSize: 8.5,
+      cellPadding: 8,
       textColor: [30, 41, 59],
-      lineColor: [241, 238, 255],
+      lineColor: [226, 232, 240],
       lineWidth: 0.5,
     },
+    headStyles: {
+      fillColor: isDeposit ? [6, 78, 59] : [15, 23, 42],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+    },
+    footStyles: {
+      fillColor: isDeposit ? [236, 253, 245] : [241, 245, 249],
+      textColor: [15, 23, 42],
+      fontStyle: 'bold',
+    },
     columnStyles: {
-      0: { cellWidth: 35, halign: 'center', textColor: [148, 163, 184] },
-      1: { halign: 'left' },
-      2: { cellWidth: 100, halign: 'right', fontStyle: 'bold' },
+      0: { cellWidth: 36, halign: 'center' },
+      2: { cellWidth: 130, halign: 'right' },
     },
     margin: { left: margin, right: margin },
   });
 
-  const autoTableFinalY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ||
-    extDoc.lastAutoTable?.finalY ||
-    (y + 60);
-  const afterTableY = autoTableFinalY + 10;
+  y = (extDoc.lastAutoTable?.finalY ?? y + 90) + 14;
 
-  // Lavender Total Band
-  const totalBandH = 28;
-  doc.setFillColor(245, 237, 255); // #f5edff
-  doc.setDrawColor(221, 214, 254);
-  doc.roundedRect(margin, afterTableY, contentWidth, totalBandH, 5, 5, 'FD');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.setTextColor(107, 33, 168); // Purple 800
-  doc.text('TOTAL AMOUNT PAID', margin + 12, afterTableY + 18);
-
-  doc.setFontSize(11);
-  doc.text(
-    `Rs. ${Number(snap.financials.amountPaid).toLocaleString('en-IN', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`,
-    W - margin - 12,
-    afterTableY + 18,
-    { align: 'right' }
-  );
-
-  y = afterTableY + totalBandH + 14;
-
-  // Remaining balance alert if any
   if (snap.financials.remainingBalance > 0) {
-    doc.setFillColor(254, 243, 199); // Amber 100
-    doc.setDrawColor(251, 191, 36);
-    doc.roundedRect(margin, y, contentWidth, 20, 4, 4, 'FD');
+    doc.setFillColor(255, 251, 235);
+    doc.setDrawColor(253, 230, 138);
+    doc.roundedRect(margin, y, contentWidth, 24, 4, 4, 'FD');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
+    doc.setFontSize(8.5);
     doc.setTextColor(146, 64, 14);
-    doc.text('Remaining Unpaid Balance Due:', margin + 10, y + 13);
+    doc.text('Remaining Unpaid Balance:', margin + 10, y + 15.5);
     doc.text(
-      `Rs. ${Number(snap.financials.remainingBalance).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+      `Rs. ${Number(snap.financials.remainingBalance).toLocaleString('en-IN', {
+        minimumFractionDigits: 2,
+      })}`,
       W - margin - 10,
-      y + 13,
+      y + 15.5,
       { align: 'right' }
     );
-    y += 28;
-  }
-
-  // Security Deposit Summary Card if present
-  if (snap.securityDepositSummary) {
-    const depH = 34;
-    doc.setFillColor(240, 253, 250); // #f0fdfa
-    doc.setDrawColor(153, 246, 228); // #99f6e4
-    doc.roundedRect(margin, y, contentWidth, depH, 5, 5, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(19, 78, 74); // Teal 900
-    doc.text('SECURITY DEPOSIT SUMMARY (REFUNDABLE LIABILITY)', margin + 10, y + 13);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(15, 118, 110);
-    const depStatusText = snap.securityDepositSummary.status === 'collected' ? 'Status: Fully Settled' : (snap.securityDepositSummary.status === 'partially_paid' ? 'Status: Partially Paid' : 'Status: Pending');
-    doc.text(`Deposit Amount: Rs. ${Number(snap.securityDepositSummary.depositAmount || 0).toLocaleString('en-IN')}  |  ${depStatusText}${snap.securityDepositSummary.depositReceiptNo ? `  |  Receipt: #${snap.securityDepositSummary.depositReceiptNo}` : ''}`, margin + 10, y + 25);
-    y += depH + 12;
+    y += 34;
   }
 
   // ==========================================
-  // 5. Payment Details Card & Verification QR
+  // 4. Payment Details & Verification QR Code
   // ==========================================
-  const payCardW = contentWidth - 110;
-  const payCardH = 80;
-
-  // Left: Payment Details Card
-  doc.setFillColor(244, 252, 246); // #f4fcf6
-  doc.setDrawColor(187, 247, 208); // #bbf7d0
-  doc.roundedRect(margin, y, payCardW, payCardH, 7, 7, 'FD');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(21, 128, 61); // Emerald 700
-  doc.text('PAYMENT DETAILS', margin + 10, y + 15);
-
-  doc.setDrawColor(220, 252, 231);
-  doc.line(margin + 10, y + 20, margin + payCardW - 10, y + 20);
-
-  let payRowY = y + 33;
-  const drawPayRow = (l: string, v: string, isGreen = false) => {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(100, 116, 139);
-    doc.text(l, margin + 10, payRowY);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(isGreen ? 22 : 30, isGreen ? 163 : 41, isGreen ? 74 : 59);
-    doc.text(`: ${v}`, margin + 120, payRowY);
-    payRowY += 12;
-  };
-
-  drawPayRow('Payment Method', snap.paymentDetails.method);
-  drawPayRow('Transaction ID / UTR', snap.paymentDetails.transactionId);
-  drawPayRow(
-    'Paid Amount',
-    `Rs. ${Number(snap.paymentDetails.paidAmount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
-  );
-  drawPayRow('Payment Status', snap.paymentDetails.paymentStatus, true);
-  drawPayRow('Bank / UPI App', snap.paymentDetails.bankOrApp);
-
-  // Right: QR Code Box
-  const qrBoxX = margin + payCardW + 12;
-  const qrBoxW = contentWidth - payCardW - 12; // ~98 pt
-  doc.setFillColor(255, 255, 255);
-  doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(qrBoxX, y, qrBoxW, payCardH, 7, 7, 'FD');
-
-  try {
-    const qrDataUrl = await QRCode.toDataURL(snap.verificationUrl, {
-      margin: 1,
-      width: 120,
-    });
-    doc.addImage(qrDataUrl, 'PNG', qrBoxX + (qrBoxW - 56) / 2, y + 6, 56, 56);
-  } catch (qrErr) {
-    console.error('Failed to render QR on PDF:', qrErr);
-  }
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text('Scan to verify this receipt', qrBoxX + qrBoxW / 2, y + 71, { align: 'center' });
-
-  y += payCardH + 14;
-
-  // ==========================================
-  // 6. Notes Section
-  // ==========================================
-  const notesH = 34;
-  doc.setFillColor(251, 250, 255);
-  doc.setDrawColor(241, 238, 255);
-  doc.roundedRect(margin, y, contentWidth, notesH, 6, 6, 'FD');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(88, 28, 135);
-  doc.text('Notes', margin + 10, y + 13);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text('•  This is a system-generated receipt and does not require a physical signature.', margin + 12, y + 23);
-  doc.text('•  For any query, please contact the hostel office.', margin + 12, y + 32);
-
-  // ==========================================
-  // 7. Footer Section
-  // ==========================================
-  const footerY = H - 42;
-  doc.setDrawColor(241, 245, 249);
-  doc.line(margin, footerY - 10, W - margin, footerY - 10);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.setTextColor(126, 34, 206);
-  doc.text('Thank you!', margin, footerY + 2);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text('For being a part of our hostel community.', margin, footerY + 12);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(51, 65, 85);
-  doc.text(particularHostelName, W - margin, footerY + 2, { align: 'right' });
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7);
-  doc.setTextColor(148, 163, 184);
-  doc.text('Managed with 💜 by Hosteliq', W - margin, footerY + 12, { align: 'right' });
-
-  return doc;
-}
-
-/**
- * Downloads the Master Fee Receipt PDF with 1:1 fidelity matching the authoritative template.
- */
-export async function downloadFeeReceipt(r: FeeReceiptData | FeeReceiptSnapshot | ReceiptData) {
-  const snap = normalizeToSnapshot(r);
-  const sanitizedReceiptNo = (snap.receiptNo || 'Receipt').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const receiptElem = typeof document !== 'undefined' ? document.getElementById('authoritative-fee-receipt-view') : null;
-
-  if (receiptElem) {
-    try {
-      const html2canvasModule = await import('html2canvas');
-      const html2canvas = html2canvasModule.default;
-      const { default: jsPDF } = await import('jspdf');
-
-      const canvas = await html2canvas(receiptElem, {
-        scale: 2.5,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-      });
-
-      const imgData = canvas.toDataURL('image/png');
-      const pdf = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4',
-      });
-
-      const pdfWidth = 210;
-      const pdfHeight = 297;
-      const imgWidth = pdfWidth;
-      const imgHeight = (canvas.height * pdfWidth) / canvas.width;
-
-      if (imgHeight <= pdfHeight) {
-        pdf.addImage(imgData, 'PNG', 0, 0, imgWidth, imgHeight);
-      } else {
-        let position = 0;
-        let remainingHeight = imgHeight;
-        while (remainingHeight > 0) {
-          pdf.addImage(imgData, 'PNG', 0, position, imgWidth, imgHeight);
-          remainingHeight -= pdfHeight;
-          if (remainingHeight > 0) {
-            pdf.addPage();
-            position -= pdfHeight;
-          }
-        }
-      }
-
-      pdf.save(`Hostel-Receipt-${sanitizedReceiptNo}.pdf`);
-      return;
-    } catch (domErr) {
-      console.warn('DOM-based receipt download fallback to vector engine:', domErr);
-    }
-  }
-
-  // Fallback to authoritative vector engine
-  const doc = await generateFeeReceiptPDF(r);
-  doc.save(`Hostel-Receipt-${sanitizedReceiptNo}.pdf`);
-}
-
-/**
- * Generates an authoritative Security Deposit Receipt PDF
- */
-export async function generateSecurityDepositReceiptPDF(r: SecurityDepositReceiptData) {
-  const { default: jsPDF } = await import('jspdf');
-  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
-  const W = doc.internal.pageSize.getWidth();
-  let y = 40;
-
-  // Header band - Emerald / Deep Teal for distinct deposit identity
-  doc.setFillColor(6, 78, 59); // Emerald 900
-  doc.rect(0, 0, W, 80, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(20);
-  doc.text(r.hostel || 'Hostel Campus', 40, 40);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text('Official Security Deposit Statement', 40, 58);
-  doc.setFontSize(11);
-  doc.setFont('helvetica', 'bold');
-  doc.text('SECURITY DEPOSIT RECEIPT', W - 40, 40, { align: 'right' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.text(`#${r.receipt_no}`, W - 40, 58, { align: 'right' });
-
-  y = 110;
-  doc.setTextColor(20, 20, 20);
-  doc.setFontSize(10);
-
-  const row = (l: string, v: string) => {
-    doc.setFont('helvetica', 'bold');
-    doc.text(l, 40, y);
-    doc.setFont('helvetica', 'normal');
-    doc.text(v, 180, y);
-    y += 18;
-  };
-
-  const formattedDate = r.payment_date ? new Date(r.payment_date).toLocaleDateString('en-IN') : new Date().toLocaleDateString('en-IN');
-  row('Receipt Date:', formattedDate);
-  row('Hostel Branch:', r.hostel);
-  row('Student Name:', r.student_name);
-  row('Student Identifier:', r.student_code ? `${r.username} (${r.student_code})` : `@${r.username}`);
-  row('Room No:', r.room_no || 'N/A');
-  row('Liability Category:', 'One-Time Security Deposit (Refundable)');
-  row('Payment Mode:', (r.payment_mode || 'CASH').toUpperCase());
-  if (r.admin_name) row('Received By:', r.admin_name);
-
-  y += 6;
-  doc.setDrawColor(220);
-  doc.line(40, y, W - 40, y);
-  y += 18;
-
-  const item = (desc: string, amt: number) => {
-    if (amt === undefined || amt === null) return;
-    doc.setFont('helvetica', 'normal');
-    doc.text(desc, 40, y);
-    doc.setFont('helvetica', 'bold');
-    const txt = `Rs. ${amt.toLocaleString('en-IN')}`;
-    doc.text(txt, W - 40, y, { align: 'right' });
-    y += 18;
-  };
-
-  if (r.total_required !== undefined) {
-    item('Total Security Deposit Required', r.total_required);
-  }
-  if (r.previously_paid !== undefined && r.previously_paid > 0) {
-    item('Amount Previously Paid', r.previously_paid);
-  }
-  item('Security Deposit Amount Collected Now', r.deposit_amount);
-
-  y += 6;
-  doc.setFillColor(236, 253, 245);
-  doc.setDrawColor(167, 243, 208);
-  doc.rect(40, y, W - 80, 28, 'FD');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  doc.setTextColor(6, 78, 59);
-  doc.text('TOTAL DEPOSIT RECEIVED', 50, y + 18);
-  doc.text(`Rs. ${r.deposit_amount.toLocaleString('en-IN')}`, W - 50, y + 18, { align: 'right' });
-  y += 44;
-
-  const remaining = r.remaining_balance ?? 0;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  if (remaining > 0) {
-    doc.setTextColor(180, 83, 9);
-    doc.text(`Remaining Unpaid Deposit Balance: Rs. ${remaining.toLocaleString('en-IN')}`, 40, y);
-  } else {
-    doc.setTextColor(5, 150, 105);
-    doc.text('Security Deposit Status: FULLY SETTLED', 40, y);
-  }
-  y += 24;
+  const qrBoxSize = 96;
+  const payW = contentWidth - qrBoxSize - 14;
+  const payH = 104;
 
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
-  doc.rect(40, y, W - 80, 48, 'FD');
+  doc.roundedRect(margin, y, payW, payH, 6, 6, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(30, 41, 59);
-  doc.text('IMPORTANT POLICY NOTICE:', 50, y + 16);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(71, 85, 105);
-  doc.text('This document is an official receipt for a one-time refundable security deposit, not recurring monthly rent.', 50, y + 28);
-  doc.text('Refundable upon formal student checkout subject to room clearance and applicable hostel rules.', 50, y + 40);
-  y += 62;
+  doc.text('PAYMENT DETAILS', margin + 12, y + 18);
 
-  if (r.notes) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(9);
-    doc.setTextColor(100, 100, 100);
-    doc.text(`Notes / Reference: ${r.notes}`, 40, y);
-    y += 20;
+  let py = y + 34;
+  doc.setFontSize(8);
+  const payRows: Array<[string, string]> = [
+    ['Method', snap.paymentDetails.method],
+    ['Transaction / Ref', snap.paymentDetails.transactionId],
+    ['Paid Amount', `Rs. ${Number(snap.paymentDetails.paidAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`],
+    ['Status', snap.paymentDetails.paymentStatus],
+    ['Authorized By', snap.paymentDetails.receivedBy],
+  ];
+  for (const [k, v] of payRows) {
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(100, 116, 139);
+    doc.text(k, margin + 12, py);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(`: ${v}`, margin + 102, py, { maxWidth: payW - 114 });
+    py += 13.5;
   }
 
-  y = doc.internal.pageSize.getHeight() - 60;
-  doc.setDrawColor(200);
-  doc.line(40, y, W - 40, y);
-  y += 18;
+  // QR Verification Box
+  const qrX = margin + payW + 14;
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(226, 232, 240);
+  doc.roundedRect(qrX, y, qrBoxSize, payH, 6, 6, 'FD');
+  try {
+    const qrDataUrl = await QRCode.toDataURL(snap.verificationUrl, {
+      margin: 1,
+      width: 140,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    });
+    doc.addImage(qrDataUrl, 'PNG', qrX + 12, y + 8, 72, 72);
+  } catch {
+    // Graceful skip if QR fails
+  }
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(120, 120, 120);
-  doc.text('This is an official system-generated Security Deposit Receipt from Hosteliq. Keep it safe for your records.', 40, y);
+  doc.setFontSize(6.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('Scan to verify receipt', qrX + qrBoxSize / 2, y + 92, { align: 'center' });
+
+  y += payH + 18;
+
+  // Optional Separate Security Deposit Summary (monthly fee receipts only)
+  if (!isDeposit && snap.securityDepositSummary) {
+    doc.setFillColor(240, 253, 250);
+    doc.setDrawColor(153, 246, 228);
+    doc.roundedRect(margin, y, contentWidth, 44, 6, 6, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(17, 94, 89);
+    doc.text('SECURITY DEPOSIT SUMMARY (SEPARATE REFUNDABLE LIABILITY)', margin + 12, y + 16);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(30, 41, 59);
+    const depText = `Paid: Rs. ${Number(snap.securityDepositSummary.depositAmount || 0).toLocaleString('en-IN')}` +
+      (snap.securityDepositSummary.balanceDue && snap.securityDepositSummary.balanceDue > 0
+        ? `   |   Remaining Due: Rs. ${Number(snap.securityDepositSummary.balanceDue).toLocaleString('en-IN')}`
+        : '   |   Status: Settled') +
+      (snap.securityDepositSummary.depositReceiptNo ? `   |   Ref: #${snap.securityDepositSummary.depositReceiptNo}` : '');
+    doc.text(depText, margin + 12, y + 31);
+    y += 56;
+  }
+
+  // Notes
+  if (snap.notes && snap.notes.length > 0 && y < H - 110) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text('Notes:', margin, y + 6);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    let ny = y + 17;
+    for (const note of snap.notes) {
+      const wrapped = doc.splitTextToSize(`• ${note}`, contentWidth);
+      doc.text(wrapped, margin, ny);
+      ny += wrapped.length * 10;
+    }
+  }
+
+  // ==========================================
+  // 5. Footer: Hostel Primary Identity + Subtle "Powered by Hosteliq"
+  // ==========================================
+  const footerY = H - 52;
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.75);
+  doc.line(margin, footerY - 12, W - margin, footerY - 12);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(30, 41, 59);
+  doc.text(officialName, margin, footerY + 2);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(100, 116, 139);
+  doc.text('Official Computer-Generated Receipt', margin, footerY + 13);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(148, 163, 184);
+  doc.text('Powered by Hosteliq', W - margin, footerY + 6, { align: 'right' });
 
   return doc;
 }
 
-export async function downloadSecurityDepositReceipt(r: SecurityDepositReceiptData) {
+/**
+ * Unified A4 PDF download: ALWAYS uses the logo-embedded vector PDF engine so
+ * Student & Hostel Admin on both mobile and desktop receive the identical crisp document.
+ */
+export async function downloadFeeReceipt(r: ReceiptSnapshotInput) {
+  const snap = normalizeToSnapshot(r);
+  const sanitizedReceiptNo = (snap.receiptNo || 'Receipt').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const doc = await generateFeeReceiptPDF(snap);
+  doc.save(`Hostel-Receipt-${sanitizedReceiptNo}.pdf`);
+}
+
+function depositToSnapshot(r: SecurityDepositReceiptData): FeeReceiptSnapshot {
+  const officialName = String(r.organizationName || r.hostel || 'Hostel').trim();
+  const receiptNo = r.receipt_no || 'RCPT-DEP-001';
+  const collectedDate = r.payment_date ? new Date(r.payment_date) : new Date();
+  const totalRequired = Number(r.total_required ?? r.deposit_amount ?? 0);
+  const paidAmount = Number(r.deposit_amount ?? 0);
+  const remaining = Math.max(0, Number(r.remaining_balance ?? totalRequired - paidAmount));
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://www.hosteliq.in';
+
+  return {
+    receiptType: 'SECURITY_DEPOSIT',
+    receiptNo,
+    invoiceNo: `DEP-${receiptNo.replace(/^RCPT-DEP-|^RCPT-|^HLQ-/, '')}`,
+    issuedAt: collectedDate.toISOString(),
+    receiptDate: collectedDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+    paymentDate: collectedDate.toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }),
+    status: remaining <= 0 ? 'PAID' : 'PARTIALLY PAID',
+    confirmationMessage:
+      remaining <= 0
+        ? 'Security deposit received and recorded as a refundable liability.'
+        : `Partial security deposit received. Remaining due: Rs. ${remaining.toLocaleString('en-IN')}`,
+    isFullSettlement: remaining <= 0,
+    branding: {
+      organizationName: officialName,
+      hostelName: officialName,
+      branchName: r.hostel || officialName,
+      tagline: r.tagline || '',
+      logo: r.logo || '',
+      address: r.address || '',
+      phone: r.phone || '',
+      email: r.email || '',
+    },
+    student: {
+      name: r.student_name,
+      studentId: r.student_code || r.username,
+      username: r.username,
+      course: '',
+      yearSemester: '',
+      roomNo: r.room_no || 'N/A',
+    },
+    billing: {
+      month: 'One-Time Security Deposit',
+      dueDate: collectedDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      paymentDate: collectedDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      billingPeriod: 'Refundable Deposit Liability',
+      numberOfDays: 'One-Time',
+    },
+    lineItems: [
+      {
+        index: 1,
+        particulars: 'Security Deposit (Refundable Liability)',
+        amount: totalRequired || paidAmount,
+        isDeduction: false,
+      },
+      ...(r.previously_paid && r.previously_paid > 0
+        ? [
+            {
+              index: 2,
+              particulars: 'Amount Previously Paid',
+              amount: r.previously_paid,
+              isDeduction: true,
+            },
+          ]
+        : []),
+    ],
+    financials: {
+      subtotal: totalRequired || paidAmount,
+      lateFee: 0,
+      discount: 0,
+      totalAmount: totalRequired || paidAmount,
+      amountPaid: paidAmount,
+      remainingBalance: remaining,
+    },
+    paymentDetails: {
+      method: (r.payment_mode || 'CASH').toUpperCase(),
+      transactionId: receiptNo.slice(-10).toUpperCase(),
+      paidAmount,
+      paymentStatus: remaining <= 0 ? 'Success' : 'Partial Success',
+      bankOrApp:
+        r.payment_mode === 'upi' ? 'UPI' : r.payment_mode === 'cash' ? 'Cash Counter' : 'Bank Transfer',
+      receivedBy: r.admin_name || 'Authorized Hostel Representative',
+    },
+    verificationUrl: r.verificationUrl || `${origin}/verify-receipt?no=${encodeURIComponent(receiptNo)}`,
+    depositReceiptNo: receiptNo,
+    notes: [
+      'This is an official receipt for a one-time refundable security deposit, held separately from monthly hostel fees.',
+      'Refundable upon formal checkout subject to room clearance and hostel policy.',
+      ...(r.notes ? [r.notes] : []),
+    ],
+  };
+}
+
+export async function generateSecurityDepositReceiptPDF(r: SecurityDepositReceiptData | FeeReceiptSnapshot) {
+  const snap = isFeeReceiptSnapshot(r as ReceiptSnapshotInput)
+    ? (r as FeeReceiptSnapshot)
+    : depositToSnapshot(r as SecurityDepositReceiptData);
+  return generateFeeReceiptPDF({ ...snap, receiptType: 'SECURITY_DEPOSIT' });
+}
+
+export async function downloadSecurityDepositReceipt(r: SecurityDepositReceiptData | FeeReceiptSnapshot) {
   const doc = await generateSecurityDepositReceiptPDF(r);
-  doc.save(`SecurityDeposit-Receipt-${r.receipt_no}.pdf`);
+  const receiptNo = isFeeReceiptSnapshot(r as ReceiptSnapshotInput)
+    ? (r as FeeReceiptSnapshot).receiptNo
+    : (r as SecurityDepositReceiptData).receipt_no;
+  const sanitized = String(receiptNo || 'Deposit').replace(/[^a-zA-Z0-9_-]/g, '_');
+  doc.save(`SecurityDeposit-Receipt-${sanitized}.pdf`);
 }
 
 export async function downloadBothReceipts(
-  feeReceipt: FeeReceiptData | FeeReceiptSnapshot,
-  depositReceipt: SecurityDepositReceiptData
+  feeReceipt: ReceiptSnapshotInput,
+  depositReceipt: SecurityDepositReceiptData | FeeReceiptSnapshot
 ) {
   await downloadFeeReceipt(feeReceipt);
   await new Promise((resolve) => setTimeout(resolve, 350));
   await downloadSecurityDepositReceipt(depositReceipt);
 }
 
-export async function getFeeReceiptBlob(r: FeeReceiptData | FeeReceiptSnapshot): Promise<Blob> {
+export async function getFeeReceiptBlob(r: ReceiptSnapshotInput): Promise<Blob> {
   const doc = await generateFeeReceiptPDF(r);
   return doc.output('blob');
 }
 
-export async function getSecurityDepositReceiptBlob(r: SecurityDepositReceiptData): Promise<Blob> {
+export async function getSecurityDepositReceiptBlob(r: SecurityDepositReceiptData | FeeReceiptSnapshot): Promise<Blob> {
   const doc = await generateSecurityDepositReceiptPDF(r);
   return doc.output('blob');
 }
 
-export async function generateReceiptPDF(r: ReceiptData | FeeReceiptSnapshot) {
+export async function generateReceiptPDF(r: ReceiptSnapshotInput) {
   return generateFeeReceiptPDF(r);
 }
 
-export async function downloadReceipt(r: ReceiptData | FeeReceiptSnapshot) {
+export async function downloadReceipt(r: ReceiptSnapshotInput) {
   return downloadFeeReceipt(r);
 }
 
@@ -913,6 +925,8 @@ export interface HistoryReceiptData {
   username: string;
   room_no: string | null;
   hostel: string;
+  organizationName?: string;
+  logo?: string;
   payments: Array<{
     payment_date: string;
     month: string;
@@ -927,20 +941,35 @@ export async function generateHistoryReceipt(data: HistoryReceiptData) {
     import('jspdf'),
     import('jspdf-autotable'),
   ]);
+  const logoAsset = await loadLogoForPdf(data.logo);
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const W = doc.internal.pageSize.getWidth();
+  const H = doc.internal.pageSize.getHeight();
+  const officialName = String(data.organizationName || data.hostel || 'Hostel').trim();
   let y = 40;
 
   doc.setFillColor(15, 23, 42);
-  doc.rect(0, 0, W, 80, 'F');
+  doc.rect(0, 0, W, 82, 'F');
+  let tx = 40;
+  if (logoAsset) {
+    try {
+      const fitted = fitInsideBox(logoAsset.width, logoAsset.height, 42, 42);
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(38, 19, 46, 46, 6, 6, 'F');
+      doc.addImage(logoAsset.dataUrl, logoAsset.format, 40 + (42 - fitted.w) / 2, 21 + (42 - fitted.h) / 2, fitted.w, fitted.h, undefined, 'FAST');
+      tx = 96;
+    } catch {
+      tx = 40;
+    }
+  }
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(20);
-  doc.text(data.hostel || 'Hostel Campus', 40, 40);
+  doc.setFontSize(18);
+  doc.text(officialName, tx, 40);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.text('Official Payment History Ledger', 40, 58);
-  doc.setFontSize(11);
+  doc.text('Official Payment History Ledger', tx, 58);
+  doc.setFontSize(10);
   doc.setFont('helvetica', 'bold');
   doc.text('PAYMENT HISTORY', W - 40, 40, { align: 'right' });
   doc.setFont('helvetica', 'normal');
@@ -962,9 +991,9 @@ export async function generateHistoryReceipt(data: HistoryReceiptData) {
   row('Student Name:', data.student_name);
   row('User ID:', data.username);
   row('Room No:', data.room_no || 'N/A');
-  row('Hostel:', data.hostel);
+  row('Hostel:', officialName);
 
-  y += 20;
+  y += 16;
   const totalPaid = data.payments.reduce((sum, p) => sum + Number(p.amount), 0);
 
   autoTable(doc, {
@@ -983,20 +1012,24 @@ export async function generateHistoryReceipt(data: HistoryReceiptData) {
   });
 
   const extHistoryDoc = doc as unknown as JsPdfWithPlugins;
-  y = (extHistoryDoc.lastAutoTable?.finalY ?? y + 60) + 30;
+  y = (extHistoryDoc.lastAutoTable?.finalY ?? y + 60) + 26;
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.text('Total Amount Paid:', 40, y);
   doc.text(`Rs. ${totalPaid.toLocaleString('en-IN')}`, W - 40, y, { align: 'right' });
 
-  y = doc.internal.pageSize.getHeight() - 60;
-  doc.setDrawColor(200);
-  doc.line(40, y, W - 40, y);
-  y += 18;
+  const footerY = H - 48;
+  doc.setDrawColor(226, 232, 240);
+  doc.line(40, footerY - 12, W - 40, footerY - 12);
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
-  doc.setTextColor(120, 120, 120);
-  doc.text('This is a system-generated history report from Hosteliq.', 40, y);
+  doc.setTextColor(51, 65, 85);
+  doc.text(officialName, 40, footerY);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(148, 163, 184);
+  doc.text('Powered by Hosteliq', W - 40, footerY, { align: 'right' });
 
   return doc;
 }
@@ -1011,8 +1044,16 @@ export async function getHistoryReceiptBlob(data: HistoryReceiptData): Promise<B
   return doc.output('blob');
 }
 
-export async function printFeeReceipt(r: FeeReceiptData | FeeReceiptSnapshot | ReceiptData) {
-  if (typeof document !== 'undefined') {
+/**
+ * Prints the authoritative fee receipt cleanly.
+ * Uses CSS print view ONLY when `#authoritative-fee-receipt-view` is mounted;
+ * otherwise opens the generated branded PDF blob so printing never yields a blank page.
+ */
+export async function printFeeReceipt(r: ReceiptSnapshotInput) {
+  const hasMountedReceipt =
+    typeof document !== 'undefined' && Boolean(document.getElementById('authoritative-fee-receipt-view'));
+
+  if (hasMountedReceipt) {
     document.body.classList.add('printing-receipt');
     window.print();
     setTimeout(() => {
@@ -1020,6 +1061,7 @@ export async function printFeeReceipt(r: FeeReceiptData | FeeReceiptSnapshot | R
     }, 1200);
     return;
   }
+
   const doc = await generateFeeReceiptPDF(r);
   const blob = doc.output('blob');
   const url = URL.createObjectURL(blob);
@@ -1029,7 +1071,7 @@ export async function printFeeReceipt(r: FeeReceiptData | FeeReceiptSnapshot | R
   }
 }
 
-export async function printSecurityDepositReceipt(r: SecurityDepositReceiptData) {
+export async function printSecurityDepositReceipt(r: SecurityDepositReceiptData | FeeReceiptSnapshot) {
   const doc = await generateSecurityDepositReceiptPDF(r);
   const blob = doc.output('blob');
   const url = URL.createObjectURL(blob);

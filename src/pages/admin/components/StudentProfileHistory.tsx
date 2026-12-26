@@ -37,6 +37,7 @@ import {
   printFeeReceipt,
 } from '@/lib/receiptPdf';
 import { HostelFeeReceiptModal } from '@/components/receipts/HostelFeeReceiptModal';
+import { fetchAuthoritativeReceiptSnapshot } from '@/services/api/receipt.service';
 
 export interface StudentProfileSummary {
   id: string;
@@ -178,6 +179,11 @@ export function StudentProfileHistory<TStudent extends StudentProfileSummary = S
 
   const handleDownloadFeeReceipt = async (p: StudentPaymentSummary) => {
     try {
+      const snapshot = await fetchAuthoritativeReceiptSnapshot(p.receipt_no);
+      if (snapshot) {
+        await downloadFeeReceipt(snapshot);
+        return;
+      }
       const data: FeeReceiptData = {
         receipt_no: p.receipt_no,
         payment_date: p.payment_date,
@@ -185,7 +191,7 @@ export function StudentProfileHistory<TStudent extends StudentProfileSummary = S
         username: selectedStudent.username || '',
         student_code: selectedStudent.student_code || selectedStudent.studentCode,
         room_no: selectedStudent.room_no || null,
-        hostel: p.hostel || selectedStudent.hostel || 'Hostel Campus',
+        hostel: p.hostel || selectedStudent.hostel || '',
         month: p.month,
         monthly_fee: p.amount,
         late_fee: p.late_fee || 0,
@@ -205,6 +211,11 @@ export function StudentProfileHistory<TStudent extends StudentProfileSummary = S
 
   const handlePrintFeeReceipt = async (p: StudentPaymentSummary) => {
     try {
+      const snapshot = await fetchAuthoritativeReceiptSnapshot(p.receipt_no);
+      if (snapshot) {
+        await printFeeReceipt(snapshot);
+        return;
+      }
       const data: FeeReceiptData = {
         receipt_no: p.receipt_no,
         payment_date: p.payment_date,
@@ -212,7 +223,7 @@ export function StudentProfileHistory<TStudent extends StudentProfileSummary = S
         username: selectedStudent.username || '',
         student_code: selectedStudent.student_code || selectedStudent.studentCode,
         room_no: selectedStudent.room_no || null,
-        hostel: p.hostel || selectedStudent.hostel || 'Hostel Campus',
+        hostel: p.hostel || selectedStudent.hostel || '',
         month: p.month,
         monthly_fee: p.amount,
         late_fee: p.late_fee || 0,
@@ -232,14 +243,20 @@ export function StudentProfileHistory<TStudent extends StudentProfileSummary = S
 
   const handleDownloadDepositReceipt = async (p: StudentPaymentSummary) => {
     try {
+      const depReceiptNo = p.deposit_receipt_no || `DEP-${p.receipt_no}`;
+      const snapshot = await fetchAuthoritativeReceiptSnapshot(p.deposit_receipt_no);
+      if (snapshot) {
+        await downloadSecurityDepositReceipt(snapshot);
+        return;
+      }
       const data: SecurityDepositReceiptData = {
-        receipt_no: p.deposit_receipt_no || `DEP-${p.receipt_no}`,
+        receipt_no: depReceiptNo,
         payment_date: p.payment_date,
         student_name: selectedStudent.name,
         username: selectedStudent.username || '',
         student_code: selectedStudent.student_code || selectedStudent.studentCode,
         room_no: selectedStudent.room_no || null,
-        hostel: selectedStudent.hostel || 'Q2',
+        hostel: p.hostel || selectedStudent.hostel || '',
         deposit_amount: p.security_deposit || 0,
         payment_mode: p.payment_mode,
         admin_name: p.admin_name,
@@ -254,6 +271,11 @@ export function StudentProfileHistory<TStudent extends StudentProfileSummary = S
   const handleDownloadStandaloneDepositReceipt = async () => {
     if (!selectedStudentDeposit) return;
     try {
+      const snapshot = await fetchAuthoritativeReceiptSnapshot(selectedStudentDeposit.receipt_no);
+      if (snapshot) {
+        await downloadSecurityDepositReceipt(snapshot);
+        return;
+      }
       const data: SecurityDepositReceiptData = {
         receipt_no: selectedStudentDeposit.receipt_no || `DEP-${selectedStudent.username}`,
         payment_date: selectedStudentDeposit.collected_date || new Date().toISOString(),
@@ -261,10 +283,10 @@ export function StudentProfileHistory<TStudent extends StudentProfileSummary = S
         username: selectedStudent.username || '',
         student_code: selectedStudent.student_code || selectedStudent.studentCode,
         room_no: selectedStudent.room_no || null,
-        hostel: selectedStudent.hostel || 'Q2',
+        hostel: selectedStudent.hostel || '',
         deposit_amount: selectedStudentDeposit.amount || 0,
         payment_mode: selectedStudentDeposit.payment_mode || 'offline',
-        admin_name: selectedStudentDeposit.notes,
+        admin_name: null,
         notes: selectedStudentDeposit.notes,
       };
       await downloadSecurityDepositReceipt(data);
@@ -494,7 +516,7 @@ export function StudentProfileHistory<TStudent extends StudentProfileSummary = S
               </h4>
             </div>
 
-            <div className="border border-border/70 rounded-2xl overflow-hidden bg-card">
+            <div className="border border-border/70 rounded-2xl overflow-x-auto bg-card">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-secondary/40 hover:bg-secondary/40 border-border/60">
@@ -552,7 +574,7 @@ export function StudentProfileHistory<TStudent extends StudentProfileSummary = S
               <Receipt className="w-4 h-4 text-primary" /> Payment History & Transaction Receipts
             </h4>
 
-            <div className="border border-border/70 rounded-2xl overflow-hidden bg-card">
+            <div className="border border-border/70 rounded-2xl overflow-x-auto bg-card">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-secondary/40 hover:bg-secondary/40 border-border/60">

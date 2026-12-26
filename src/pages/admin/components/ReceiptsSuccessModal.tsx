@@ -39,6 +39,7 @@ import {
   printSecurityDepositReceipt,
 } from '@/lib/receiptPdf';
 import { toast } from 'react-toastify';
+import { fetchAuthoritativeReceiptSnapshot } from '@/services/api/receipt.service';
 
 export interface ReceiptsSuccessModalProps {
   open: boolean;
@@ -74,7 +75,8 @@ export function ReceiptsSuccessModal({
     if (!feeReceipt) return;
     setDownloadingFee(true);
     try {
-      await downloadFeeReceipt(feeReceipt);
+      const snapshot = await fetchAuthoritativeReceiptSnapshot(feeReceipt.receipt_no);
+      await downloadFeeReceipt(snapshot || feeReceipt);
       toast.success('Fee receipt downloaded');
     } catch {
       toast.error('Failed to download fee receipt');
@@ -87,7 +89,8 @@ export function ReceiptsSuccessModal({
     if (!depositReceipt) return;
     setDownloadingDeposit(true);
     try {
-      await downloadSecurityDepositReceipt(depositReceipt);
+      const snapshot = await fetchAuthoritativeReceiptSnapshot(depositReceipt.receipt_no);
+      await downloadSecurityDepositReceipt(snapshot || depositReceipt);
       toast.success('Security deposit receipt downloaded');
     } catch {
       toast.error('Failed to download security deposit receipt');
@@ -100,7 +103,11 @@ export function ReceiptsSuccessModal({
     if (!feeReceipt || !depositReceipt) return;
     setDownloadingBoth(true);
     try {
-      await downloadBothReceipts(feeReceipt, depositReceipt);
+      const [feeSnap, depSnap] = await Promise.all([
+        fetchAuthoritativeReceiptSnapshot(feeReceipt.receipt_no),
+        fetchAuthoritativeReceiptSnapshot(depositReceipt.receipt_no),
+      ]);
+      await downloadBothReceipts(feeSnap || feeReceipt, depSnap || depositReceipt);
       toast.success('Both receipts downloaded successfully');
     } catch {
       toast.error('Failed to download both receipts');
@@ -112,7 +119,8 @@ export function ReceiptsSuccessModal({
   const handlePrintFee = async () => {
     if (!feeReceipt) return;
     try {
-      await printFeeReceipt(feeReceipt);
+      const snapshot = await fetchAuthoritativeReceiptSnapshot(feeReceipt.receipt_no);
+      await printFeeReceipt(snapshot || feeReceipt);
     } catch {
       toast.error('Failed to open fee receipt print view');
     }
@@ -121,7 +129,8 @@ export function ReceiptsSuccessModal({
   const handlePrintDeposit = async () => {
     if (!depositReceipt) return;
     try {
-      await printSecurityDepositReceipt(depositReceipt);
+      const snapshot = await fetchAuthoritativeReceiptSnapshot(depositReceipt.receipt_no);
+      await printSecurityDepositReceipt(snapshot || depositReceipt);
     } catch {
       toast.error('Failed to open deposit receipt print view');
     }

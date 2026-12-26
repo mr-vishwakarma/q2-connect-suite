@@ -16,6 +16,7 @@ const securityDepositSchema = new mongoose.Schema(
     adminId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     adminName: { type: String },
     notes: { type: String },
+    receiptSnapshot: { type: mongoose.Schema.Types.Mixed },
     feePaymentId: { type: mongoose.Schema.Types.ObjectId, ref: 'FeePayment' },
     idempotencyKey: { type: String, sparse: true, index: true },
   },

@@ -9,8 +9,9 @@ import {
   Phone,
   Mail,
   Info,
-  Building,
+  Building2,
   Shield,
+  MapPin,
 } from 'lucide-react';
 import { FeeReceiptSnapshot } from '@/types/receipt';
 import { cn } from '@/lib/utils';
@@ -19,8 +20,22 @@ export interface HostelFeeReceiptViewProps {
   receipt: FeeReceiptSnapshot;
 }
 
+function getOfficialHostelName(branding?: FeeReceiptSnapshot['branding']): string {
+  const org = String(branding?.organizationName || '').trim();
+  const hostel = String(branding?.hostelName || '').trim();
+  const branch = String(branding?.branchName || '').trim();
+  if (org && org.toLowerCase() !== 'hosteliq') return org;
+  if (hostel && hostel.toLowerCase() !== 'hosteliq') return hostel;
+  return branch || 'Hostel';
+}
+
 export const HostelFeeReceiptView: React.FC<HostelFeeReceiptViewProps> = ({ receipt }) => {
   const [qrCodeUrl, setQrCodeUrl] = useState<string>('');
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [receipt?.branding?.logo]);
 
   useEffect(() => {
     let isMounted = true;
@@ -56,222 +71,265 @@ export const HostelFeeReceiptView: React.FC<HostelFeeReceiptViewProps> = ({ rece
     paymentDetails,
   } = receipt;
 
+  const isDeposit = receipt.receiptType === 'SECURITY_DEPOSIT';
   const isPaid = receipt.status === 'PAID';
+  const officialName = getOfficialHostelName(branding);
+  const distinctBranch =
+    branding?.branchName &&
+    branding.branchName.trim().toLowerCase() !== officialName.trim().toLowerCase()
+      ? branding.branchName.trim()
+      : '';
+  const showLogo = Boolean(branding?.logo && !logoFailed);
+
+  const initials = officialName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() || '')
+    .join('');
 
   return (
-    <div className="receipt-wrapper font-sans text-slate-800 antialiased print:m-0 print:p-0">
-      {/* Printable Page Wrapper */}
+    <div className="receipt-wrapper w-full font-sans text-slate-800 antialiased print:m-0 print:p-0">
       <div
         id="authoritative-fee-receipt-view"
-        className="receipt-container relative mx-auto w-full max-w-[760px] overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-7 sm:p-9 shadow-sm print:max-w-none print:border-none print:p-0 print:shadow-none"
+        className="receipt-container relative mx-auto w-full max-w-[760px] overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-8 shadow-sm print:max-w-none print:rounded-none print:border-none print:p-0 print:shadow-none"
       >
-        
-        {/* Subtle Centered Logo Watermark (~4-5% opacity, NO text name) */}
-        <div
-          className="watermark-overlay pointer-events-none absolute inset-0 z-0 flex items-center justify-center select-none"
-          aria-hidden="true"
-        >
-          {/* Hostel IQ Logo Mark watermark (architectural emblem, strictly without text name) */}
-          <svg
-            className="h-80 w-80 text-purple-900 opacity-[0.045]"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-          >
-            <path d="M12 3L2 12h3v8h6v-5h2v5h6v-8h3L12 3zm0 3.8l5 4.5v6.7h-2v-5H9v5H7v-6.7l5-4.5z" />
-          </svg>
-        </div>
-
-        {/* Receipt Content Body (above watermark) */}
-        <div className="relative z-10 space-y-6">
-          
-          {/* Top Header */}
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-5 border-b border-slate-100 pb-5">
-            {/* Left: Branding & Issuer Contact */}
-            <div className="space-y-3">
-              <div className="flex items-center gap-3">
-                {branding?.logo ? (
-                  <img
-                    src={branding.logo}
-                    alt={branding.hostelName || branding.branchName}
-                    className="h-12 w-12 rounded-xl object-contain border border-slate-100 p-1"
-                  />
+        <div className="relative z-10 space-y-5 sm:space-y-6">
+          {/* Top Header: Hostel Primary Identity */}
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-5 border-b border-slate-200 pb-5">
+            {/* Left: Hostel Logo, Exact Official Registered Name, Address & Public Contact */}
+            <div className="space-y-3 min-w-0 flex-1">
+              <div className="flex items-start gap-3.5">
+                {showLogo ? (
+                  <div className="h-14 w-14 sm:h-16 sm:w-16 shrink-0 rounded-xl border border-slate-200 bg-white p-1 flex items-center justify-center overflow-hidden">
+                    <img
+                      src={branding.logo}
+                      alt={`${officialName} logo`}
+                      crossOrigin="anonymous"
+                      onError={() => setLogoFailed(true)}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
                 ) : (
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-500 text-white shadow-sm">
-                    <Building className="h-6 w-6" />
+                  <div
+                    aria-label={`${officialName} monogram`}
+                    className="flex h-14 w-14 sm:h-16 sm:w-16 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-900 text-white font-bold text-lg tracking-wide"
+                  >
+                    {initials || <Building2 className="h-7 w-7" />}
                   </div>
                 )}
-                <div>
-                  <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 leading-none">
-                    {branding?.hostelName || (branding?.organizationName && branding.organizationName !== 'Hosteliq' ? branding.organizationName : null) || branding?.branchName || 'Hostel Campus'}
+
+                <div className="min-w-0 pt-0.5">
+                  <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 leading-tight break-words">
+                    {officialName}
                   </h1>
-                  <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-indigo-500">
-                    {branding?.tagline || 'STUDENT RESIDENCE & ACCOMMODATION'}
-                  </p>
+                  {distinctBranch && (
+                    <p className="mt-0.5 text-xs font-semibold text-slate-700 break-words">
+                      {distinctBranch}
+                    </p>
+                  )}
+                  {branding?.tagline && (
+                    <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                      {branding.tagline}
+                    </p>
+                  )}
                 </div>
               </div>
 
-              {/* Branch & Contact Info */}
-              <div className="space-y-0.5 text-xs text-slate-600">
-                {branding?.branchName && branding.branchName !== (branding?.hostelName || (branding?.organizationName !== 'Hosteliq' ? branding?.organizationName : null)) && (
-                  <div className="font-bold text-slate-800 text-sm">
-                    {branding.branchName}
-                  </div>
-                )}
-                <div className="max-w-[320px] leading-relaxed text-slate-500">
-                  {branding?.address}
+              {(branding?.address || branding?.phone || branding?.email) && (
+                <div className="space-y-1 text-xs text-slate-600 pl-0.5">
+                  {branding.address && (
+                    <p className="flex items-start gap-1.5 max-w-[340px] leading-relaxed text-slate-500">
+                      <MapPin className="h-3.5 w-3.5 mt-0.5 shrink-0 text-slate-400" aria-hidden="true" />
+                      <span>{branding.address}</span>
+                    </p>
+                  )}
+                  {branding.phone && (
+                    <p className="flex items-center gap-1.5 text-slate-600">
+                      <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                      <span className="tabular-nums">{branding.phone}</span>
+                    </p>
+                  )}
+                  {branding.email && (
+                    <p className="flex items-center gap-1.5 text-slate-600 break-all">
+                      <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                      <span>{branding.email}</span>
+                    </p>
+                  )}
                 </div>
-                <div className="flex items-center gap-2 pt-1 text-slate-600">
-                  <span className="flex items-center gap-1">
-                    <Phone className="h-3.5 w-3.5 text-purple-600" />
-                    <span>{branding?.phone}</span>
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 text-slate-600">
-                  <Mail className="h-3.5 w-3.5 text-purple-600" />
-                  <span>{branding?.email}</span>
-                </div>
-              </div>
+              )}
             </div>
 
-            {/* Right: Fee Receipt Pill & Payment Status Confirmation */}
-            <div className="flex flex-col sm:items-end space-y-3 min-w-[210px]">
-              {/* Lavender Receipt Pill */}
-              <div className="w-full sm:w-auto rounded-2xl border border-purple-200/80 bg-[#f5edff] px-5 py-2.5 text-center sm:text-right">
-                <div className="text-xs font-black uppercase tracking-wider text-purple-700">
-                  FEE RECEIPT
+            {/* Right: Document Title, Receipt # & Status */}
+            <div className="flex flex-col sm:items-end space-y-2.5 sm:min-w-[220px] shrink-0">
+              <div
+                className={cn(
+                  'w-full sm:w-auto rounded-xl border px-4 py-2.5 text-center sm:text-right',
+                  isDeposit
+                    ? 'border-emerald-200 bg-emerald-50'
+                    : 'border-slate-200 bg-slate-50'
+                )}
+              >
+                <div
+                  className={cn(
+                    'text-[11px] font-extrabold uppercase tracking-[0.14em]',
+                    isDeposit ? 'text-emerald-800' : 'text-slate-800'
+                  )}
+                >
+                  {isDeposit ? 'SECURITY DEPOSIT RECEIPT' : 'FEE PAYMENT RECEIPT'}
                 </div>
-                <div className="mt-0.5 font-mono text-xs font-bold text-slate-700">
+                <div className="mt-0.5 font-mono text-xs font-bold text-slate-700 break-all">
                   # {receipt.receiptNo}
                 </div>
               </div>
 
-              {/* Green Payment Confirmation Card */}
-              <div className="w-full rounded-xl border border-emerald-200 bg-[#ecfdf5] px-4 py-2.5 shadow-sm">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs">
-                    <Check className="h-4 w-4 stroke-[3]" />
+              <div
+                className={cn(
+                  'w-full rounded-xl border px-3.5 py-2 flex items-center gap-2',
+                  isPaid
+                    ? 'border-emerald-200 bg-emerald-50/80'
+                    : 'border-amber-200 bg-amber-50/80'
+                )}
+              >
+                <div
+                  className={cn(
+                    'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white',
+                    isPaid ? 'bg-emerald-600' : 'bg-amber-600'
+                  )}
+                >
+                  <Check className="h-3.5 w-3.5 stroke-[3]" />
+                </div>
+                <div className="min-w-0">
+                  <div
+                    className={cn(
+                      'text-xs font-extrabold tracking-wide',
+                      isPaid ? 'text-emerald-900' : 'text-amber-900'
+                    )}
+                  >
+                    {isPaid ? 'PAID' : 'PARTIALLY PAID'}
                   </div>
-                  <div>
-                    <div className="text-sm font-black tracking-wide text-emerald-800">
-                      {isPaid ? 'PAID' : 'PARTIALLY PAID'}
-                    </div>
-                    <div className="text-[10.5px] font-medium text-emerald-700 leading-tight">
-                      {receipt.confirmationMessage}
-                    </div>
+                  <div
+                    className={cn(
+                      'text-[10px] font-medium leading-tight',
+                      isPaid ? 'text-emerald-700' : 'text-amber-700'
+                    )}
+                  >
+                    {receipt.confirmationMessage}
                   </div>
                 </div>
               </div>
 
-              {/* Meta key-values table */}
-              <div className="w-full text-right text-xs space-y-1 pt-1">
-                <div className="grid grid-cols-[85px_1fr] text-[11.5px] gap-2 justify-end">
-                  <span className="text-slate-400 font-medium text-left">Receipt Date</span>
-                  <span className="font-semibold text-slate-700 text-right">: {receipt.receiptDate}</span>
+              <div className="w-full text-xs space-y-1 pt-0.5">
+                <div className="grid grid-cols-[90px_1fr] text-[11px] gap-2">
+                  <span className="text-slate-500">Issue Date</span>
+                  <span className="font-semibold text-slate-800 text-right">: {receipt.receiptDate}</span>
                 </div>
-                <div className="grid grid-cols-[85px_1fr] text-[11.5px] gap-2 justify-end">
-                  <span className="text-slate-400 font-medium text-left">Payment Date</span>
-                  <span className="font-semibold text-slate-700 text-right">: {receipt.paymentDate}</span>
+                <div className="grid grid-cols-[90px_1fr] text-[11px] gap-2">
+                  <span className="text-slate-500">Payment Date</span>
+                  <span className="font-semibold text-slate-800 text-right">: {receipt.paymentDate}</span>
                 </div>
-                <div className="grid grid-cols-[85px_1fr] text-[11.5px] gap-2 justify-end">
-                  <span className="text-slate-400 font-medium text-left">Invoice No.</span>
-                  <span className="font-mono font-semibold text-slate-700 text-right">: {receipt.invoiceNo}</span>
-                </div>
-                <div className="grid grid-cols-[85px_1fr] text-[11.5px] gap-2 justify-end">
-                  <span className="text-slate-400 font-medium text-left">Receipt No.</span>
-                  <span className="font-mono font-semibold text-slate-700 text-right">: {receipt.receiptNo}</span>
+                <div className="grid grid-cols-[90px_1fr] text-[11px] gap-2">
+                  <span className="text-slate-500">{isDeposit ? 'Reference' : 'Invoice No.'}</span>
+                  <span className="font-mono font-semibold text-slate-800 text-right break-all">
+                    : {receipt.invoiceNo}
+                  </span>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Side-by-Side Cards: Student Details & Billing Period */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            
-            {/* Left Card: Student Details */}
-            <div className="rounded-xl border border-purple-100 bg-[#fcfaff] p-4 text-xs space-y-2.5">
-              <div className="flex items-center gap-1.5 font-bold text-purple-800 pb-1 border-b border-purple-100/60">
-                <User className="h-4 w-4 text-purple-600" />
-                <span className="text-xs uppercase tracking-wide">Student Details</span>
+          {/* Student & Billing Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs space-y-2">
+              <div className="flex items-center gap-1.5 font-bold text-slate-800 pb-1.5 border-b border-slate-200/70">
+                <User className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <span className="text-[11px] uppercase tracking-wider">Student Details</span>
               </div>
-              <div className="space-y-1.5 pt-0.5">
-                <div className="grid grid-cols-[105px_1fr]">
-                  <span className="text-slate-500 font-medium">Name</span>
-                  <span className="font-bold text-slate-800">: {student?.name}</span>
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-[100px_1fr] gap-1">
+                  <span className="text-slate-500">Name</span>
+                  <span className="font-bold text-slate-900 break-words">: {student?.name}</span>
                 </div>
-                <div className="grid grid-cols-[105px_1fr]">
-                  <span className="text-slate-500 font-medium">Student ID</span>
-                  <span className="font-mono font-semibold text-slate-700">: {student?.studentId}</span>
+                <div className="grid grid-cols-[100px_1fr] gap-1">
+                  <span className="text-slate-500">Student ID</span>
+                  <span className="font-mono font-semibold text-slate-800 break-all">
+                    : {student?.studentId}
+                  </span>
                 </div>
-                <div className="grid grid-cols-[105px_1fr]">
-                  <span className="text-slate-500 font-medium">Course</span>
-                  <span className="font-semibold text-slate-700">: {student?.course || 'General Residency'}</span>
-                </div>
-                <div className="grid grid-cols-[105px_1fr]">
-                  <span className="text-slate-500 font-medium">Year / Semester</span>
-                  <span className="font-semibold text-slate-700">: {student?.yearSemester || 'Academic Resident'}</span>
-                </div>
-                <div className="grid grid-cols-[105px_1fr]">
-                  <span className="text-slate-500 font-medium">Room No.</span>
-                  <span className="font-bold text-slate-900">: {student?.roomNo}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Card: Billing Period */}
-            <div className="rounded-xl border border-purple-100 bg-[#fcfaff] p-4 text-xs space-y-2.5">
-              <div className="flex items-center gap-1.5 font-bold text-purple-800 pb-1 border-b border-purple-100/60">
-                <Calendar className="h-4 w-4 text-purple-600" />
-                <span className="text-xs uppercase tracking-wide">Billing Period</span>
-              </div>
-              <div className="space-y-1.5 pt-0.5">
-                <div className="grid grid-cols-[105px_1fr]">
-                  <span className="text-slate-500 font-medium">Month</span>
-                  <span className="font-bold text-slate-800">: {billing?.month}</span>
-                </div>
-                <div className="grid grid-cols-[105px_1fr]">
-                  <span className="text-slate-500 font-medium">Due Date</span>
-                  <span className="font-semibold text-slate-700">: {billing?.dueDate}</span>
-                </div>
-                <div className="grid grid-cols-[105px_1fr]">
-                  <span className="text-slate-500 font-medium">Payment Date</span>
-                  <span className="font-semibold text-slate-700">: {billing?.paymentDate}</span>
-                </div>
-                <div className="grid grid-cols-[105px_1fr]">
-                  <span className="text-slate-500 font-medium">No. of Days</span>
-                  <span className="font-semibold text-slate-700">: {billing?.numberOfDays || 'Full Month'}</span>
+                {student?.course && (
+                  <div className="grid grid-cols-[100px_1fr] gap-1">
+                    <span className="text-slate-500">Course</span>
+                    <span className="font-medium text-slate-800 break-words">: {student.course}</span>
+                  </div>
+                )}
+                {student?.yearSemester && (
+                  <div className="grid grid-cols-[100px_1fr] gap-1">
+                    <span className="text-slate-500">Year / Sem</span>
+                    <span className="font-medium text-slate-800">: {student.yearSemester}</span>
+                  </div>
+                )}
+                <div className="grid grid-cols-[100px_1fr] gap-1">
+                  <span className="text-slate-500">Room No.</span>
+                  <span className="font-bold text-slate-900">: {student?.roomNo || 'N/A'}</span>
                 </div>
               </div>
             </div>
 
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs space-y-2">
+              <div className="flex items-center gap-1.5 font-bold text-slate-800 pb-1.5 border-b border-slate-200/70">
+                <Calendar className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <span className="text-[11px] uppercase tracking-wider">
+                  {isDeposit ? 'Deposit Period' : 'Billing Period'}
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-[100px_1fr] gap-1">
+                  <span className="text-slate-500">{isDeposit ? 'Category' : 'Month'}</span>
+                  <span className="font-bold text-slate-900">: {billing?.month}</span>
+                </div>
+                <div className="grid grid-cols-[100px_1fr] gap-1">
+                  <span className="text-slate-500">Due Date</span>
+                  <span className="font-medium text-slate-800">: {billing?.dueDate}</span>
+                </div>
+                <div className="grid grid-cols-[100px_1fr] gap-1">
+                  <span className="text-slate-500">Paid On</span>
+                  <span className="font-medium text-slate-800">: {billing?.paymentDate}</span>
+                </div>
+                <div className="grid grid-cols-[100px_1fr] gap-1">
+                  <span className="text-slate-500">Period</span>
+                  <span className="font-medium text-slate-800">: {billing?.billingPeriod}</span>
+                </div>
+              </div>
+            </div>
           </div>
 
-          {/* Fee Breakdown Section */}
+          {/* Financial Breakdown */}
           <div className="space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-purple-800">
-              <FileText className="h-4 w-4 text-purple-600" />
-              <span className="uppercase tracking-wide">Fee Breakdown</span>
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-800 uppercase tracking-wider">
+              <FileText className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <span>{isDeposit ? 'Deposit Breakdown' : 'Fee Breakdown'}</span>
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-purple-100/90 shadow-2xs">
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="border-b border-purple-200/80 bg-[#f6effe] text-[11px] font-bold text-slate-700">
-                    <th className="py-2.5 px-4 w-12 text-center">#</th>
-                    <th className="py-2.5 px-4">Particulars</th>
-                    <th className="py-2.5 px-4 text-right">Amount (₹)</th>
+                  <tr className="border-b border-slate-200 bg-slate-100/80 text-[11px] font-bold text-slate-700">
+                    <th className="py-2.5 px-3 sm:px-4 w-10 text-center">#</th>
+                    <th className="py-2.5 px-3 sm:px-4">Particulars</th>
+                    <th className="py-2.5 px-3 sm:px-4 text-right whitespace-nowrap">Amount (₹)</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-purple-100/60 bg-white">
+                <tbody className="divide-y divide-slate-100 bg-white">
                   {lineItems.map((item, idx) => (
-                    <tr key={idx} className="hover:bg-purple-50/20 transition-colors">
-                      <td className="py-2.5 px-4 text-center font-medium text-slate-400">
+                    <tr key={idx}>
+                      <td className="py-2.5 px-3 sm:px-4 text-center text-slate-400">
                         {item.index || idx + 1}
                       </td>
-                      <td className="py-2.5 px-4 font-medium text-slate-800">
+                      <td className="py-2.5 px-3 sm:px-4 font-medium text-slate-800">
                         {item.particulars}
                       </td>
-                      <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-800">
-                        {item.isDeduction ? '-' : ''}
+                      <td className="py-2.5 px-3 sm:px-4 text-right font-mono font-semibold text-slate-800 whitespace-nowrap tabular-nums">
+                        {item.isDeduction ? '- ' : ''}
                         {Number(item.amount).toLocaleString('en-IN', {
                           minimumFractionDigits: 2,
                           maximumFractionDigits: 2,
@@ -281,12 +339,16 @@ export const HostelFeeReceiptView: React.FC<HostelFeeReceiptViewProps> = ({ rece
                   ))}
                 </tbody>
                 <tfoot>
-                  <tr className="border-t-2 border-purple-200 bg-[#f5edff]">
-                    <td colSpan={2} className="py-3 px-4 text-left font-black text-xs text-purple-900 uppercase tracking-wide">
-                      Total Amount Paid
+                  <tr className={cn('border-t-2', isDeposit ? 'border-emerald-200 bg-emerald-50' : 'border-slate-300 bg-slate-100')}>
+                    <td
+                      colSpan={2}
+                      className="py-3 px-3 sm:px-4 text-left font-extrabold text-xs text-slate-900 uppercase tracking-wide"
+                    >
+                      {isDeposit ? 'Total Deposit Received' : 'Total Amount Paid'}
                     </td>
-                    <td className="py-3 px-4 text-right font-black text-sm sm:text-base font-mono text-purple-900">
-                      ₹ {Number(financials?.amountPaid || 0).toLocaleString('en-IN', {
+                    <td className="py-3 px-3 sm:px-4 text-right font-extrabold text-sm sm:text-base font-mono text-slate-900 whitespace-nowrap tabular-nums">
+                      ₹{' '}
+                      {Number(financials?.amountPaid || 0).toLocaleString('en-IN', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}
@@ -296,158 +358,154 @@ export const HostelFeeReceiptView: React.FC<HostelFeeReceiptViewProps> = ({ rece
               </table>
             </div>
 
-            {/* If there is an outstanding remaining balance */}
             {financials && financials.remainingBalance > 0 && (
-              <div className="flex justify-between items-center rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900">
-                <span>Remaining Unpaid Balance:</span>
-                <span className="font-mono font-bold">
+              <div className="flex justify-between items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900">
+                <span>Remaining Balance Due</span>
+                <span className="font-mono font-bold whitespace-nowrap tabular-nums">
                   ₹ {Number(financials.remainingBalance).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </span>
               </div>
             )}
           </div>
 
-          {/* Payment Details & Verification QR Code */}
-          <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px] gap-4 items-stretch">
-            
-            {/* Left: Payment Details Card */}
-            <div className="rounded-xl border border-emerald-200/90 bg-[#f4fcf6] p-4 text-xs space-y-2">
-              <div className="flex items-center gap-1.5 font-bold text-emerald-800 pb-1 border-b border-emerald-100">
-                <CreditCard className="h-4 w-4 text-emerald-600" />
-                <span className="text-xs uppercase tracking-wide">Payment Details</span>
+          {/* Payment Details & QR Verification */}
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px] gap-3.5 items-stretch">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs space-y-2">
+              <div className="flex items-center gap-1.5 font-bold text-slate-800 pb-1.5 border-b border-slate-200/70">
+                <CreditCard className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <span className="text-[11px] uppercase tracking-wider">Payment Details</span>
               </div>
-
-              <div className="space-y-1.5 pt-0.5">
-                <div className="grid grid-cols-[135px_1fr]">
-                  <span className="text-slate-500 font-medium">Payment Method</span>
-                  <span className="font-bold text-slate-800">: {paymentDetails?.method}</span>
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-[125px_1fr] gap-1">
+                  <span className="text-slate-500">Method</span>
+                  <span className="font-bold text-slate-900">: {paymentDetails?.method}</span>
                 </div>
-                <div className="grid grid-cols-[135px_1fr]">
-                  <span className="text-slate-500 font-medium">Transaction ID / UTR</span>
-                  <span className="font-mono font-semibold text-slate-800">: {paymentDetails?.transactionId}</span>
+                <div className="grid grid-cols-[125px_1fr] gap-1">
+                  <span className="text-slate-500">Transaction / Ref</span>
+                  <span className="font-mono font-semibold text-slate-800 break-all">
+                    : {paymentDetails?.transactionId}
+                  </span>
                 </div>
-                <div className="grid grid-cols-[135px_1fr]">
-                  <span className="text-slate-500 font-medium">Paid Amount</span>
-                  <span className="font-mono font-bold text-slate-900">
+                <div className="grid grid-cols-[125px_1fr] gap-1">
+                  <span className="text-slate-500">Paid Amount</span>
+                  <span className="font-mono font-bold text-slate-900 tabular-nums">
                     : ₹ {Number(paymentDetails?.paidAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                   </span>
                 </div>
-                <div className="grid grid-cols-[135px_1fr]">
-                  <span className="text-slate-500 font-medium">Payment Status</span>
-                  <span className="font-bold text-emerald-600">: {paymentDetails?.paymentStatus}</span>
+                <div className="grid grid-cols-[125px_1fr] gap-1">
+                  <span className="text-slate-500">Status</span>
+                  <span className={cn('font-bold', isPaid ? 'text-emerald-700' : 'text-amber-700')}>
+                    : {paymentDetails?.paymentStatus}
+                  </span>
                 </div>
-                <div className="grid grid-cols-[135px_1fr]">
-                  <span className="text-slate-500 font-medium">Bank / UPI App</span>
-                  <span className="font-semibold text-slate-700">: {paymentDetails?.bankOrApp}</span>
-                </div>
+                {paymentDetails?.receivedBy && (
+                  <div className="grid grid-cols-[125px_1fr] gap-1">
+                    <span className="text-slate-500">Authorized By</span>
+                    <span className="font-medium text-slate-800">: {paymentDetails.receivedBy}</span>
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Right: Verification QR Code */}
-            <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-3 text-center shadow-2xs">
+            <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-3 text-center">
               {qrCodeUrl ? (
                 <img
                   src={qrCodeUrl}
-                  alt="Scan to verify"
-                  className="h-24 w-24 object-contain rounded"
+                  alt="Scan to verify receipt"
+                  className="h-24 w-24 object-contain"
                 />
               ) : (
                 <div className="h-24 w-24 bg-slate-100 rounded animate-pulse" />
               )}
-              <div className="mt-1 text-[9.5px] font-semibold text-slate-500 leading-tight">
-                Scan to verify this receipt
+              <div className="mt-1.5 text-[9.5px] font-medium text-slate-500 leading-tight">
+                Scan to verify authenticity
               </div>
             </div>
-
           </div>
 
-          {/* Security Deposit Summary Card (Preserving Accounting Separation) */}
-          {receipt.securityDepositSummary && (
-            <div className="rounded-xl border border-teal-200/90 bg-[#f0fdfa] p-4 text-xs space-y-2">
-              <div className="flex items-center justify-between pb-1 border-b border-teal-100">
+          {/* Separate Security Deposit Summary (only on monthly fee receipts) */}
+          {!isDeposit && receipt.securityDepositSummary && (
+            <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-4 text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-teal-100">
                 <div className="flex items-center gap-1.5 font-bold text-teal-900">
-                  <Shield className="h-4 w-4 text-teal-600" />
-                  <span className="uppercase tracking-wide text-[11px]">Security Deposit Summary (Separate Refundable Liability)</span>
+                  <Shield className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                  <span className="uppercase tracking-wide text-[10.5px]">
+                    Security Deposit (Separate Refundable Liability)
+                  </span>
                 </div>
-                <span className={cn(
-                  "px-2 py-0.5 rounded text-[10px] font-bold uppercase",
-                  receipt.securityDepositSummary.status === 'collected' ? "bg-emerald-100 text-emerald-800" :
-                  receipt.securityDepositSummary.status === 'partially_paid' ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"
-                )}>
-                  {receipt.securityDepositSummary.status === 'collected' ? 'FULLY PAID / SETTLED' :
-                   receipt.securityDepositSummary.status === 'partially_paid' ? 'PARTIALLY PAID' : 'PENDING'}
+                <span
+                  className={cn(
+                    'px-2 py-0.5 rounded text-[10px] font-bold uppercase',
+                    receipt.securityDepositSummary.status === 'collected'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : receipt.securityDepositSummary.status === 'partially_paid'
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-slate-100 text-slate-700'
+                  )}
+                >
+                  {receipt.securityDepositSummary.status === 'collected'
+                    ? 'Settled'
+                    : receipt.securityDepositSummary.status === 'partially_paid'
+                      ? 'Partial'
+                      : 'Pending'}
                 </span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
                 <div>
-                  <span className="text-slate-500 block">Deposit Amount Paid</span>
-                  <span className="font-bold text-slate-800 font-mono">
+                  <span className="text-slate-500 block">Deposit Paid</span>
+                  <span className="font-bold text-slate-900 font-mono tabular-nums">
                     ₹ {Number(receipt.securityDepositSummary.depositAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                   </span>
                 </div>
-                {receipt.securityDepositSummary.balanceDue !== undefined && receipt.securityDepositSummary.balanceDue > 0 && (
-                  <div>
-                    <span className="text-slate-500 block">Remaining Deposit Due</span>
-                    <span className="font-bold text-amber-700 font-mono">
-                      ₹ {Number(receipt.securityDepositSummary.balanceDue).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                )}
-                {receipt.securityDepositSummary.paymentDate && (
-                  <div>
-                    <span className="text-slate-500 block">Payment Date</span>
-                    <span className="font-semibold text-slate-700">{receipt.securityDepositSummary.paymentDate}</span>
-                  </div>
-                )}
+                {receipt.securityDepositSummary.balanceDue !== undefined &&
+                  receipt.securityDepositSummary.balanceDue > 0 && (
+                    <div>
+                      <span className="text-slate-500 block">Remaining Due</span>
+                      <span className="font-bold text-amber-700 font-mono tabular-nums">
+                        ₹ {Number(receipt.securityDepositSummary.balanceDue).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  )}
                 {receipt.securityDepositSummary.depositReceiptNo && (
                   <div>
                     <span className="text-slate-500 block">Deposit Receipt Ref</span>
-                    <span className="font-mono font-bold text-teal-700">#{receipt.securityDepositSummary.depositReceiptNo}</span>
+                    <span className="font-mono font-semibold text-teal-800 break-all">
+                      #{receipt.securityDepositSummary.depositReceiptNo}
+                    </span>
                   </div>
                 )}
               </div>
-              <p className="text-[10px] text-slate-500 italic pt-0.5">
-                * Note: The security deposit is held as a refundable liability and is accounted separately from monthly rent collections.
-              </p>
             </div>
           )}
 
-          {/* Notes Section */}
-          <div className="rounded-xl border border-purple-100/90 bg-[#fbfaff] p-3 text-xs text-slate-600 space-y-1">
-            <div className="flex items-center gap-1.5 font-bold text-purple-900">
-              <Info className="h-3.5 w-3.5 text-purple-600" />
-              <span>Notes</span>
+          {/* Notes */}
+          {receipt.notes && receipt.notes.length > 0 && (
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 text-xs text-slate-600 space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold text-slate-700">
+                <Info className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                <span>Notes</span>
+              </div>
+              <ul className="list-disc list-inside space-y-0.5 text-[11px] text-slate-500 pl-1">
+                {receipt.notes.map((n, i) => (
+                  <li key={i}>{n}</li>
+                ))}
+              </ul>
             </div>
-            <ul className="list-disc list-inside space-y-0.5 text-[11px] text-slate-600 pl-1">
-              {receipt.notes?.map((n, i) => (
-                <li key={i}>{n}</li>
-              ))}
-            </ul>
-          </div>
+          )}
 
-          {/* Footer Section */}
-          <div className="flex flex-col sm:flex-row items-center justify-between border-t border-slate-100 pt-4 gap-2 text-xs">
-            {/* Left: Thank you message */}
+          {/* Footer: Hostel Issuer + Subtle Secondary "Powered by Hosteliq" */}
+          <div className="flex flex-col sm:flex-row items-center justify-between border-t border-slate-200 pt-4 gap-2 text-xs">
             <div className="text-center sm:text-left">
-              <div className="font-serif italic font-bold text-purple-700 text-sm">
-                Thank you!
-              </div>
-              <div className="text-[11px] text-slate-500">
-                For being a part of our hostel community.
-              </div>
+              <p className="font-semibold text-slate-800">{officialName}</p>
+              <p className="text-[11px] text-slate-500">Official Computer-Generated Receipt</p>
             </div>
 
-            {/* Right: Issuing Branch & Hosteliq Attribution */}
-            <div className="text-center sm:text-right space-y-0.5">
-              <div className="font-bold text-slate-800 text-xs">
-                {branding?.branchName}
-              </div>
-              <div className="text-[10px] text-slate-500">
-                Managed with <span className="text-purple-600">💜</span> by Hosteliq
-              </div>
+            <div className="text-center sm:text-right">
+              <p className="text-[10.5px] font-medium text-slate-400 tracking-wide">
+                Powered by <span className="font-semibold text-slate-500">Hosteliq</span>
+              </p>
             </div>
           </div>
-
         </div>
       </div>
     </div>

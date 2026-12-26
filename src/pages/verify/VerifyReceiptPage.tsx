@@ -3,14 +3,17 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { ShieldCheck, AlertCircle, Loader2, CheckCircle2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Card, CardContent } from '@/components/ui/card';
+import { HostelBrandLogo } from '@/components/common/HostelBrandLogo';
 
 interface VerificationData {
   valid: boolean;
+  receiptType?: 'FEE' | 'SECURITY_DEPOSIT' | string;
   receiptNo: string;
   invoiceNo?: string;
   status: string;
   hostelBranch: string;
   organizationName: string;
+  logo?: string;
   maskedStudentName: string;
   billingMonth: string;
   paidAmount: number;
@@ -130,9 +133,21 @@ export default function VerifyReceiptPage() {
                     <span className="font-bold text-emerald-600 uppercase">{data.status}</span>
                   </div>
 
-                  <div className="pt-2 flex justify-between items-center">
-                    <span className="text-muted-foreground">Hostel Branch</span>
-                    <span className="font-semibold text-foreground text-right">{data.hostelBranch}</span>
+                  <div className="pt-2 flex justify-between items-center gap-3">
+                    <span className="text-muted-foreground shrink-0">Issued By</span>
+                    <div className="flex items-center gap-2 min-w-0 justify-end">
+                      {data.logo && (
+                        <HostelBrandLogo
+                          logo={data.logo}
+                          name={data.organizationName || data.hostelBranch}
+                          size="sm"
+                          className="h-6 w-6 rounded-md bg-white border border-border/60 shrink-0"
+                        />
+                      )}
+                      <span className="font-semibold text-foreground text-right truncate">
+                        {data.organizationName || data.hostelBranch}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="pt-2 flex justify-between">
@@ -181,7 +196,7 @@ export default function VerifyReceiptPage() {
         </Card>
 
         <p className="text-center text-[11px] text-muted-foreground mt-6">
-          © {new Date().getFullYear()} Hosteliq. All rights reserved.
+          Powered by <span className="font-semibold text-foreground/80">Hosteliq</span>
         </p>
       </div>
     </div>

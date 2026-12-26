@@ -66,6 +66,7 @@ export interface SecurityDepositSummary {
 }
 
 export interface FeeReceiptSnapshot {
+  receiptType?: 'FEE' | 'SECURITY_DEPOSIT' | string;
   receiptNo: string;
   invoiceNo: string;
   issuedAt: string;

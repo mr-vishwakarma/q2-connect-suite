@@ -1,4 +1,3 @@
-const mongoose = require('mongoose');
 const FeePayment = require('../models/FeePayment');
 const Fee = require('../models/Fee');
 const Student = require('../models/Student');
@@ -16,107 +15,132 @@ function formatMonthDisplay(monthStr) {
   if (!monthStr) return 'Current Month';
   if (/^\d{4}-\d{2}$/.test(monthStr)) {
     const [year, month] = monthStr.split('-');
-    const date = new Date(parseInt(year), parseInt(month) - 1, 1);
+    const date = new Date(parseInt(year, 10), parseInt(month, 10) - 1, 1);
     return date.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
   }
   return monthStr;
 }
 
+function formatAddressFromEntity(entity) {
+  if (!entity?.address) return '';
+  const statePart = entity.state
+    ? `${entity.state}${entity.pincode ? ` - ${entity.pincode}` : ''}`
+    : entity.pincode;
+  return [entity.address, entity.city, statePart].filter(Boolean).join(', ');
+}
+
+function isBranchCodeLike(val) {
+  const s = String(val || '').trim();
+  if (!s) return true;
+  // Short uppercase codes like 'MAIN', 'Q2', 'Q2.0', 'B1' are internal branch codes, not display names
+  return /^[A-Z0-9._-]{1,6}$/.test(s);
+}
+
 /**
- * Resolves dynamic branding according to the hierarchy:
- * 1. Branch (Hostel)
- * 2. Parent Organization
- * 3. Neutral Hosteliq Fallback
+ * Resolves authoritative tenant-specific receipt branding:
+ * Primary identity ALWAYS comes from the official registered hostel name
+ * stored on Organization during Super Admin onboarding (`Organization.name`).
+ * Logo prefers `Organization.logo` (latest approved Hostel Admin upload),
+ * falling back to `Hostel.logo`. Zero fake Hosteliq contact placeholders.
  */
 function resolveBranding(hostel, organization, fallbackHostelName) {
-  const particularHostelName = hostel?.name || fallbackHostelName || (organization?.name && organization.name !== 'Hosteliq' ? organization.name : null) || 'Hostel Campus';
-  const orgName = particularHostelName;
-  const branchName = particularHostelName;
-  const tagline = hostel?.tagline || organization?.tagline || 'STUDENT RESIDENCE & ACCOMMODATION';
+  const rawOrgName = String(organization?.name || '').trim();
+  const rawHostelName = String(hostel?.name || '').trim();
+  const rawFallback = String(fallbackHostelName || '').trim();
 
-  // Logo resolution
-  const logo = hostel?.logo || organization?.logo || '';
+  const officialName =
+    (rawOrgName && rawOrgName.toLowerCase() !== 'hosteliq' ? rawOrgName : '') ||
+    (rawHostelName && !isBranchCodeLike(rawHostelName) ? rawHostelName : '') ||
+    (rawFallback && !isBranchCodeLike(rawFallback) ? rawFallback : '') ||
+    rawHostelName ||
+    rawFallback ||
+    'Hostel';
 
-  // Address resolution
-  let address = '';
-  if (hostel?.address) {
-    const parts = [
-      hostel.address,
-      hostel.city,
-      hostel.state ? `${hostel.state}${hostel.pincode ? ' - ' + hostel.pincode : ''}` : hostel.pincode,
-    ].filter(Boolean);
-    address = parts.join(', ');
-  } else if (organization?.address) {
-    const parts = [
-      organization.address,
-      organization.city,
-      organization.state ? `${organization.state}${organization.pincode ? ' - ' + organization.pincode : ''}` : organization.pincode,
-    ].filter(Boolean);
-    address = parts.join(', ');
-  } else {
-    address = 'Hostel Office Campus';
-  }
+  // Only show a distinct branch subtitle when Hostel.name is a real name different from Organization.name
+  const branchSubtitle =
+    rawHostelName &&
+    !isBranchCodeLike(rawHostelName) &&
+    rawHostelName.toLowerCase() !== officialName.toLowerCase()
+      ? rawHostelName
+      : '';
 
-  // Contact resolution
-  const phone = hostel?.contactPhone || organization?.phone || '+91 98765 43210';
-  const email = hostel?.contactEmail || organization?.contactEmail || 'office@hosteliq.in';
+  const tagline = String(organization?.tagline || hostel?.tagline || '').trim();
+  const logo = String(organization?.logo || hostel?.logo || '').trim();
+  const address = formatAddressFromEntity(hostel) || formatAddressFromEntity(organization) || '';
+  const phone = String(
+    organization?.publicPhone || hostel?.contactPhone || organization?.phone || ''
+  ).trim();
+  const email = String(
+    organization?.publicEmail || hostel?.contactEmail || organization?.contactEmail || ''
+  ).trim();
 
   return {
-    organizationName: orgName,
-    hostelName: particularHostelName,
-    branchName,
+    organizationName: officialName,
+    hostelName: officialName,
+    branchName: branchSubtitle || officialName,
     tagline,
     logo,
     address,
     phone,
     email,
-    isBranchBranded: Boolean(hostel?.logo || hostel?.name),
+    isBranchBranded: Boolean(logo || rawOrgName),
   };
 }
 
 /**
- * Builds an immutable receipt snapshot
+ * Builds an immutable fee receipt snapshot.
  */
 function buildReceiptSnapshot({ payment, fee, student, hostel, organization, baseUrl, depositDoc = null }) {
   const effPay = payment || fee || {};
   const branding = resolveBranding(hostel, organization, effPay.hostel || student?.hostel);
   const clientUrl = baseUrl || process.env.CLIENT_URL || CANONICAL_FRONTEND_URL;
 
-  const paymentDate = effPay.paymentDate || effPay.paidDate ? new Date(effPay.paymentDate || effPay.paidDate) : new Date();
+  const paymentDate =
+    effPay.paymentDate || effPay.paidDate
+      ? new Date(effPay.paymentDate || effPay.paidDate)
+      : new Date();
   const receiptNo = effPay.receiptNo || fee?.receiptNo || `RCPT-${Date.now()}`;
-  const invoiceNo = fee?.receiptNo ? `INV-${fee.receiptNo.replace(/^RCPT-|^HLQ-/, '')}` : `INV-${receiptNo}`;
+  const invoiceNo = fee?.receiptNo
+    ? `INV-${fee.receiptNo.replace(/^RCPT-|^HLQ-/, '')}`
+    : `INV-${receiptNo}`;
 
-  // Student info
   const studentInfo = {
-    id: student?._id?.toString() || payment.studentId?.toString(),
+    id: student?._id?.toString() || payment?.studentId?.toString(),
     name: student?.name || 'Student Resident',
-    studentId: student?.studentCode || student?.username || 'STU-001',
+    studentId: student?.studentCode || student?.username || '—',
     username: student?.username || 'resident',
-    course: student?.course || 'General Residency',
-    yearSemester: student?.yearSemester || 'Academic Resident',
+    course: student?.course || '',
+    yearSemester: student?.yearSemester || '',
     roomNo: student?.roomNo || 'N/A',
-    floor: student?.floor || 'N/A',
+    floor: student?.floor || undefined,
   };
 
-  // Billing period calculation
-  const formattedMonth = formatMonthDisplay(payment.month || fee?.month);
+  const formattedMonth = formatMonthDisplay(payment?.month || fee?.month);
   const dueDate = fee?.dueDate ? new Date(fee.dueDate) : new Date(paymentDate);
-  const billingPeriod = fee?.periodStart && fee?.periodEnd
-    ? `${new Date(fee.periodStart).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} - ${new Date(fee.periodEnd).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`
-    : formattedMonth;
+  const billingPeriod =
+    fee?.periodStart && fee?.periodEnd
+      ? `${new Date(fee.periodStart).toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })} - ${new Date(fee.periodEnd).toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })}`
+      : formattedMonth;
 
-  // Calculate itemized breakdown
   const lineItems = [];
   let itemIndex = 1;
 
-  const totalFeeBase = (fee?.amount || payment.amount || 0);
-  const lateFee = payment.lateFee || fee?.lateFee || 0;
-  const discount = payment.discount || fee?.discount || 0;
-  const combinedSecDeposit = Number(payment.securityDeposit) || 0;
+  const totalFeeBase = Number(fee?.amount ?? payment?.amount ?? 0);
+  const lateFee = Number(payment?.lateFee ?? fee?.lateFee ?? 0);
+  const discount = Number(payment?.discount ?? fee?.discount ?? 0);
+  const combinedSecDeposit = Number(payment?.securityDeposit) || 0;
 
   lineItems.push({
     index: itemIndex++,
-    particulars: 'Hostel Rent',
+    particulars: 'Monthly Hostel Fee',
     amount: totalFeeBase,
     isDeduction: false,
   });
@@ -139,7 +163,6 @@ function buildReceiptSnapshot({ payment, fee, student, hostel, organization, bas
     });
   }
 
-  // Case A: If collected in the same transaction, show security deposit as separate line item
   if (combinedSecDeposit > 0) {
     lineItems.push({
       index: itemIndex++,
@@ -150,8 +173,8 @@ function buildReceiptSnapshot({ payment, fee, student, hostel, organization, bas
   }
 
   const invoiceTotal = Math.max(0, totalFeeBase + lateFee - discount + combinedSecDeposit);
-  const amountPaid = Number(payment.amount) + combinedSecDeposit || invoiceTotal;
-  const totalPaidForFee = (fee?.paidAmount || Number(payment.amount) || 0) + combinedSecDeposit;
+  const amountPaid = Number(payment?.amount || 0) + combinedSecDeposit;
+  const totalPaidForFee = Number(fee?.paidAmount ?? payment?.amount ?? 0) + combinedSecDeposit;
   const remainingBalance = Math.max(0, invoiceTotal - totalPaidForFee);
 
   const isFullSettlement = remainingBalance <= 0;
@@ -162,41 +185,60 @@ function buildReceiptSnapshot({ payment, fee, student, hostel, organization, bas
 
   const paymentDetails = {
     method: (effPay.paymentMode || 'cash').toUpperCase(),
-    transactionId: effPay.transactionId || effPay._id?.toString().slice(-12).toUpperCase() || `TXN-${receiptNo}`,
+    transactionId:
+      effPay.transactionId || effPay._id?.toString().slice(-12).toUpperCase() || `TXN-${receiptNo}`,
     paidAmount: amountPaid,
     paymentStatus: isFullSettlement ? 'Success' : 'Partial Success',
-    bankOrApp: effPay.bankName || (effPay.paymentMode === 'upi' ? 'UPI' : effPay.paymentMode === 'cash' ? 'Cash Counter' : 'Bank Transfer'),
-    receivedBy: effPay.adminName || 'Authorized Hostel Warden',
+    bankOrApp:
+      effPay.bankName ||
+      (effPay.paymentMode === 'upi'
+        ? 'UPI'
+        : effPay.paymentMode === 'cash'
+          ? 'Cash Counter'
+          : 'Bank Transfer'),
+    receivedBy: effPay.adminName || 'Authorized Hostel Representative',
   };
 
-  const verificationUrl = `${clientUrl.replace(/\/$/, '')}/verify-receipt?no=${encodeURIComponent(receiptNo)}`;
+  const verificationUrl = `${clientUrl.replace(/\/$/, '')}/verify-receipt?no=${encodeURIComponent(
+    receiptNo
+  )}`;
 
-  // Case B / C / D: Distinct security deposit summary representation
   let securityDepositSummary = null;
   if (depositDoc) {
     const isCollected = depositDoc.status === 'collected';
-    const isPartial = depositDoc.paidAmount > 0 && depositDoc.paidAmount < (depositDoc.amount || 0);
+    const isPartial =
+      Number(depositDoc.paidAmount) > 0 &&
+      Number(depositDoc.paidAmount) < Number(depositDoc.amount || 0);
     securityDepositSummary = {
-      depositAmount: depositDoc.paidAmount || depositDoc.amount || 0,
-      status: isCollected ? 'collected' : (isPartial ? 'partially_paid' : 'pending'),
-      paymentDate: depositDoc.collectedDate ? new Date(depositDoc.collectedDate).toLocaleDateString('en-IN') : undefined,
+      depositAmount: Number(depositDoc.paidAmount ?? depositDoc.amount ?? 0),
+      status: isCollected ? 'collected' : isPartial ? 'partially_paid' : depositDoc.status || 'pending',
+      paymentDate: depositDoc.collectedDate
+        ? new Date(depositDoc.collectedDate).toLocaleDateString('en-IN')
+        : undefined,
       depositReceiptNo: depositDoc.receiptNo || undefined,
-      depositUrl: depositDoc.receiptNo ? `${clientUrl.replace(/\/$/, '')}/verify-receipt?no=${encodeURIComponent(depositDoc.receiptNo)}` : undefined,
-      balanceDue: Math.max(0, (depositDoc.amount || 0) - (depositDoc.paidAmount || 0)),
+      depositUrl: depositDoc.receiptNo
+        ? `${clientUrl.replace(/\/$/, '')}/verify-receipt?no=${encodeURIComponent(depositDoc.receiptNo)}`
+        : undefined,
+      balanceDue: Math.max(0, Number(depositDoc.amount || 0) - Number(depositDoc.paidAmount || 0)),
     };
   } else if (student?.securityDeposit) {
     securityDepositSummary = {
-      depositAmount: student.securityDeposit,
+      depositAmount: Number(student.securityDeposit),
       status: 'pending',
-      balanceDue: student.securityDeposit,
+      balanceDue: Number(student.securityDeposit),
     };
   }
 
   return {
+    receiptType: 'FEE',
     receiptNo,
     invoiceNo,
     issuedAt: paymentDate.toISOString(),
-    receiptDate: paymentDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+    receiptDate: paymentDate.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }),
     paymentDate: paymentDate.toLocaleString('en-IN', {
       day: '2-digit',
       month: 'short',
@@ -213,8 +255,16 @@ function buildReceiptSnapshot({ payment, fee, student, hostel, organization, bas
     billing: {
       month: formattedMonth,
       rawMonth: effPay.month || fee?.month,
-      dueDate: dueDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-      paymentDate: paymentDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      dueDate: dueDate.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
+      paymentDate: paymentDate.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
       billingPeriod,
       numberOfDays: 'Full Month',
     },
@@ -232,26 +282,165 @@ function buildReceiptSnapshot({ payment, fee, student, hostel, organization, bas
     securityDepositSummary,
     depositReceiptNo: effPay.depositReceiptNo || depositDoc?.receiptNo,
     notes: [
-      'This is a system-generated receipt and does not require a physical signature.',
-      'For any query, please contact the hostel office.',
+      'This is a computer-generated receipt and does not require a physical signature.',
+      'For any billing query, please contact the hostel office directly.',
     ],
   };
 }
 
-const receiptService = {
-  buildReceiptSnapshot,
+/**
+ * Builds an immutable standalone Security Deposit receipt snapshot
+ * using the exact same authoritative tenant branding hierarchy.
+ */
+function buildSecurityDepositSnapshot({ deposit, student, hostel, organization, baseUrl }) {
+  const branding = resolveBranding(hostel, organization, deposit?.hostel || student?.hostel);
+  const clientUrl = baseUrl || process.env.CLIENT_URL || CANONICAL_FRONTEND_URL;
 
-  /**
-   * Generates a new unique receipt number atomically
-   */
+  const collectedDate = deposit?.collectedDate ? new Date(deposit.collectedDate) : new Date();
+  const receiptNo = deposit?.receiptNo || `RCPT-DEP-${Date.now()}`;
+  const requiredAmount = Number(deposit?.amount ?? student?.securityDeposit ?? 0);
+  const paidAmount = Number(deposit?.paidAmount ?? requiredAmount);
+  const remainingBalance = Math.max(0, requiredAmount - paidAmount);
+  const isSettled = deposit?.status === 'collected' || remainingBalance <= 0;
+
+  return {
+    receiptType: 'SECURITY_DEPOSIT',
+    receiptNo,
+    invoiceNo: `DEP-${receiptNo.replace(/^RCPT-DEP-|^RCPT-|^HLQ-/, '')}`,
+    issuedAt: collectedDate.toISOString(),
+    receiptDate: collectedDate.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }),
+    paymentDate: collectedDate.toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }),
+    status: isSettled ? 'PAID' : 'PARTIALLY PAID',
+    confirmationMessage: isSettled
+      ? 'Security deposit received and recorded as a refundable liability.'
+      : `Partial security deposit received. Remaining due: ₹${remainingBalance.toLocaleString('en-IN')}`,
+    isFullSettlement: isSettled,
+    branding,
+    student: {
+      id: student?._id?.toString() || deposit?.studentId?.toString(),
+      name: student?.name || 'Student Resident',
+      studentId: student?.studentCode || student?.username || '—',
+      username: student?.username || 'resident',
+      course: student?.course || '',
+      yearSemester: student?.yearSemester || '',
+      roomNo: student?.roomNo || 'N/A',
+      floor: student?.floor || undefined,
+    },
+    billing: {
+      month: 'One-Time Security Deposit',
+      dueDate: collectedDate.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
+      paymentDate: collectedDate.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
+      billingPeriod: 'Refundable Deposit Liability',
+      numberOfDays: 'One-Time',
+    },
+    lineItems: [
+      {
+        index: 1,
+        particulars: 'Security Deposit (Refundable Liability)',
+        amount: requiredAmount || paidAmount,
+        isDeduction: false,
+      },
+    ],
+    financials: {
+      subtotal: requiredAmount || paidAmount,
+      lateFee: 0,
+      discount: 0,
+      totalAmount: requiredAmount || paidAmount,
+      amountPaid: paidAmount,
+      remainingBalance,
+    },
+    paymentDetails: {
+      method: (deposit?.paymentMode || 'cash').toUpperCase(),
+      transactionId: deposit?._id?.toString().slice(-12).toUpperCase() || `TXN-${receiptNo}`,
+      paidAmount,
+      paymentStatus: isSettled ? 'Success' : 'Partial Success',
+      bankOrApp:
+        deposit?.paymentMode === 'upi'
+          ? 'UPI'
+          : deposit?.paymentMode === 'cash'
+            ? 'Cash Counter'
+            : 'Bank Transfer',
+      receivedBy: deposit?.adminName || 'Authorized Hostel Representative',
+    },
+    verificationUrl: `${clientUrl.replace(/\/$/, '')}/verify-receipt?no=${encodeURIComponent(
+      receiptNo
+    )}`,
+    depositReceiptNo: receiptNo,
+    notes: [
+      'This is an official receipt for a one-time refundable security deposit, held separately from monthly hostel fees.',
+      'Refundable upon formal checkout subject to room clearance and hostel policy.',
+    ],
+  };
+}
+
+async function resolveHostelAndOrg(record) {
+  const [hostel, organization] = await Promise.all([
+    record.hostelId
+      ? Hostel.findById(record.hostelId).lean()
+      : Hostel.findOne({
+          ...(record.organizationId ? { organizationId: record.organizationId } : {}),
+          $or: [{ code: record.hostel }, { name: record.hostel }],
+        }).lean(),
+    record.organizationId ? Organization.findById(record.organizationId).lean() : null,
+  ]);
+  return { hostel, organization };
+}
+
+async function findScopedDepositForPayment(payment) {
+  const orgScope = payment.organizationId ? { organizationId: payment.organizationId } : {};
+  if (payment.depositReceiptNo) {
+    const exact = await SecurityDeposit.findOne({
+      ...orgScope,
+      receiptNo: payment.depositReceiptNo,
+      studentId: payment.studentId,
+    }).lean();
+    if (exact) return exact;
+  }
+  const linked = await SecurityDeposit.findOne({
+    ...orgScope,
+    feePaymentId: payment._id,
+    studentId: payment.studentId,
+  }).lean();
+  if (linked) return linked;
+  return SecurityDeposit.findOne({
+    ...orgScope,
+    studentId: payment.studentId,
+  })
+    .sort({ createdAt: -1 })
+    .lean();
+}
+
+const receiptService = {
+  resolveBranding,
+  buildReceiptSnapshot,
+  buildSecurityDepositSnapshot,
+
   async generateReceiptNumber(organizationId, branchCode = 'Q2G', period = null) {
     return InvoiceSequence.getNextReceiptNumber(organizationId, branchCode, period);
   },
 
   /**
-   * Retrieves a receipt snapshot by receipt number, enforcing role-based and tenant authorization.
-   * If snapshot already exists on payment, returns it to guarantee historical integrity.
-   * If not, generates snapshot, saves it, and returns it.
+   * Retrieves either a monthly Fee receipt OR a standalone Security Deposit receipt by receipt number.
+   * Strictly enforces role-based and tenant authorization (fails closed if org context missing).
    */
   async getReceiptByNumber(receiptNo, { user, tenant, isSuperAdmin, baseUrl }) {
     if (!receiptNo) {
@@ -260,140 +449,163 @@ const receiptService = {
       throw err;
     }
 
-    let payment = null;
-    let currentStudent = null;
-
+    let scope = null;
     if (user.role === 'student') {
-      currentStudent = await Student.findOne({ userId: user._id }).lean();
+      const currentStudent = await Student.findOne({ userId: user._id }).select('_id organizationId').lean();
       if (!currentStudent) {
         const err = new Error('Student profile not found');
         err.statusCode = 404;
         throw err;
       }
-      payment = await FeePayment.findOne({ receiptNo, studentId: currentStudent._id }).lean();
-      if (!payment) {
-        const existsElsewhere = await FeePayment.exists({ receiptNo });
-        if (existsElsewhere) {
-          const err = new Error('Access denied: You are not authorized to view this receipt');
-          err.statusCode = 403;
-          throw err;
-        }
-        const err = new Error(`Receipt #${receiptNo} not found`);
-        err.statusCode = 404;
-        throw err;
-      }
+      scope = { studentId: currentStudent._id };
     } else if (!isSuperAdmin) {
       const orgId = tenant?.organizationId;
-      payment = await FeePayment.findOne({
-        receiptNo,
-        ...(orgId ? { organizationId: orgId } : {}),
-      }).lean();
-
-      if (!payment) {
-        const existsElsewhere = await FeePayment.exists({ receiptNo });
-        if (existsElsewhere) {
-          const err = new Error('Access denied: This receipt does not belong to your organization');
-          err.statusCode = 403;
-          throw err;
-        }
-        const err = new Error(`Receipt #${receiptNo} not found`);
-        err.statusCode = 404;
+      if (!orgId) {
+        const err = new Error('Access denied: Organization tenant context is required');
+        err.statusCode = 403;
         throw err;
       }
+      scope = { organizationId: orgId };
+    } else {
+      scope = {};
+    }
 
-      if (!assertHostelAccess({ user, tenant }, payment)) {
+    // 1. Check FeePayment by receiptNo
+    const payment = await FeePayment.findOne({ receiptNo, ...scope }).lean();
+    if (payment) {
+      if (user.role !== 'student' && !isSuperAdmin && !assertHostelAccess({ user, tenant }, payment)) {
         const err = new Error('Access denied: Branch scope restriction');
         err.statusCode = 403;
         throw err;
       }
-    } else {
-      payment = await FeePayment.findOne({ receiptNo }).lean();
-      if (!payment) {
-        const err = new Error(`Receipt #${receiptNo} not found`);
-        err.statusCode = 404;
+
+      if (payment.receiptSnapshot && payment.receiptSnapshot.receiptNo === receiptNo) {
+        return payment.receiptSnapshot;
+      }
+
+      const [fee, student, { hostel, organization }, depositDoc] = await Promise.all([
+        Fee.findById(payment.feeId).lean(),
+        Student.findById(payment.studentId).lean(),
+        resolveHostelAndOrg(payment),
+        findScopedDepositForPayment(payment),
+      ]);
+
+      const snapshot = buildReceiptSnapshot({
+        payment,
+        fee,
+        student,
+        hostel,
+        organization,
+        baseUrl,
+        depositDoc,
+      });
+
+      await FeePayment.findByIdAndUpdate(payment._id, { receiptSnapshot: snapshot });
+      return snapshot;
+    }
+
+    // 2. Check standalone SecurityDeposit receipt (RCPT-DEP-...)
+    const deposit = await SecurityDeposit.findOne({ receiptNo, ...scope }).lean();
+    if (deposit) {
+      if (user.role !== 'student' && !isSuperAdmin && !assertHostelAccess({ user, tenant }, deposit)) {
+        const err = new Error('Access denied: Branch scope restriction');
+        err.statusCode = 403;
+        throw err;
+      }
+
+      if (deposit.receiptSnapshot && deposit.receiptSnapshot.receiptNo === receiptNo) {
+        return deposit.receiptSnapshot;
+      }
+
+      const [student, { hostel, organization }] = await Promise.all([
+        Student.findById(deposit.studentId).lean(),
+        resolveHostelAndOrg(deposit),
+      ]);
+
+      const snapshot = buildSecurityDepositSnapshot({
+        deposit,
+        student,
+        hostel,
+        organization,
+        baseUrl,
+      });
+
+      await SecurityDeposit.findByIdAndUpdate(deposit._id, { receiptSnapshot: snapshot });
+      return snapshot;
+    }
+
+    // 3. Distinguish 403 cross-tenant vs 404 not found
+    if (user.role === 'student' || !isSuperAdmin) {
+      const [feeExists, depExists] = await Promise.all([
+        FeePayment.exists({ receiptNo }),
+        SecurityDeposit.exists({ receiptNo }),
+      ]);
+      if (feeExists || depExists) {
+        const err = new Error('Access denied: You are not authorized to view this receipt');
+        err.statusCode = 403;
         throw err;
       }
     }
 
-    // Return stored snapshot if already created (ensuring historical immutability)
-    if (payment.receiptSnapshot && payment.receiptSnapshot.receiptNo === receiptNo) {
-      return payment.receiptSnapshot;
-    }
-
-    // Otherwise, generate snapshot from underlying records and save it
-    const [fee, student, hostel, organization, depositDoc] = await Promise.all([
-      Fee.findById(payment.feeId).lean(),
-      Student.findById(payment.studentId).lean(),
-      payment.hostelId
-        ? Hostel.findById(payment.hostelId).lean()
-        : Hostel.findOne({
-            ...(payment.organizationId ? { organizationId: payment.organizationId } : {}),
-            $or: [{ code: payment.hostel }, { name: payment.hostel }],
-          }).lean(),
-      payment.organizationId ? Organization.findById(payment.organizationId).lean() : null,
-      SecurityDeposit.findOne({ studentId: payment.studentId }).sort({ createdAt: -1 }).lean(),
-    ]);
-
-    const snapshot = buildReceiptSnapshot({
-      payment,
-      fee,
-      student,
-      hostel,
-      organization,
-      baseUrl,
-      depositDoc,
-    });
-
-    // Save snapshot on FeePayment asynchronously for historical stability
-    await FeePayment.findByIdAndUpdate(payment._id, { receiptSnapshot: snapshot });
-
-    return snapshot;
+    const err = new Error(`Receipt #${receiptNo} not found`);
+    err.statusCode = 404;
+    throw err;
   },
 
   /**
-   * Public verification lookup by receipt number.
-   * Returns non-sensitive, verified summary data for external QR scanners without leaking PII.
+   * Public verification lookup by receipt number (supports both fee & security deposit receipts).
    */
   async verifyReceipt(receiptNo) {
     if (!receiptNo) {
       return { valid: false, message: 'Receipt number is required' };
     }
 
+    let snapshot = null;
     const payment = await FeePayment.findOne({ receiptNo }).lean();
-    if (!payment) {
+    if (payment) {
+      snapshot = payment.receiptSnapshot;
+      if (!snapshot) {
+        const [fee, student, { hostel, organization }, depositDoc] = await Promise.all([
+          Fee.findById(payment.feeId).lean(),
+          Student.findById(payment.studentId).lean(),
+          resolveHostelAndOrg(payment),
+          findScopedDepositForPayment(payment),
+        ]);
+        snapshot = buildReceiptSnapshot({ payment, fee, student, hostel, organization, depositDoc });
+      }
+    } else {
+      const deposit = await SecurityDeposit.findOne({ receiptNo }).lean();
+      if (deposit) {
+        snapshot = deposit.receiptSnapshot;
+        if (!snapshot) {
+          const [student, { hostel, organization }] = await Promise.all([
+            Student.findById(deposit.studentId).lean(),
+            resolveHostelAndOrg(deposit),
+          ]);
+          snapshot = buildSecurityDepositSnapshot({ deposit, student, hostel, organization });
+        }
+      }
+    }
+
+    if (!snapshot) {
       return { valid: false, message: 'Receipt not found or invalid' };
     }
 
-    let snapshot = payment.receiptSnapshot;
-    if (!snapshot) {
-      const [fee, student, hostel, organization, depositDoc] = await Promise.all([
-        Fee.findById(payment.feeId).lean(),
-        Student.findById(payment.studentId).lean(),
-        payment.hostelId
-          ? Hostel.findById(payment.hostelId).lean()
-          : Hostel.findOne({
-              ...(payment.organizationId ? { organizationId: payment.organizationId } : {}),
-              $or: [{ code: payment.hostel }, { name: payment.hostel }],
-            }).lean(),
-        payment.organizationId ? Organization.findById(payment.organizationId).lean() : null,
-        SecurityDeposit.findOne({ studentId: payment.studentId }).sort({ createdAt: -1 }).lean(),
-      ]);
-      snapshot = buildReceiptSnapshot({ payment, fee, student, hostel, organization, depositDoc });
-    }
-
-    // Mask student name: "Aaradhya Sharma" -> "Aaradhya S."
     const nameParts = (snapshot.student?.name || 'Resident').split(' ');
-    const maskedName = nameParts.length > 1
-      ? `${nameParts[0]} ${nameParts[nameParts.length - 1][0]}.`
-      : nameParts[0];
+    const maskedName =
+      nameParts.length > 1
+        ? `${nameParts[0]} ${nameParts[nameParts.length - 1][0]}.`
+        : nameParts[0];
 
     return {
       valid: true,
+      receiptType: snapshot.receiptType || 'FEE',
       receiptNo: snapshot.receiptNo,
       invoiceNo: snapshot.invoiceNo,
       status: snapshot.status,
-      hostelBranch: snapshot.branding?.branchName || 'Hosteliq Living',
-      organizationName: snapshot.branding?.organizationName || 'Hosteliq',
+      hostelBranch: snapshot.branding?.branchName || snapshot.branding?.organizationName || '',
+      organizationName: snapshot.branding?.organizationName || snapshot.branding?.hostelName || '',
+      logo: snapshot.branding?.logo || '',
       maskedStudentName: maskedName,
       billingMonth: snapshot.billing?.month,
       paidAmount: snapshot.financials?.amountPaid,
