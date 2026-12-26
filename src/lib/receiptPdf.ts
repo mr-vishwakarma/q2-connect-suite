@@ -143,7 +143,7 @@ interface JsPdfWithPlugins {
 
 interface LoadedLogoAsset {
   dataUrl: string;
-  format: 'PNG' | 'JPEG' | 'WEBP';
+  format: 'PNG' | 'JPEG';
   width: number;
   height: number;
 }
@@ -163,8 +163,9 @@ function isFeeReceiptSnapshot(value: ReceiptSnapshotInput): value is FeeReceiptS
 }
 
 /**
- * Loads a hostel logo image into a CORS-safe data URL while preserving its natural dimensions
- * so jsPDF never crops, stretches, or distorts logos. Returns null gracefully if missing/blocked.
+ * Loads a hostel logo image into a CORS-safe PNG/JPEG data URL while preserving its natural
+ * aspect ratio and alpha transparency (and converting WebP / oversized images via canvas so
+ * jsPDF always embeds them cleanly). Returns null gracefully if missing or inaccessible.
  */
 async function loadLogoForPdf(url?: string | null): Promise<LoadedLogoAsset | null> {
   if (!url || typeof window === 'undefined') return null;
@@ -172,15 +173,15 @@ async function loadLogoForPdf(url?: string | null): Promise<LoadedLogoAsset | nu
   if (!trimmed) return null;
 
   try {
-    let dataUrl = '';
+    let rawDataUrl = '';
     if (trimmed.startsWith('data:image/')) {
-      dataUrl = trimmed;
+      rawDataUrl = trimmed;
     } else if (/^https?:\/\//i.test(trimmed)) {
       const response = await fetch(trimmed, { mode: 'cors', credentials: 'omit' });
       if (!response.ok) return null;
       const blob = await response.blob();
       if (!blob.type.startsWith('image/')) return null;
-      dataUrl = await new Promise<string>((resolve, reject) => {
+      rawDataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ''));
         reader.onerror = () => reject(new Error('FileReader failed'));
@@ -190,27 +191,59 @@ async function loadLogoForPdf(url?: string | null): Promise<LoadedLogoAsset | nu
       return null;
     }
 
-    if (!dataUrl.startsWith('data:image/')) return null;
+    if (!rawDataUrl.startsWith('data:image/')) return null;
 
-    const dims = await new Promise<{ width: number; height: number }>((resolve) => {
-      const img = new Image();
-      img.onload = () => resolve({ width: img.naturalWidth || 1, height: img.naturalHeight || 1 });
-      img.onerror = () => resolve({ width: 1, height: 1 });
-      img.src = dataUrl;
+    const img = await new Promise<HTMLImageElement | null>((resolve) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => resolve(null);
+      el.src = rawDataUrl;
     });
 
-    const format: 'PNG' | 'JPEG' | 'WEBP' = dataUrl.includes('image/jpeg') || dataUrl.includes('image/jpg')
-      ? 'JPEG'
-      : dataUrl.includes('image/webp')
-        ? 'WEBP'
-        : 'PNG';
+    if (!img) {
+      if (rawDataUrl.startsWith('data:image/png')) {
+        return { dataUrl: rawDataUrl, format: 'PNG', width: 1, height: 1 };
+      }
+      if (rawDataUrl.startsWith('data:image/jpeg') || rawDataUrl.startsWith('data:image/jpg')) {
+        return { dataUrl: rawDataUrl, format: 'JPEG', width: 1, height: 1 };
+      }
+      return null;
+    }
 
-    return {
-      dataUrl,
-      format,
-      width: dims.width,
-      height: dims.height,
-    };
+    const natW = img.naturalWidth || 1;
+    const natH = img.naturalHeight || 1;
+
+    // Normalize PNG, WebP, GIF, and oversized logos through an off-screen canvas -> transparent PNG
+    // so jsPDF reliably embeds transparent logos across all browsers and PDF viewers.
+    try {
+      const maxDim = 512;
+      const scale = Math.min(1, maxDim / Math.max(natW, natH));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(natW * scale));
+      canvas.height = Math.max(1, Math.round(natH * scale));
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const pngDataUrl = canvas.toDataURL('image/png');
+        if (pngDataUrl.startsWith('data:image/png')) {
+          return {
+            dataUrl: pngDataUrl,
+            format: 'PNG',
+            width: canvas.width,
+            height: canvas.height,
+          };
+        }
+      }
+    } catch {
+      // Fallback below if canvas export is unavailable
+    }
+
+    const format: 'PNG' | 'JPEG' =
+      rawDataUrl.startsWith('data:image/jpeg') || rawDataUrl.startsWith('data:image/jpg')
+        ? 'JPEG'
+        : 'PNG';
+    return { dataUrl: rawDataUrl, format, width: natW, height: natH };
   } catch {
     return null;
   }

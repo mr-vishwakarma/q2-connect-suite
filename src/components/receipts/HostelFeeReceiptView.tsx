@@ -105,7 +105,6 @@ export const HostelFeeReceiptView: React.FC<HostelFeeReceiptViewProps> = ({ rece
                     <img
                       src={branding.logo}
                       alt={`${officialName} logo`}
-                      crossOrigin="anonymous"
                       onError={() => setLogoFailed(true)}
                       className="max-h-full max-w-full object-contain"
                     />

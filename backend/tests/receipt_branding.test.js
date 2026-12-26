@@ -268,3 +268,106 @@ test('getReceiptByNumber returns stored snapshot unchanged and enforces tenant f
     SecurityDeposit.exists = origDepExists;
   }
 });
+
+test('enrichLegacySnapshotBranding fills missing logo and old name on pre-logo snapshots without mutating financials', async () => {
+  const Organization = require('../src/models/Organization');
+  const Hostel = require('../src/models/Hostel');
+  const FeePayment = require('../src/models/FeePayment');
+  const { enrichLegacySnapshotBranding, verifyReceipt } = require('../src/services/receipt.service');
+
+  const origOrgFindById = Organization.findById;
+  const origHostelFindById = Hostel.findById;
+  const origFpFindOne = FeePayment.findOne;
+
+  try {
+    Organization.findById = () => ({
+      lean: async () => ({
+        _id: 'org-q2',
+        name: 'Q2 Group of Hostel',
+        logo: 'https://ik.imagekit.io/demo/q2-logo.png',
+        address: 'Katara Hills',
+        city: 'Bhopal',
+        state: 'Madhya Pradesh',
+        pincode: '462043',
+        publicPhone: '7987660323',
+        publicEmail: 'kar704894@gmail.com',
+      }),
+    });
+    Hostel.findById = () => ({
+      lean: async () => ({
+        _id: 'h-q2',
+        name: 'Q2.0',
+        code: 'MAIN',
+        logo: 'https://ik.imagekit.io/demo/q2-logo.png',
+      }),
+    });
+
+    // Case 1: Legacy receipt saved BEFORE logo upload (`logo: ""`, old branch name `"Q - Main Campus"`)
+    const legacySnapshot = {
+      receiptNo: 'MAIN-2026-12-0001',
+      branding: {
+        organizationName: 'Q - Main Campus',
+        hostelName: 'Q - Main Campus',
+        branchName: 'Q - Main Campus',
+        logo: '',
+      },
+      financials: { amountPaid: 5040, totalAmount: 5040, remainingBalance: 0 },
+      student: { name: 'Alpesh Bhatt' },
+      billing: { month: 'December 2026' },
+      paymentDetails: { method: 'UPI', transactionId: 'BD6A2B903A65' },
+      receiptDate: '25 Dec 2026',
+    };
+
+    const enriched = await enrichLegacySnapshotBranding(legacySnapshot, {
+      organizationId: 'org-q2',
+      hostelId: 'h-q2',
+      hostel: 'MAIN',
+    });
+
+    assert.equal(enriched.branding.logo, 'https://ik.imagekit.io/demo/q2-logo.png');
+    assert.equal(enriched.branding.organizationName, 'Q2 Group of Hostel');
+    assert.equal(enriched.branding.hostelName, 'Q2 Group of Hostel');
+    // Financials & receipt identity MUST stay untouched
+    assert.equal(enriched.receiptNo, 'MAIN-2026-12-0001');
+    assert.equal(enriched.financials.amountPaid, 5040);
+
+    // Case 2: Already-branded snapshot (non-empty historical logo) stays frozen unchanged
+    const brandedSnapshot = {
+      ...legacySnapshot,
+      branding: {
+        organizationName: 'Indeyes Boys Hostel',
+        hostelName: 'Indeyes Boys Hostel',
+        branchName: 'Indeyes Boys Hostel',
+        logo: 'https://ik.imagekit.io/demo/original-historical-logo.png',
+      },
+    };
+    const untouched = await enrichLegacySnapshotBranding(brandedSnapshot, {
+      organizationId: 'org-q2',
+      hostelId: 'h-q2',
+      hostel: 'MAIN',
+    });
+    assert.equal(untouched.branding.logo, 'https://ik.imagekit.io/demo/original-historical-logo.png');
+    assert.equal(untouched.branding.organizationName, 'Indeyes Boys Hostel');
+
+    // Case 3: Public verifyReceipt returns enriched logo & official registered name
+    FeePayment.findOne = () => ({
+      lean: async () => ({
+        _id: 'fp-legacy',
+        receiptNo: 'MAIN-2026-12-0001',
+        organizationId: 'org-q2',
+        hostelId: 'h-q2',
+        hostel: 'MAIN',
+        receiptSnapshot: legacySnapshot,
+      }),
+    });
+    const verifyRes = await verifyReceipt('MAIN-2026-12-0001');
+    assert.equal(verifyRes.valid, true);
+    assert.equal(verifyRes.organizationName, 'Q2 Group of Hostel');
+    assert.equal(verifyRes.logo, 'https://ik.imagekit.io/demo/q2-logo.png');
+    assert.equal(verifyRes.paidAmount, 5040);
+  } finally {
+    Organization.findById = origOrgFindById;
+    Hostel.findById = origHostelFindById;
+    FeePayment.findOne = origFpFindOne;
+  }
+});

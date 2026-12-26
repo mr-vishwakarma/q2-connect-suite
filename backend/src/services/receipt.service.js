@@ -429,10 +429,59 @@ async function findScopedDepositForPayment(payment) {
     .lean();
 }
 
+/**
+ * Enriches legacy/unbranded receipt snapshots strictly when `branding.logo` is missing/empty
+ * OR `branding.organizationName` is blank/generic — without EVER altering historical financial
+ * values, receipt numbers, dates, or snapshots that already froze a valid logo at issue time.
+ */
+async function enrichLegacySnapshotBranding(snapshot, record) {
+  if (!snapshot || typeof snapshot !== 'object') return snapshot;
+  const existingLogo = String(snapshot.branding?.logo || '').trim();
+  const existingOrgName = String(snapshot.branding?.organizationName || '').trim();
+  const needsOrgFix =
+    !existingOrgName ||
+    existingOrgName.toLowerCase() === 'hosteliq' ||
+    existingOrgName.toLowerCase() === 'hostel campus' ||
+    isBranchCodeLike(existingOrgName);
+
+  if (existingLogo && !needsOrgFix) {
+    return snapshot;
+  }
+
+  const { hostel, organization } = await resolveHostelAndOrg(record);
+  const fresh = resolveBranding(hostel, organization, record.hostel);
+
+  const shouldFillBranding =
+    (!existingLogo && Boolean(fresh.logo)) ||
+    needsOrgFix ||
+    (!existingLogo && fresh.organizationName && fresh.organizationName !== existingOrgName);
+
+  if (!shouldFillBranding) {
+    return snapshot;
+  }
+
+  return {
+    ...snapshot,
+    branding: {
+      ...snapshot.branding,
+      organizationName: fresh.organizationName || existingOrgName,
+      hostelName: fresh.hostelName || snapshot.branding?.hostelName || existingOrgName,
+      branchName: fresh.branchName || snapshot.branding?.branchName || existingOrgName,
+      tagline: snapshot.branding?.tagline || fresh.tagline,
+      logo: existingLogo || fresh.logo,
+      address: fresh.address || snapshot.branding?.address || '',
+      phone: fresh.phone || snapshot.branding?.phone || '',
+      email: fresh.email || snapshot.branding?.email || '',
+      isBranchBranded: Boolean(existingLogo || fresh.logo || fresh.organizationName),
+    },
+  };
+}
+
 const receiptService = {
   resolveBranding,
   buildReceiptSnapshot,
   buildSecurityDepositSnapshot,
+  enrichLegacySnapshotBranding,
 
   async generateReceiptNumber(organizationId, branchCode = 'Q2G', period = null) {
     return InvoiceSequence.getNextReceiptNumber(organizationId, branchCode, period);
@@ -480,7 +529,7 @@ const receiptService = {
       }
 
       if (payment.receiptSnapshot && payment.receiptSnapshot.receiptNo === receiptNo) {
-        return payment.receiptSnapshot;
+        return enrichLegacySnapshotBranding(payment.receiptSnapshot, payment);
       }
 
       const [fee, student, { hostel, organization }, depositDoc] = await Promise.all([
@@ -514,7 +563,7 @@ const receiptService = {
       }
 
       if (deposit.receiptSnapshot && deposit.receiptSnapshot.receiptNo === receiptNo) {
-        return deposit.receiptSnapshot;
+        return enrichLegacySnapshotBranding(deposit.receiptSnapshot, deposit);
       }
 
       const [student, { hostel, organization }] = await Promise.all([
@@ -563,7 +612,9 @@ const receiptService = {
     let snapshot = null;
     const payment = await FeePayment.findOne({ receiptNo }).lean();
     if (payment) {
-      snapshot = payment.receiptSnapshot;
+      snapshot = payment.receiptSnapshot
+        ? await enrichLegacySnapshotBranding(payment.receiptSnapshot, payment)
+        : null;
       if (!snapshot) {
         const [fee, student, { hostel, organization }, depositDoc] = await Promise.all([
           Fee.findById(payment.feeId).lean(),
@@ -576,7 +627,9 @@ const receiptService = {
     } else {
       const deposit = await SecurityDeposit.findOne({ receiptNo }).lean();
       if (deposit) {
-        snapshot = deposit.receiptSnapshot;
+        snapshot = deposit.receiptSnapshot
+          ? await enrichLegacySnapshotBranding(deposit.receiptSnapshot, deposit)
+          : null;
         if (!snapshot) {
           const [student, { hostel, organization }] = await Promise.all([
             Student.findById(deposit.studentId).lean(),

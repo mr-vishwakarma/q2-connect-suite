@@ -114,7 +114,7 @@ describe('Tenant-Branded Hostel Fee & Deposit Receipts', () => {
       if (t.logo) {
         const img = screen.getByRole('img', { name: `${t.name} logo` });
         expect(img).toHaveAttribute('src', t.logo);
-        expect(img).toHaveAttribute('crossorigin', 'anonymous');
+        expect(img).not.toHaveAttribute('crossorigin');
       } else {
         // Missing logo renders monogram fallback instead of broken img or Hosteliq logo
         expect(screen.queryByRole('img', { name: `${t.name} logo` })).not.toBeInTheDocument();
