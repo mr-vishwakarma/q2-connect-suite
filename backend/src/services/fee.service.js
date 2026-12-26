@@ -11,7 +11,29 @@ const {
   calculateBillingPeriod,
   calculateLateFeeBreakdown,
   normalizeToDateOnly,
+  MONTH_NAMES,
 } = require('../utils/billingCycle');
+
+/**
+ * Normalizes month labels like "December 2026", "december 2026", or "2026-12" to "YYYY-MM".
+ */
+function normalizeMonthKey(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const iso = s.match(/^(\d{4})-(\d{1,2})$/);
+  if (iso) {
+    return `${iso[1]}-${String(parseInt(iso[2], 10)).padStart(2, '0')}`;
+  }
+  const parts = s.split(/\s+/);
+  if (parts.length === 2) {
+    const mIdx = MONTH_NAMES.findIndex((m) => m.toLowerCase() === parts[0].toLowerCase());
+    const y = parseInt(parts[1], 10);
+    if (mIdx >= 0 && Number.isFinite(y)) {
+      return `${y}-${String(mIdx + 1).padStart(2, '0')}`;
+    }
+  }
+  return s.toLowerCase();
+}
 
 const isValidObjectIdHex = (val) => {
   if (!val) return false;
@@ -544,23 +566,26 @@ const feeService = {
     if (feeId) {
       fee = allStudentFees.find((f) => String(f._id) === String(feeId));
     } else if (feeMonth) {
-      fee = allStudentFees.find((f) => f.month === feeMonth);
+      const targetKey = normalizeMonthKey(feeMonth);
+      fee = allStudentFees.find((f) => normalizeMonthKey(f.month) === targetKey);
       if (!fee) {
-        // If the requested feeMonth is not yet stored, derive cycleIndex from joining date to feeMonth
-        const MONTHS = [
-          'january', 'february', 'march', 'april', 'may', 'june',
-          'july', 'august', 'september', 'october', 'november', 'december'
-        ];
         const parts = feeMonth.trim().split(/\s+/);
+        const isoMatch = feeMonth.trim().match(/^(\d{4})-(\d{1,2})$/);
+        let targetM = -1;
+        let targetY = NaN;
         if (parts.length === 2) {
-          const targetM = MONTHS.indexOf(parts[0].toLowerCase());
-          const targetY = parseInt(parts[1], 10);
-          const joinD = new Date(joiningDate);
-          if (targetM >= 0 && !isNaN(targetY) && !isNaN(joinD.getTime())) {
-            const diff = (targetY - joinD.getFullYear()) * 12 + (targetM - joinD.getMonth());
-            cycleIndex = Math.max(0, diff);
-            targetBillingPeriod = calculateBillingPeriod(joiningDate, cycleIndex);
-          }
+          targetM = MONTH_NAMES.findIndex((m) => m.toLowerCase() === parts[0].toLowerCase());
+          targetY = parseInt(parts[1], 10);
+        } else if (isoMatch) {
+          targetY = parseInt(isoMatch[1], 10);
+          targetM = parseInt(isoMatch[2], 10) - 1;
+        }
+        const joinD = new Date(joiningDate);
+        if (targetM >= 0 && !isNaN(targetY) && !isNaN(joinD.getTime())) {
+          // Allow negative diff without clamping so explicitly selected months NEVER silently flip!
+          const diff = (targetY - joinD.getFullYear()) * 12 + (targetM - joinD.getMonth());
+          cycleIndex = diff;
+          targetBillingPeriod = calculateBillingPeriod(joiningDate, diff);
         }
       }
     } else {
@@ -615,7 +640,7 @@ const feeService = {
       dueDate = targetBillingPeriod.dueDate;
       periodStart = targetBillingPeriod.periodStart;
       periodEnd = targetBillingPeriod.periodEnd;
-      resolvedMonth = targetBillingPeriod.feeMonth;
+      resolvedMonth = feeMonth ? feeMonth.trim() : targetBillingPeriod.feeMonth;
     }
 
     // Authoritative Centralized Late Fee Calculation (Phase 3)
@@ -702,6 +727,7 @@ const feeService = {
       totalPayable,
     };
   },
+  normalizeMonthKey,
 };
 
 module.exports = feeService;

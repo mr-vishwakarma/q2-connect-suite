@@ -118,10 +118,16 @@ export const feeService = {
     outstandingAmount: number;
     applicableLateFee: number;
     overdueDays: number;
+    chargeableDays?: number;
+    gracePeriodDays?: number;
+    lateFeePerDay?: number;
     isOverdue: boolean;
     dueDate: string | null;
     discount: number;
     depositDue: number;
+    isDepositFullyPaid?: boolean;
+    securityDepositRequired?: number;
+    securityDepositCollected?: number;
     totalPayable: number;
     status: string;
   }>> {

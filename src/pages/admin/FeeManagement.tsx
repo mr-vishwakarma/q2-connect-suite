@@ -429,67 +429,24 @@ export default function FeeManagement() {
   const overdueCount = useMemo(() => records.filter((r) => r.status === 'overdue').length, [records]);
   const upcomingCount = useMemo(() => records.filter((r) => r.status === 'upcoming').length, [records]);
 
-  // Open Collect Payment dialog with authoritative dynamic calculation
-  const openCollect = useCallback(async (s: Student, monthToSelect?: string) => {
+  // Open Collect Payment dialog immediately; CollectPaymentDialog fetches the authoritative calculation ONCE with race protection
+  const openCollect = useCallback((s: Student, monthToSelect?: string) => {
     setSelectedStudent(s);
     const targetMonth = monthToSelect || selectedMonth;
     const monthly = s.fees || 0;
 
-    let lateFee = 0;
-    let depositDue = 0;
-    let outstandingAmount = monthly;
-
-    try {
-      const calcRes = await feeService.calculatePayableFee({
-        studentId: s.id,
-        feeMonth: targetMonth,
-      });
-      if (calcRes.success && calcRes.data) {
-        const c = calcRes.data;
-        const isSettled = c.status === 'paid';
-        outstandingAmount = isSettled ? 0 : (c.outstandingAmount > 0 ? c.outstandingAmount : c.baseFee);
-        lateFee = isSettled ? 0 : (c.applicableLateFee || 0);
-        depositDue = c.depositDue || 0;
-      }
-    } catch {
-      let dDate: Date | null = null;
-      const cf = fees.find((f) => f.student_id === s.id && f.month === targetMonth);
-      if (cf?.due_date) {
-        dDate = new Date(cf.due_date);
-      } else if (s.start_date) {
-        try {
-          const joinD = new Date(s.start_date);
-          const selD = new Date(`01 ${targetMonth}`);
-          if (!isNaN(joinD.getTime()) && !isNaN(selD.getTime())) {
-            const y = selD.getFullYear();
-            const m = selD.getMonth();
-            const maxD = new Date(y, m + 1, 0).getDate();
-            dDate = new Date(y, m, Math.min(joinD.getDate(), maxD));
-          }
-        } catch {
-          // fallback
-        }
-      }
-      if (dDate) {
-        const overdue = differenceInDays(new Date(), dDate);
-        lateFee = overdue > gracePeriodSetting ? (overdue - gracePeriodSetting) * lateFeeSetting : 0;
-      }
-    }
-
-    const initialReceived = Math.max(0, outstandingAmount + lateFee + depositDue);
-
     setPaymentInitialValues({
       pMonth: targetMonth,
-      pAmount: outstandingAmount,
-      pLateFee: lateFee,
+      pAmount: monthly,
+      pLateFee: 0,
       pDiscount: 0,
-      pDeposit: depositDue,
-      pReceived: initialReceived,
+      pDeposit: 0,
+      pReceived: monthly,
       pMode: 'upi',
       pNotes: '',
     });
     setShowPaymentDialog(true);
-  }, [selectedMonth, fees, gracePeriodSetting, lateFeeSetting]);
+  }, [selectedMonth]);
 
   // Deep-link integration from alerts & dashboard cards
   const alertStudentId = searchParams.get('studentId');
@@ -558,7 +515,7 @@ export default function FeeManagement() {
       }
     } catch (e: unknown) {
       console.error(e);
-      toast.error(e instanceof Error ? e.message : 'Failed to record payment');
+      toast.error(getErrorMessage(e, 'Failed to record payment'));
       throw e; // re-throw so dialog can reset submitting state
     }
   };

@@ -1170,7 +1170,7 @@ const collectPayment = async (req, res) => {
       }
     }
 
-    // 4. Update Fee status and extend validDate if fee was collected
+    // 4. Update Fee status and advance validDate strictly to settled cycle's periodEnd (never double-jump +1m)
     if (feeCore > 0) {
       if (newPaidAmount >= totalDue) {
         await Fee.findByIdAndUpdate(
@@ -1178,14 +1178,26 @@ const collectPayment = async (req, res) => {
           { status: 'paid', paidAmount: newPaidAmount, paidDate: now, receiptNo: feeReceiptNo },
           session ? { session } : undefined
         );
-        const currentValid = student?.validDate ? new Date(student.validDate) : new Date();
-        const nextDue = new Date(Math.max(currentValid.getTime(), Date.now()));
-        nextDue.setMonth(nextDue.getMonth() + 1);
-        await Student.findByIdAndUpdate(
-          studentId,
-          { validDate: nextDue },
-          session ? { session } : undefined
-        );
+        const settledPeriodEnd = feeRow.periodEnd || breakdown.periodEnd;
+        const currentValid = student?.validDate ? new Date(student.validDate) : null;
+        let nextValid = null;
+        if (settledPeriodEnd) {
+          const endDate = new Date(settledPeriodEnd);
+          if (!isNaN(endDate.getTime()) && (!currentValid || endDate.getTime() > currentValid.getTime())) {
+            nextValid = endDate;
+          }
+        } else {
+          const fallbackBase = new Date(Math.max(currentValid?.getTime() || 0, Date.now()));
+          fallbackBase.setMonth(fallbackBase.getMonth() + 1);
+          nextValid = fallbackBase;
+        }
+        if (nextValid) {
+          await Student.findByIdAndUpdate(
+            studentId,
+            { validDate: nextValid },
+            session ? { session } : undefined
+          );
+        }
 
         if (student?.userId) {
           await Notification.updateMany(
@@ -1205,7 +1217,8 @@ const collectPayment = async (req, res) => {
 
     await tx.commit();
 
-    // Construct structured receipts payload for immediate download / presentation
+    // Construct structured receipts payload with authoritative branding for immediate download / presentation
+    const resolvedBranding = receiptService.resolveBranding(hostelDoc, organizationDoc, actualHostel);
     const feeReceipt = feeCore > 0 ? {
       receiptNo: feeReceiptNo,
       receipt_no: feeReceiptNo,
@@ -1229,7 +1242,12 @@ const collectPayment = async (req, res) => {
       username: student.username,
       student_code: student.studentCode,
       room_no: student.roomNo,
-      hostel: actualHostel,
+      hostel: resolvedBranding.branchName || actualHostel,
+      organizationName: resolvedBranding.organizationName,
+      logo: resolvedBranding.logo,
+      address: resolvedBranding.address,
+      phone: resolvedBranding.phone,
+      email: resolvedBranding.email,
       admin_name: req.user.name,
       notes,
     } : null;
@@ -1250,7 +1268,12 @@ const collectPayment = async (req, res) => {
       username: student.username,
       student_code: student.studentCode,
       room_no: student.roomNo,
-      hostel: actualHostel,
+      hostel: resolvedBranding.branchName || actualHostel,
+      organizationName: resolvedBranding.organizationName,
+      logo: resolvedBranding.logo,
+      address: resolvedBranding.address,
+      phone: resolvedBranding.phone,
+      email: resolvedBranding.email,
       admin_name: req.user.name,
       notes,
     } : null;
