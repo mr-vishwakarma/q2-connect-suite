@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.app.json --noEmit",
     "preview": "vite preview",
     "db:reset": "npm --prefix backend run db:reset",
+    "reset-production-data": "npm --prefix backend run reset-production-data",
     "seed:super-admin": "npm --prefix backend run seed:super-admin",
     "bootstrap:super-admin": "npm --prefix backend run bootstrap:super-admin",
     "test:superadmin": "npm --prefix backend run test:superadmin"
