@@ -47,57 +47,161 @@ vi.mock('@/services/api', () => ({
       },
     }),
   },
+  feeService: {
+    getFeeDashboard: vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        students: [
+          {
+            id: 's1',
+            user_id: 'u1',
+            name: 'Ananya Sharma',
+            username: 'ananya',
+            phone: '9876543210',
+            parent_phone: '9999999999',
+            room_no: '101',
+            fees: 8500,
+            security_deposit: 5000,
+            start_date: '2026-06-01T00:00:00.000Z',
+            valid_date: '2027-01-15T00:00:00.000Z',
+          },
+        ],
+        fees: [
+          {
+            id: 'f1',
+            student_id: 's1',
+            month: 'December 2026',
+            amount: 8500,
+            paid_amount: 0,
+            late_fee: 0,
+            discount: 0,
+            status: 'unpaid',
+            due_date: '2026-12-05T00:00:00.000Z',
+          },
+        ],
+        payments: [
+          {
+            id: 'p1',
+            student_id: 's1',
+            month: 'December 2026',
+            amount: 5000,
+            security_deposit: 0,
+            late_fee: 0,
+            discount: 0,
+            payment_mode: 'upi',
+            payment_date: new Date().toISOString(),
+            receipt_no: 'RCPT-001',
+          },
+        ],
+        deposits: [],
+        summary: {
+          totalStudents: 1,
+          totalExpected: null,
+          totalCollected: null,
+          totalPending: null,
+          overdueAmount: null,
+          upcomingAmount: null,
+          collectionRate: null,
+        },
+        total: 1,
+        totalPages: 1,
+      },
+    }),
+    sendFeeReminder: vi.fn(),
+  },
+  settingsService: {
+    getHostelSettings: vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        lateFeePerDay: null,
+        gracePeriodDays: 5,
+        securityDeposit: null,
+        curfewTime: '21:30',
+        monthlyRentDueDay: 5,
+      },
+    }),
+    clearCache: vi.fn(),
+  },
 }));
+
+const mockApiGet = vi.fn((url: string) => {
+  if (url === '/students/alerts/count') return Promise.resolve({ data: { success: true, data: { count: 2 } } });
+  if (url === '/notifications') return Promise.resolve({ data: { data: [], unreadCount: 0 } });
+  if (url.startsWith('/settings/')) {
+    return Promise.resolve({
+      data: {
+        success: true,
+        data: {
+          lateFeePerDay: null,
+          gracePeriodDays: 5,
+          securityDeposit: null,
+          curfewTime: '21:30',
+          weeklyLaundrySlots: 2,
+          monthlyRentDueDay: 5,
+        },
+      },
+    });
+  }
+  if (url === '/billing/subscription') {
+    return Promise.resolve({
+      data: { success: true, data: { planName: 'Pro', billingCycle: 'MONTHLY', status: 'ACTIVE' } },
+    });
+  }
+  if (url === '/students/alerts') {
+    return Promise.resolve({
+      data: {
+        success: true,
+        data: [
+          {
+            _id: 's1',
+            name: 'Ananya Sharma',
+            phone: '9876543210',
+            roomNo: '101',
+            fees: 8500,
+            outstandingBalance: 8500,
+            validDate: '2026-12-01T00:00:00.000Z',
+            feeStatus: 'unpaid',
+          },
+        ],
+      },
+    });
+  }
+  if (url === '/students') {
+    return Promise.resolve({
+      data: {
+        success: true,
+        data: [
+          {
+            _id: 's1',
+            name: 'Ananya Sharma',
+            username: 'ananya',
+            phone: '9876543210',
+            roomNo: '101',
+            fees: 8500,
+            startDate: '2026-06-01T00:00:00.000Z',
+            validDate: '2027-01-15T00:00:00.000Z',
+            status: 'ACTIVE',
+          },
+        ],
+        pagination: { total: 1, totalPages: 1 },
+      },
+    });
+  }
+  return Promise.resolve({ data: { success: true, data: [] } });
+});
 
 vi.mock('@/lib/api', () => ({
   api: {
-    get: vi.fn((url: string) => {
-      if (url === '/students/alerts/count') return Promise.resolve({ data: { success: true, data: { count: 2 } } });
-      if (url === '/notifications') return Promise.resolve({ data: { data: [], unreadCount: 0 } });
-      if (url === '/students/alerts') {
-        return Promise.resolve({
-          data: {
-            success: true,
-            data: [
-              {
-                _id: 's1',
-                name: 'Ananya Sharma',
-                phone: '9876543210',
-                roomNo: '101',
-                fees: 8500,
-                outstandingBalance: 8500,
-                validDate: '2026-12-01T00:00:00.000Z',
-                feeStatus: 'unpaid',
-              },
-            ],
-          },
-        });
-      }
-      if (url === '/students') {
-        return Promise.resolve({
-          data: {
-            success: true,
-            data: [
-              {
-                _id: 's1',
-                name: 'Ananya Sharma',
-                username: 'ananya',
-                phone: '9876543210',
-                roomNo: '101',
-                fees: 8500,
-                startDate: '2026-06-01T00:00:00.000Z',
-                validDate: '2027-01-15T00:00:00.000Z',
-                status: 'ACTIVE',
-              },
-            ],
-            pagination: { total: 1, totalPages: 1 },
-          },
-        });
-      }
-      return Promise.resolve({ data: { success: true, data: [] } });
-    }),
+    get: (...args: unknown[]) => mockApiGet(...(args as [string])),
     put: vi.fn(),
   },
+  getSocket: vi.fn(() => Promise.resolve({
+    connected: true,
+    connect: vi.fn(),
+    on: vi.fn(),
+    off: vi.fn(),
+    emit: vi.fn(),
+  })),
 }));
 
 vi.mock('recharts', async () => {
@@ -113,7 +217,12 @@ vi.mock('recharts', async () => {
 import AdminDashboard from '@/pages/admin/AdminDashboard';
 import AdminAlerts from '@/pages/admin/AdminAlerts';
 import AllStudents from '@/pages/admin/AllStudents';
+import FeeManagement from '@/pages/admin/FeeManagement';
+import AdminSettings from '@/pages/admin/Settings';
+import Notifications from '@/pages/admin/Notifications';
 import { AdminTopBar } from '@/components/admin/AdminTopBar';
+import { SidebarNavigation } from '@/components/admin/sidebar/SidebarNavigation';
+import { SidebarHeader } from '@/components/admin/sidebar/SidebarHeader';
 
 function wrap(ui: React.ReactElement, initialEntries = ['/admin/dashboard']) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -146,8 +255,9 @@ describe('financialMask utility', () => {
   });
 });
 
-describe('Warden Dashboard Parity & Financial Masking', () => {
+describe('Warden Navigation Parity, Fee Masking, Settings & Dashboard', () => {
   beforeEach(() => {
+    mockApiGet.mockClear();
     mockAuthState = {
       user: { id: 'w1', role: 'warden', email: 'warden@hostel.test', organizationId: 'org1' },
       profile: { name: 'Riya Warden' },
@@ -155,21 +265,69 @@ describe('Warden Dashboard Parity & Financial Masking', () => {
       isWarden: true,
       isSuperAdmin: false,
       loading: false,
-      hasFeature: (key: string) => ['student_management', 'attendance', 'complaints', 'laundry', 'mess_management', 'notifications', 'fee_management'].includes(key),
+      hasFeature: (key: string) => ['student_management', 'room_management', 'attendance', 'complaints', 'laundry', 'mess_management', 'notifications', 'fee_management'].includes(key),
     };
   });
 
-  it('renders Warden dashboard with operational modules, masked financial cards/chart, and no dead analytics link', async () => {
+  it('shows exact operational Warden sidebar links, preserves Warden-only links, excludes SaaS Billing & Admin Management, and respects feature flags', async () => {
+    const { rerender } = wrap(
+      <>
+        <SidebarHeader />
+        <SidebarNavigation />
+      </>
+    );
+
+    expect(screen.getByText('Warden Portal')).toBeInTheDocument();
+    for (const label of [
+      'Dashboard',
+      'Register Student',
+      'All Students',
+      'Fee Management',
+      'Room Management',
+      'Leave Requests',
+      'Laundry Management',
+      'Complaints',
+      'Suggestions',
+      'Alert',
+      'Settings',
+      'Attendance & Passes',
+      'Notifications',
+      'Support',
+    ]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(screen.queryByText('SaaS Billing')).not.toBeInTheDocument();
+    expect(screen.queryByText('Admin Management')).not.toBeInTheDocument();
+    expect(screen.queryByText('Analytics')).not.toBeInTheDocument();
+    expect(screen.queryByText('Expense Tracker')).not.toBeInTheDocument();
+    expect(screen.queryByText('Cashflow & P&L')).not.toBeInTheDocument();
+
+    // Disabled module disappears when hasFeature returns false
+    mockAuthState = {
+      ...mockAuthState,
+      hasFeature: (key: string) => key !== 'laundry' && key !== 'room_management',
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    rerender(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/admin/dashboard']}>
+          <SidebarHeader />
+          <SidebarNavigation />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    expect(screen.queryByText('Laundry Management')).not.toBeInTheDocument();
+    expect(screen.queryByText('Room Management')).not.toBeInTheDocument();
+  });
+
+  it('keeps Warden dashboard free of navigation module cards while preserving Menu Ratings Overview and masked Financial Overview', async () => {
     const { container } = wrap(<AdminDashboard />);
-    await waitFor(() => expect(screen.getByText('Available Hostel Modules')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Menu Ratings Overview')).toBeInTheDocument());
 
     expect(screen.getByText(/Warden, Sunrise Main Branch/)).toBeInTheDocument();
-    expect(screen.getByText('All Students')).toBeInTheDocument();
-    expect(screen.getByText('Attendance & Passes')).toBeInTheDocument();
-    expect(screen.getByText('Laundry Management')).toBeInTheDocument();
+    expect(screen.queryByText('Available Hostel Modules')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /View Details/i })).not.toBeInTheDocument();
 
-    // Financial cards retained with labels and exact "****" values
     const finSection = screen.getByTestId('warden-financial-overview');
     for (const label of [
       "This Month's Collection",
@@ -204,9 +362,9 @@ describe('Warden Dashboard Parity & Financial Masking', () => {
     expect(screen.getByRole('link', { name: /View Details/i })).toHaveAttribute('href', '/admin/analytics');
   });
 
-  it('hides dead Settings icon button from Warden in AdminTopBar while keeping it for Admin', () => {
+  it('keeps Settings icon button accessible to both Warden and Admin in AdminTopBar', () => {
     const { rerender } = wrap(<AdminTopBar title="Sunrise" subtitle="Warden Dashboard" />);
-    expect(screen.queryByLabelText('Settings')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Settings')).toBeInTheDocument();
 
     mockAuthState = {
       ...mockAuthState,
@@ -225,7 +383,57 @@ describe('Warden Dashboard Parity & Financial Masking', () => {
     expect(screen.getByLabelText('Settings')).toBeInTheDocument();
   });
 
-  it('masks student fees as "****" in AdminAlerts and hides dead Collect Fee buttons for Wardens', async () => {
+  it('masks aggregate KPI cards and hides Export XLS in FeeManagement for Warden while keeping individual student fees visible', async () => {
+    const { rerender } = wrap(<FeeManagement />, ['/admin/fees']);
+    await waitFor(() => expect(screen.getAllByText('Ananya Sharma').length).toBeGreaterThan(0));
+
+    // All 5 aggregate financial/percent KPI cards masked as ****; Total Students remains visible
+    expect(screen.getAllByText('****').length).toBe(5);
+    expect(screen.getByText('Fees Collected')).toBeInTheDocument();
+    expect(screen.getByText('Pending Amount')).toBeInTheDocument();
+    expect(screen.getByText('Overdue Amount')).toBeInTheDocument();
+    expect(screen.getByText('Upcoming Amount')).toBeInTheDocument();
+    expect(screen.getByText('Collection Rate')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Export XLS/i })).not.toBeInTheDocument();
+
+    // Individual student fee stays visible for operational payment workflows
+    expect(screen.getAllByText(/8,500/).length).toBeGreaterThan(0);
+
+    // Hostel Admin continues to see real aggregate numbers & Export XLS
+    mockAuthState = {
+      ...mockAuthState,
+      user: { id: 'a1', role: 'admin', email: 'admin@hostel.test', organizationId: 'org1' },
+      isAdmin: true,
+      isWarden: false,
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    rerender(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/admin/fees']}>
+          <FeeManagement />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: /Export XLS/i })).toBeInTheDocument());
+    expect(screen.queryByText('****')).not.toBeInTheDocument();
+  });
+
+  it('opens hostel-level Settings to Warden without calling /billing/subscription or exposing Plan & Capacity / Admin links', async () => {
+    wrap(<AdminSettings />, ['/admin/settings']);
+    await waitFor(() => expect(screen.getByText('Branch Profile')).toBeInTheDocument());
+
+    expect(screen.getByText('Operations & Fees')).toBeInTheDocument();
+    expect(screen.getByText('Laundry Setup')).toBeInTheDocument();
+    expect(screen.getByText('Registration')).toBeInTheDocument();
+    expect(screen.getByText('Security & Roles')).toBeInTheDocument();
+    expect(screen.queryByText('Plan & Capacity')).not.toBeInTheDocument();
+    expect(screen.queryByText('Documents & Policies')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Upgrade Plan/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Complete Hostel Profile/i)).not.toBeInTheDocument();
+    expect(mockApiGet).not.toHaveBeenCalledWith('/billing/subscription', expect.anything());
+  });
+
+  it('shows individual student fees and Collect Fee action in AdminAlerts for Warden', async () => {
     wrap(
       <Routes>
         <Route path="/admin/alerts" element={<AdminAlerts />} />
@@ -234,17 +442,15 @@ describe('Warden Dashboard Parity & Financial Masking', () => {
     );
 
     await waitFor(() => expect(screen.getAllByText('Ananya Sharma').length).toBeGreaterThan(0));
-    expect(screen.queryByText(/₹\s*8,500/)).not.toBeInTheDocument();
-    expect(screen.getAllByText('****').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /Collect Fee/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Collect$/i })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/₹8,500/).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /Collect Fee/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Collect$/i })).toBeInTheDocument();
   });
 
-  it('masks student fees as "****" in AllStudents for Wardens while showing real ₹ amounts for Admins', async () => {
+  it('shows individual student fees in AllStudents for both Warden and Hostel Admin', async () => {
     const { rerender } = wrap(<AllStudents />, ['/admin/students']);
     await waitFor(() => expect(screen.getAllByText('Ananya Sharma').length).toBeGreaterThan(0));
-    expect(screen.queryByText(/8,500/)).not.toBeInTheDocument();
-    expect(screen.getAllByText('****').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/₹8,500/).length).toBeGreaterThan(0);
 
     mockAuthState = {
       ...mockAuthState,
@@ -261,5 +467,11 @@ describe('Warden Dashboard Parity & Financial Masking', () => {
       </QueryClientProvider>
     );
     await waitFor(() => expect(screen.getAllByText(/₹8,500/).length).toBeGreaterThan(0));
+  });
+
+  it('hides admin-only Send Notification button in Notifications for Warden', async () => {
+    wrap(<Notifications />, ['/admin/notifications']);
+    await waitFor(() => expect(screen.getByText('Sent Notifications')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: /Send Notification/i })).not.toBeInTheDocument();
   });
 });

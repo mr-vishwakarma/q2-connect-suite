@@ -48,6 +48,7 @@ import { cn } from '@/lib/utils';
 import { getAvatarUrl } from '@/utils/imageUtils';
 import { formatDateDMY } from '@/utils/dateUtils';
 import { getErrorMessage } from '@/utils/errorHandling';
+import { formatINRWithMask, formatPercentWithMask, isWardenOnlyRole } from '@/utils/financialMask';
 
 const generateMonthOptions = () => {
   const options = [];
@@ -63,7 +64,8 @@ const genReceiptNo = () =>
 
 export default function FeeManagement() {
   const { selectedHostel, selectedHostelId, isLoading: hostelLoading } = useHostel();
-  const { profile } = useAuth();
+  const { user, isAdmin, isWarden } = useAuth();
+  const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
   const navigate = useNavigate();
 
   const [fees, setFees] = useState<Fee[]>([]);
@@ -80,6 +82,15 @@ export default function FeeManagement() {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalStudents, setTotalStudents] = useState(0);
+  const [serverSummary, setServerSummary] = useState<{
+    totalStudents?: number | null;
+    totalExpected?: number | null;
+    totalCollected?: number | null;
+    totalPending?: number | null;
+    overdueAmount?: number | null;
+    upcomingAmount?: number | null;
+    collectionRate?: number | null;
+  } | null>(null);
 
   // Column sorting state (Default: Room Number — Ascending natural order)
   type SortField = 'room' | 'name' | 'monthlyFee' | 'lateFee' | 'depositDue' | 'totalDue' | 'dueDate' | 'status';
@@ -175,17 +186,22 @@ export default function FeeManagement() {
       if (isMounted && !isMounted()) return;
 
       if (response.success && response.data) {
-        const { students, fees, payments, deposits, totalPages, total } = response.data;
+        const { students, fees, payments, deposits, totalPages, total, summary } = response.data;
         setStudents(students || []);
         setFees(fees || []);
         setPayments(payments || []);
         setDeposits(deposits || []);
         setTotalPages(totalPages || 1);
         setTotalStudents(total || (students || []).length);
+        setServerSummary(summary || null);
       }
 
       if (settingsResponse.success && settingsResponse.data) {
-        setLateFeeSetting(settingsResponse.data.lateFeePerDay ?? 20);
+        if (typeof settingsResponse.data.lateFeePerDay === 'number' && Number.isFinite(settingsResponse.data.lateFeePerDay)) {
+          setLateFeeSetting(settingsResponse.data.lateFeePerDay);
+        } else if (isWardenOnly) {
+          setLateFeeSetting(0);
+        }
         setGracePeriodSetting(settingsResponse.data.gracePeriodDays ?? 5);
       }
     } catch (e) {
@@ -199,7 +215,7 @@ export default function FeeManagement() {
         }
       }
     }
-  }, [selectedHostel, selectedHostelId, hostelLoading, currentPage]);
+  }, [selectedHostel, selectedHostelId, hostelLoading, currentPage, isWardenOnly]);
 
   useEffect(() => {
     let active = true;
@@ -646,7 +662,14 @@ export default function FeeManagement() {
           </div>
           <div>
             <h3 className="text-xl sm:text-2xl font-extrabold text-[#74DCCB] font-mono">
-              ₹{thisMonthCollection.toLocaleString('en-IN')}
+              {formatINRWithMask(
+                typeof serverSummary?.totalCollected === 'number'
+                  ? serverSummary.totalCollected
+                  : serverSummary?.totalCollected === null
+                    ? null
+                    : thisMonthCollection,
+                isWardenOnly
+              )}
             </h3>
             <p className="text-[11px] text-muted-foreground mt-0.5">This Month</p>
           </div>
@@ -662,7 +685,14 @@ export default function FeeManagement() {
           </div>
           <div>
             <h3 className="text-xl sm:text-2xl font-extrabold text-rose-400 font-mono">
-              ₹{totalPending.toLocaleString('en-IN')}
+              {formatINRWithMask(
+                typeof serverSummary?.totalPending === 'number'
+                  ? serverSummary.totalPending
+                  : serverSummary?.totalPending === null
+                    ? null
+                    : totalPending,
+                isWardenOnly
+              )}
             </h3>
             <p className="text-[11px] text-muted-foreground mt-0.5">This Month</p>
           </div>
@@ -678,7 +708,14 @@ export default function FeeManagement() {
           </div>
           <div>
             <h3 className="text-xl sm:text-2xl font-extrabold text-amber-400 font-mono">
-              ₹{overdueAmount.toLocaleString('en-IN')}
+              {formatINRWithMask(
+                typeof serverSummary?.overdueAmount === 'number'
+                  ? serverSummary.overdueAmount
+                  : serverSummary?.overdueAmount === null
+                    ? null
+                    : overdueAmount,
+                isWardenOnly
+              )}
             </h3>
             <p className="text-[11px] text-muted-foreground mt-0.5">Overdue</p>
           </div>
@@ -694,7 +731,14 @@ export default function FeeManagement() {
           </div>
           <div>
             <h3 className="text-xl sm:text-2xl font-extrabold text-blue-400 font-mono">
-              ₹{upcomingAmount.toLocaleString('en-IN')}
+              {formatINRWithMask(
+                typeof serverSummary?.upcomingAmount === 'number'
+                  ? serverSummary.upcomingAmount
+                  : serverSummary?.upcomingAmount === null
+                    ? null
+                    : upcomingAmount,
+                isWardenOnly
+              )}
             </h3>
             <p className="text-[11px] text-muted-foreground mt-0.5">Next 7 Days</p>
           </div>
@@ -710,7 +754,14 @@ export default function FeeManagement() {
           </div>
           <div>
             <h3 className="text-xl sm:text-2xl font-extrabold text-foreground font-mono">
-              {collectionRate}%
+              {formatPercentWithMask(
+                typeof serverSummary?.collectionRate === 'number'
+                  ? serverSummary.collectionRate
+                  : serverSummary?.collectionRate === null
+                    ? null
+                    : collectionRate,
+                isWardenOnly
+              )}
             </h3>
             <p className="text-[11px] text-muted-foreground mt-0.5">This Month</p>
           </div>
@@ -824,10 +875,12 @@ export default function FeeManagement() {
             </Select>
 
             {/* Export & Alerts Buttons */}
-            <Button variant="outline" onClick={exportXLS} className="h-10 rounded-xl border-border hover:bg-secondary">
-              <Download className="w-4 h-4 mr-1.5 text-muted-foreground" />
-              Export XLS
-            </Button>
+            {!isWardenOnly && (
+              <Button variant="outline" onClick={exportXLS} className="h-10 rounded-xl border-border hover:bg-secondary">
+                <Download className="w-4 h-4 mr-1.5 text-muted-foreground" />
+                Export XLS
+              </Button>
+            )}
             <Button
               variant="outline"
               onClick={() => navigate('/admin/alerts')}

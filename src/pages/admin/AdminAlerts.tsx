@@ -27,7 +27,6 @@ import {
 } from '@/components/ui/table';
 import { differenceInDays, parseISO, format } from 'date-fns';
 import { toast } from 'react-toastify';
-import { MASKED_FINANCIAL_VALUE, formatINRWithMask, isWardenOnlyRole } from '@/utils/financialMask';
 
 interface AlertStudent {
   id: string;
@@ -72,7 +71,6 @@ function formatValidDate(student: { valid_date?: string | null; start_date?: str
 export default function AdminAlerts() {
   const { user, isAdmin, isWarden } = useAuth();
   const hasStaffAccess = isAdmin || isWarden;
-  const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
   const { selectedHostel } = useHostel();
   const navigate = useNavigate();
   const [alertStudents, setAlertStudents] = useState<AlertStudent[]>([]);
@@ -247,7 +245,7 @@ export default function AdminAlerts() {
     const cleanPhone = student.phone.replace(/[^0-9]/g, '');
     if (!cleanPhone) return null;
     const phoneWithCountry = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-    const feePhrase = !isWardenOnly && student.fees ? ` of ₹${student.fees}` : '';
+    const feePhrase = student.fees ? ` of ₹${student.fees}` : '';
     const msg = encodeURIComponent(
       `Hello ${student.name}, this is a gentle reminder from Hosteliq management. Your monthly hostel fee${feePhrase} for Room ${student.room_no || ''} is currently ${student.status === 'expired' ? `overdue by ${student.daysOverdue} days` : `due soon on ${formatValidDate(student, 'dd MMM yyyy')}`}. Please clear your dues or contact the hostel office. Thank you!`
     );
@@ -292,7 +290,7 @@ export default function AdminAlerts() {
         student.name,
         student.phone || 'N/A',
         student.room_no || 'N/A',
-        isWardenOnly ? MASKED_FINANCIAL_VALUE : (student.fees ? `₹${student.fees}` : 'N/A'),
+        student.fees ? `₹${student.fees}` : 'N/A',
         formatValidDate(student, 'dd-MM-yy'),
         student.status === 'expired' ? 'Expired' : `${student.daysLeft} days left`,
         student.daysOverdue > 0 ? `${student.daysOverdue} days` : '-',
@@ -452,7 +450,7 @@ export default function AdminAlerts() {
                     <div>
                       <p className="text-muted-foreground text-xs">Fees</p>
                       <p className="text-foreground">
-                        {isWardenOnly ? formatINRWithMask(student.fees, true) : (student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : 'N/A')}
+                        {student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : 'N/A'}
                       </p>
                     </div>
                     <div>
@@ -476,19 +474,17 @@ export default function AdminAlerts() {
                     >
                       WhatsApp Reminder
                     </Button>
-                    {!isWardenOnly && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          const currentMonth = format(new Date(), 'MMMM yyyy');
-                          navigate(`/admin/fees?studentId=${student.id}&month=${encodeURIComponent(currentMonth)}&action=collect`);
-                        }}
-                        className="w-full text-xs"
-                      >
-                        Collect Fee
-                      </Button>
-                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        const currentMonth = format(new Date(), 'MMMM yyyy');
+                        navigate(`/admin/fees?studentId=${student.id}&month=${encodeURIComponent(currentMonth)}&action=collect`);
+                      }}
+                      className="w-full text-xs"
+                    >
+                      Collect Fee
+                    </Button>
                   </div>
                 </CardContent>
               </Card>
@@ -528,7 +524,7 @@ export default function AdminAlerts() {
                       <TableCell className="text-muted-foreground hidden lg:table-cell">{student.phone || 'N/A'}</TableCell>
                       <TableCell className="text-muted-foreground">{student.room_no || 'N/A'}</TableCell>
                       <TableCell className="text-muted-foreground">
-                        {isWardenOnly ? formatINRWithMask(student.fees, true) : (student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : 'N/A')}
+                        {student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : 'N/A'}
                       </TableCell>
                       <TableCell className="text-muted-foreground">
                         {formatValidDate(student, 'dd-MM-yy')}
@@ -551,19 +547,17 @@ export default function AdminAlerts() {
                           >
                             WhatsApp
                           </Button>
-                          {!isWardenOnly && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => {
-                                const currentMonth = format(new Date(), 'MMMM yyyy');
-                                navigate(`/admin/fees?studentId=${student.id}&month=${encodeURIComponent(currentMonth)}&action=collect`);
-                              }}
-                              className="text-xs px-2.5 h-8"
-                            >
-                              Collect
-                            </Button>
-                          )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              const currentMonth = format(new Date(), 'MMMM yyyy');
+                              navigate(`/admin/fees?studentId=${student.id}&month=${encodeURIComponent(currentMonth)}&action=collect`);
+                            }}
+                            className="text-xs px-2.5 h-8"
+                          >
+                            Collect
+                          </Button>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -618,7 +612,7 @@ export default function AdminAlerts() {
                     <p className="text-sm font-semibold text-foreground truncate">{student.name}</p>
                     <p className="text-xs text-muted-foreground">
                       Room {student.room_no || 'N/A'} • {student.phone}
-                      {isWardenOnly ? ` • ${MASKED_FINANCIAL_VALUE}` : (student.fees ? ` • ₹${student.fees.toLocaleString('en-IN')}` : '')}
+                      {student.fees ? ` • ₹${student.fees.toLocaleString('en-IN')}` : ''}
                     </p>
                   </div>
                   <Button asChild size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs shrink-0 gap-1">

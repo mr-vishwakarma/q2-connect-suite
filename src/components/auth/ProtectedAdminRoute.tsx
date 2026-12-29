@@ -66,3 +66,25 @@ export function AdminOnlyRoute({ children }: AdminOnlyRouteProps) {
 
   return <>{children}</>;
 }
+
+interface FeatureRouteProps {
+  featureKey: string;
+  children: ReactNode;
+}
+
+export function FeatureRoute({ featureKey, children }: FeatureRouteProps) {
+  const { user, loading, hasFeature } = useAuth();
+  const navigate = useNavigate();
+  const allowed = hasFeature(featureKey);
+
+  useEffect(() => {
+    if (!loading && user && !allowed) {
+      navigate("/admin/dashboard", { replace: true });
+    }
+  }, [user, loading, allowed, navigate]);
+
+  if (loading) return <RouteAuthLoader />;
+  if (!user || !allowed) return null;
+
+  return <>{children}</>;
+}

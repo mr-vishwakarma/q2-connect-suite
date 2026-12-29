@@ -566,6 +566,13 @@ exports.getLaundryConfig = async (req, res) => {
       if (!hostelDoc) {
         hostelDoc = await Hostel.findOne({ ...q, $or: [{ code: queryHostel.toUpperCase() }, { name: queryHostel }] });
       }
+      if (
+        !req.tenant?.isSuperAdmin &&
+        req.user?.role !== 'student' &&
+        !assertHostelAccess(req, hostelDoc || queryHostel)
+      ) {
+        return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+      }
     }
 
     if (!hostelDoc && req.user?.hostels && req.user.hostels.length > 0) {

@@ -84,7 +84,8 @@ interface Room {
 }
 
 function RegisterStudentContent() {
-  const { user, isAdmin, loading } = useAuth();
+  const { user, isAdmin, isWarden, loading } = useAuth();
+  const hasStaffAccess = isAdmin || isWarden;
   const { selectedHostel, selectedHostelId, currentBranch } = useHostel();
   const navigate = useNavigate();
 
@@ -169,8 +170,8 @@ function RegisterStudentContent() {
         console.error('Failed to load pending applicants', err);
       }
     };
-    if (user && isAdmin) fetchPending();
-  }, [user, isAdmin, applicantIdParam, applyApplicantData]);
+    if (user && hasStaffAccess) fetchPending();
+  }, [user, hasStaffAccess, applicantIdParam, applyApplicantData]);
 
   useEffect(() => {
     let active = true;
@@ -185,11 +186,11 @@ function RegisterStudentContent() {
         console.warn('Unable to load custom registration schema; falling back to defaults:', err);
       }
     };
-    if (user && isAdmin) loadFormSchema();
+    if (user && hasStaffAccess) loadFormSchema();
     return () => {
       active = false;
     };
-  }, [user, isAdmin, selectedHostelId]);
+  }, [user, hasStaffAccess, selectedHostelId]);
 
   // Auto-generate temp password
   const handleAutoGeneratePassword = () => {
@@ -201,10 +202,10 @@ function RegisterStudentContent() {
   };
 
   useEffect(() => {
-    if (!loading && (!user || !isAdmin)) {
+    if (!loading && (!user || !hasStaffAccess)) {
       navigate('/login?role=admin');
     }
-  }, [user, isAdmin, loading, navigate]);
+  }, [user, hasStaffAccess, loading, navigate]);
 
   // Fetch available rooms
   const fetchRooms = useCallback(async () => {
@@ -1145,9 +1146,11 @@ function RegisterStudentContent() {
                         <Sparkles className="w-3.5 h-3.5 text-primary" />
                         Additional Admission Sections ({effectiveForm.source === 'BRANCH_OVERRIDE' ? 'Branch Custom' : 'Hostel Standard'} v{effectiveForm.form.version})
                       </span>
-                      <Link to="/admin/registration-form" className="text-[11px] text-primary hover:underline">
-                        Customize Form
-                      </Link>
+                      {isAdmin && (
+                        <Link to="/admin/registration-form" className="text-[11px] text-primary hover:underline">
+                          Customize Form
+                        </Link>
+                      )}
                     </div>
                     <DynamicRegistrationRenderer
                       sections={effectiveForm.form.sections || []}

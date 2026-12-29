@@ -43,7 +43,9 @@ export function SidebarNavItem({
   onNavigate,
 }: SidebarNavItemProps) {
   const location = useLocation();
-  const isActive = location.pathname === to || (to !== '/admin/dashboard' && location.pathname.startsWith(to));
+  const isActive =
+    location.pathname === to ||
+    (to !== '/admin/dashboard' && location.pathname.startsWith(`${to}/`));
 
   return (
     <div className="relative group">

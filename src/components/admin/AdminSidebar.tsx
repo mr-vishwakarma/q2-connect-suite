@@ -1,4 +1,6 @@
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/hooks/useAuth';
+import { isWardenOnlyRole } from '@/utils/financialMask';
 import { SidebarHeader } from './sidebar/SidebarHeader';
 import { SidebarNavigation } from './sidebar/SidebarNavigation';
 import { SidebarFooter } from './sidebar/SidebarFooter';
@@ -14,6 +16,9 @@ export function AdminSidebar({
   onToggleCollapse,
   onNavigate,
 }: AdminSidebarProps) {
+  const { user, isAdmin, isWarden } = useAuth();
+  const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
+
   return (
     <aside
       id="admin-desktop-sidebar"
@@ -21,7 +26,7 @@ export function AdminSidebar({
         "h-screen bg-sidebar border-r border-sidebar-border flex flex-col transition-all duration-300 select-none",
         isCollapsed ? "w-20" : "w-64"
       )}
-      aria-label="Admin Navigation"
+      aria-label={isWardenOnly ? 'Warden Navigation' : 'Admin Navigation'}
     >
       <SidebarHeader isCollapsed={isCollapsed} onToggleCollapse={onToggleCollapse} onClose={onNavigate} />
       <SidebarNavigation isCollapsed={isCollapsed} onNavigate={onNavigate} />

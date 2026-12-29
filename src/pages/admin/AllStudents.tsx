@@ -3,7 +3,6 @@ import { EditStudentDialog, type EditStudentFormState } from './components/EditS
 import { CompleteRegistrationDialog } from './components/CompleteRegistrationDialog';
 import { getAvatarUrl } from '@/utils/imageUtils';
 import { formatDateDMY } from '@/utils/dateUtils';
-import { formatINRWithMask, isWardenOnlyRole } from '@/utils/financialMask';
 import { useCallback, useEffect, useMemo, useRef, useState, startTransition } from 'react';
 import { cn } from '@/lib/utils';
 import { Link, useNavigate } from 'react-router-dom';
@@ -153,7 +152,6 @@ const STATUS_FILTER_OPTIONS: Array<{ value: 'ACTIVE' | 'FORMER_RESIDENT' | 'SUSP
 export default function AllStudents() {
   const { user, isAdmin, isWarden, loading } = useAuth();
   const hasStaffAccess = isAdmin || isWarden;
-  const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
   const { selectedHostel, branches } = useHostel();
   const navigate = useNavigate();
   const [students, setStudents] = useState<StudentRow[]>([]);
@@ -658,7 +656,7 @@ export default function AllStudents() {
                         <TableHead className="text-muted-foreground text-xs">Phone</TableHead>
                         <TableHead className="text-muted-foreground text-xs">Hostel Branch</TableHead>
                         <TableHead className="text-muted-foreground text-xs">Submitted At</TableHead>
-                        {isAdmin && (
+                        {hasStaffAccess && (
                           <TableHead className="text-muted-foreground text-xs text-right">Review Action</TableHead>
                         )}
                       </TableRow>
@@ -702,7 +700,7 @@ export default function AllStudents() {
                           <TableCell className="text-xs text-muted-foreground">
                             {applicant.submittedAt ? format(new Date(applicant.submittedAt), 'PP p') : '-'}
                           </TableCell>
-                          {isAdmin && (
+                          {hasStaffAccess && (
                             <TableCell className="text-right">
                               <div className="flex items-center justify-end gap-2">
                                 <Button
@@ -888,7 +886,7 @@ export default function AllStudents() {
                             <div>
                               <p className="text-muted-foreground text-xs">Fees</p>
                               <p className="text-foreground font-semibold">
-                                {isWardenOnly ? formatINRWithMask(student.fees, true) : (student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : '-')}
+                                {student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : '-'}
                               </p>
                             </div>
                             <div>
@@ -1028,7 +1026,7 @@ export default function AllStudents() {
                               </Badge>
                             </TableCell>
                             <TableCell className="text-foreground font-semibold">
-                              {isWardenOnly ? formatINRWithMask(student.fees, true) : (student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : '-')}
+                              {student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : '-'}
                             </TableCell>
                             <TableCell className="text-foreground font-medium font-mono hidden lg:table-cell">
                               {formatDateDMY(student.start_date)}

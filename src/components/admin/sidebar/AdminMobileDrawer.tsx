@@ -14,10 +14,10 @@ export function AdminMobileDrawer({ isOpen, onClose }: AdminMobileDrawerProps) {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
     } else {
-      document.body.style.overflow = 'unset';
+      document.body.style.overflow = '';
     }
     return () => {
-      document.body.style.overflow = 'unset';
+      document.body.style.overflow = '';
     };
   }, [isOpen]);
 
@@ -46,7 +46,7 @@ export function AdminMobileDrawer({ isOpen, onClose }: AdminMobileDrawerProps) {
       {/* Slide-in mobile drawer */}
       <aside
         id="admin-sidebar"
-        className="fixed left-0 top-0 bottom-0 w-72 max-w-[85vw] h-full bg-sidebar border-r border-sidebar-border shadow-2xl flex flex-col z-50 animate-in slide-in-from-left duration-250 ease-out"
+        className="fixed left-0 top-0 bottom-0 w-72 max-w-[85vw] h-dvh bg-sidebar border-r border-sidebar-border shadow-2xl flex flex-col z-50 animate-in slide-in-from-left duration-250 ease-out"
         aria-label="Mobile Navigation"
       >
         <SidebarHeader isCollapsed={false} onClose={onClose} />

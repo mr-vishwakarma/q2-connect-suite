@@ -325,12 +325,14 @@ export default function Notifications() {
         </div>
 
         {/* Actions */}
-        <div className="flex gap-4">
-          <Button onClick={() => setShowSendDialog(true)}>
-            <Send className="w-4 h-4 mr-2" />
-            Send Notification
-          </Button>
-        </div>
+        {isAdmin && (
+          <div className="flex gap-4">
+            <Button onClick={() => setShowSendDialog(true)}>
+              <Send className="w-4 h-4 mr-2" />
+              Send Notification
+            </Button>
+          </div>
+        )}
 
         {/* Notifications Table */}
         <Card className="bg-card border-border">
@@ -363,7 +365,7 @@ export default function Notifications() {
                       <TableHead>Message</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Sent At</TableHead>
-                      <TableHead>Actions</TableHead>
+                      {isAdmin && <TableHead>Actions</TableHead>}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -385,15 +387,17 @@ export default function Notifications() {
                         <TableCell>
                           {format(new Date(notification.created_at), 'MMM dd, yyyy HH:mm')}
                         </TableCell>
-                        <TableCell>
-                          <Button
-                            size="sm"
-                            variant="destructive"
-                            onClick={() => handleDeleteNotification(notification.id)}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
-                        </TableCell>
+                        {isAdmin && (
+                          <TableCell>
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              onClick={() => handleDeleteNotification(notification.id)}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </Button>
+                          </TableCell>
+                        )}
                       </TableRow>
                     ))}
                   </TableBody>

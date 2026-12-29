@@ -135,6 +135,23 @@ function redactOrganizationForNonAdmin(org, user) {
   return copy;
 }
 
+function redactFeeDashboardSummary(data, user) {
+  if (!data || !isWardenOnlyUser(user)) return data;
+  if (!data.summary || typeof data.summary !== 'object') return data;
+  return {
+    ...data,
+    summary: {
+      ...data.summary,
+      totalExpected: null,
+      totalCollected: null,
+      totalPending: null,
+      overdueAmount: null,
+      upcomingAmount: null,
+      collectionRate: null,
+    },
+  };
+}
+
 module.exports = {
   isWardenOnlyUser,
   isTenantAdminOrSuperAdmin,
@@ -143,6 +160,7 @@ module.exports = {
   redactPaymentRecord,
   redactDepositRecord,
   redactFeeSummaryPayload,
+  redactFeeDashboardSummary,
   redactHostelFinancialSettings,
   redactSettingsDoc,
   redactOrganizationForNonAdmin,

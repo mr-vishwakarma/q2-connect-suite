@@ -12,10 +12,8 @@ const { calculateCycleDueDate, getNextMonthlyDueDate, calculateBillingPeriod } =
 const { assertHostelAccess, getScopedHostelFilter } = require('../utils/assertHostelAccess');
 const { escapeRegex } = require('../utils/escapeRegex');
 const {
-  redactFeeRecord,
-  redactPaymentRecord,
-  redactDepositRecord,
-  redactFeeSummaryPayload,
+  isWardenOnlyUser,
+  redactFeeDashboardSummary,
 } = require('../utils/wardenRedaction');
 
 const STAFF_FEE_ROLES = new Set(['admin', 'super_admin', 'warden', 'accountant', 'staff']);
@@ -36,14 +34,21 @@ function applyScopedHostelQuery(query, req) {
   }
 }
 
-// @desc    Get complete fee management data for admin
+// @desc    Get complete fee management data for admin or warden (aggregates redacted for warden)
 // @route   GET /api/fees/dashboard
 const getFeeManagementDashboard = async (req, res) => {
   try {
     const { hostel, page = 1, limit = 100, sortBy = 'roomNo', sortOrder = 'asc', search = '', status = '', month = '' } = req.query;
+    const isSuperAdmin = req.tenant?.isSuperAdmin;
+
+    if (!isSuperAdmin && hostel && hostel !== 'All' && !assertHostelAccess(req, hostel)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
+
     const data = await feeService.getDashboardData({
       hostel,
       organizationId: req.tenant?.organizationId,
+      hostelScope: isSuperAdmin ? null : getScopedHostelFilter(req),
       page,
       limit,
       sortBy,
@@ -55,7 +60,7 @@ const getFeeManagementDashboard = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      data,
+      data: redactFeeDashboardSummary(data, req.user),
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -70,6 +75,21 @@ const calculatePayableFeeEndpoint = async (req, res) => {
     const month = req.query.month || req.query.feeMonth;
     const orgId = req.organizationId || req.tenant?.organizationId;
     const isSuperAdmin = req.tenant?.isSuperAdmin;
+
+    if (!isSuperAdmin && studentId) {
+      if (!mongoose.Types.ObjectId.isValid(studentId)) {
+        return res.status(400).json({ success: false, message: 'Invalid studentId format' });
+      }
+      const targetStudent = await Student.findOne({ _id: studentId, organizationId: orgId })
+        .select('_id hostel hostelId organizationId')
+        .lean();
+      if (!targetStudent) {
+        return res.status(404).json({ success: false, message: 'Student not found in your organization' });
+      }
+      if (!assertHostelAccess(req, targetStudent)) {
+        return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+      }
+    }
 
     const breakdown = await feeService.calculatePayableFee({
       studentId,
@@ -233,7 +253,7 @@ const getStudentFeeSummary = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      data: redactFeeSummaryPayload({
+      data: {
         student: {
           _id: student._id,
           name: student.name,
@@ -257,11 +277,11 @@ const getStudentFeeSummary = async (req, res) => {
         },
         deposits,
         settings: {
-          lateFeePerDay: hostelSettings?.lateFeePerDay ?? 20,
+          lateFeePerDay: isWardenOnlyUser(req.user) ? null : (hostelSettings?.lateFeePerDay ?? 20),
           gracePeriodDays: hostelSettings?.gracePeriodDays ?? 5,
         },
         hasLateFeeNotice: Number(feeTotals.unpaidOrPendingWithDueDateCount || 0) > 0,
-      }, req.user),
+      },
     });
   } catch (error) {
     console.error('getStudentFeeSummary error:', error);
@@ -360,7 +380,7 @@ const getFees = async (req, res) => {
       page: pageNum,
       totalPages: Math.ceil(total / limitAmount) || (total === 0 ? 0 : 1),
       limit: limitAmount,
-      data: fees.map((f) => redactFeeRecord(f, req.user))
+      data: fees
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -493,6 +513,9 @@ const generateMonthlyFees = async (req, res) => {
     }
 
     if (hostel && hostel !== 'All') {
+      if (!req.tenant?.isSuperAdmin && !assertHostelAccess(req, hostel)) {
+        return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+      }
       query.hostel = hostel;
     } else if (req.tenant && req.tenant.hostelAccess && !req.tenant.hostelAccess.includes('all') && !req.tenant.isSuperAdmin) {
       query.hostel = { $in: req.tenant.hostelAccess };
@@ -690,7 +713,7 @@ const getFeePayments = async (req, res) => {
       page: pageNum,
       totalPages: Math.ceil(total / limitAmount) || (total === 0 ? 0 : 1),
       limit: limitAmount,
-      data: payments.map((p) => redactPaymentRecord(p, req.user))
+      data: payments
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -773,7 +796,7 @@ const getSecurityDeposits = async (req, res) => {
       page: pageNum,
       totalPages: Math.ceil(total / limitAmount) || (total === 0 ? 0 : 1),
       limit: limitAmount,
-      data: deposits.map((d) => redactDepositRecord(d, req.user))
+      data: deposits
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -847,6 +870,9 @@ const collectPayment = async (req, res) => {
 
     if (!student) {
       return res.status(404).json({ success: false, message: 'Student not found in this organization' });
+    }
+    if (!isSuperAdmin && !assertHostelAccess(req, student)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
     const actualHostel = student.hostel || hostel;
 
@@ -1338,6 +1364,9 @@ const sendFeeReminderEmail = async (req, res) => {
     const student = await Student.findOne(studentQuery);
     if (!student) {
       return res.status(404).json({ success: false, message: 'Student not found' });
+    }
+    if (!isSuperAdmin && !assertHostelAccess(req, student)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
 
     if (!student.email || !student.email.includes('@')) {

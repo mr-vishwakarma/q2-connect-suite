@@ -499,11 +499,6 @@ const receiptService = {
     }
 
     let scope = null;
-    if (user.role === 'warden' && !isSuperAdmin) {
-      const err = new Error('Access denied: Financial receipts are restricted to administrators and the owning resident.');
-      err.statusCode = 403;
-      throw err;
-    }
     if (user.role === 'student') {
       const currentStudent = await Student.findOne({ userId: user._id }).select('_id organizationId').lean();
       if (!currentStudent) {

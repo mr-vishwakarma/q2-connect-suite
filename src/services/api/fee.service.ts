@@ -1,11 +1,22 @@
 import { api } from '@/lib/api';
 import { ApiResponse, CollectPaymentPayload, Fee, Payment, SecurityDeposit, Student } from '@/types';
 
+export interface FeeDashboardSummary {
+  totalStudents?: number | null;
+  totalExpected?: number | null;
+  totalCollected?: number | null;
+  totalPending?: number | null;
+  overdueAmount?: number | null;
+  upcomingAmount?: number | null;
+  collectionRate?: number | null;
+}
+
 export interface FeeDashboardData {
   students: Student[];
   fees: Fee[];
   payments: Payment[];
   deposits: SecurityDeposit[];
+  summary?: FeeDashboardSummary | null;
   total: number;
   totalPages: number;
   page: number;

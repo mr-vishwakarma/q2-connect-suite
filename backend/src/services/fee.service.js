@@ -45,6 +45,7 @@ const feeService = {
   async getDashboardData({
     hostel,
     organizationId,
+    hostelScope = null,
     page = 1,
     limit = 100,
     sortBy = 'roomNo',
@@ -83,6 +84,19 @@ const feeService = {
         } else {
           studentMatch.hostel = hostelRegex;
         }
+      }
+    } else if (hostelScope) {
+      const scopeConds = [];
+      if (Array.isArray(hostelScope.objectIds) && hostelScope.objectIds.length > 0) {
+        scopeConds.push({ hostelId: { $in: hostelScope.objectIds } });
+      }
+      if (Array.isArray(hostelScope.codes) && hostelScope.codes.length > 0) {
+        scopeConds.push({ hostel: { $in: hostelScope.codes } });
+      }
+      if (scopeConds.length > 0) {
+        studentMatch.$or = scopeConds;
+      } else {
+        studentMatch._id = { $in: [] };
       }
     }
 

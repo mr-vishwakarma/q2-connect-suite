@@ -159,17 +159,15 @@ function AdminTopBarInner({
         >
           <LifeBuoy className="w-5 h-5" />
         </motion.button>
-        {!isWardenOnly && (
-          <motion.button
-            onClick={() => navigate('/admin/settings')}
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors hidden sm:flex"
-            aria-label="Settings"
-          >
-            <Settings className="w-5 h-5" />
-          </motion.button>
-        )}
+        <motion.button
+          onClick={() => navigate('/admin/settings')}
+          whileHover={{ scale: 1.05 }}
+          whileTap={{ scale: 0.95 }}
+          className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors hidden sm:flex"
+          aria-label="Settings"
+        >
+          <Settings className="w-5 h-5" />
+        </motion.button>
         <Popover open={notifOpen} onOpenChange={setNotifOpen}>
           <PopoverTrigger asChild>
             <button

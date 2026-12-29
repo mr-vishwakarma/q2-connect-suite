@@ -42,7 +42,7 @@ import { cn } from '@/lib/utils';
 import { getAvatarUrl } from '@/utils/imageUtils';
 import { formatDateDMY, formatDateTimeSafe } from '@/utils/dateUtils';
 import { getErrorMessage } from '@/utils/errorHandling';
-import { formatINRWithMask, isWardenOnlyRole } from '@/utils/financialMask';
+import { formatINRWithMask } from '@/utils/financialMask';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -219,8 +219,7 @@ export default function StudentDetail() {
   const navigate = useNavigate();
   const { user, isAdmin, isWarden, loading: authLoading } = useAuth();
   const hasStaffAccess = isAdmin || isWarden;
-  const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
-  const displayINR = (val?: number | null) => formatINR(val, isWardenOnly);
+  const displayINR = (val?: number | null) => formatINR(val, false);
 
   const [activeTab, setActiveTab] = useState<DetailTab>('personal');
   const [detail, setDetail] = useState<StudentDetailResponseData | null>(null);
@@ -1149,7 +1148,7 @@ export default function StudentDetail() {
                                 <span>{p.month} • {p.paymentMode?.toUpperCase()}</span>
                                 <span className="font-mono">{formatDateDMY(p.paymentDate)}</span>
                               </div>
-                              {p.receiptNo && !isWardenOnly && (
+                              {p.receiptNo && (
                                 <Link
                                   to={`/verify-receipt?no=${encodeURIComponent(p.receiptNo)}`}
                                   className="inline-flex items-center gap-1 text-primary hover:underline text-[11px]"
@@ -1177,16 +1176,12 @@ export default function StudentDetail() {
                               {paymentsList.map((p) => (
                                 <TableRow key={p._id} className="border-border">
                                   <TableCell className="font-mono text-xs">
-                                    {isWardenOnly ? (
-                                      <span className="text-foreground">{p.receiptNo}</span>
-                                    ) : (
-                                      <Link
-                                        to={`/verify-receipt?no=${encodeURIComponent(p.receiptNo)}`}
-                                        className="text-primary hover:underline"
-                                      >
-                                        {p.receiptNo}
-                                      </Link>
-                                    )}
+                                    <Link
+                                      to={`/verify-receipt?no=${encodeURIComponent(p.receiptNo)}`}
+                                      className="text-primary hover:underline"
+                                    >
+                                      {p.receiptNo}
+                                    </Link>
                                   </TableCell>
                                   <TableCell className="text-xs">{p.month}</TableCell>
                                   <TableCell className="text-xs font-semibold text-emerald-400">{displayINR(p.amount)}</TableCell>

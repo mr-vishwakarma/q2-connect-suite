@@ -1,8 +1,11 @@
 const mongoose = require('mongoose');
 const Room = require('../models/Room');
 const Hostel = require('../models/Hostel');
+const Student = require('../models/Student');
+const StudentRoomHistory = require('../models/StudentRoomHistory');
 const { escapeRegex } = require('../utils/escapeRegex');
 const { assertHostelAccess } = require('../utils/assertHostelAccess');
+const { startSafeTransaction } = require('../utils/transaction');
 
 const getAllRooms = async (req, res) => {
   try {
@@ -20,6 +23,9 @@ const getAllRooms = async (req, res) => {
     }
 
     if (hostel && hostel !== 'All') {
+      if (!isSuperAdmin && !assertHostelAccess(req, hostel)) {
+        return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+      }
       const cleanHostel = escapeRegex(hostel);
       if (cleanHostel) {
         query.hostel = { $regex: new RegExp(`^${cleanHostel}$`, 'i') };
@@ -116,6 +122,10 @@ const createRoom = async (req, res) => {
     if (orgId) hostelQuery.organizationId = orgId;
     const hostelDoc = await Hostel.findOne(hostelQuery);
 
+    if (!isSuperAdmin && !assertHostelAccess(req, hostelDoc || hostel)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
+
     const room = await Room.create({
       roomNumber,
       hostel,
@@ -147,6 +157,10 @@ const updateRoom = async (req, res) => {
 
     const room = await Room.findOne(roomQuery);
     if (!room) return res.status(404).json({ success: false, message: 'Room not found' });
+
+    if (!isSuperAdmin && !assertHostelAccess(req, room)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
 
     if (capacity !== undefined) {
       if (capacity < (occupiedCount !== undefined ? occupiedCount : room.occupiedCount)) {
@@ -190,6 +204,10 @@ const deleteRoom = async (req, res) => {
     const room = await Room.findOne(roomQuery);
     if (!room) return res.status(404).json({ success: false, message: 'Room not found' });
 
+    if (!isSuperAdmin && !assertHostelAccess(req, room)) {
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
+
     if (room.occupiedCount > 0) {
       return res.status(400).json({
         success: false,
@@ -204,5 +222,134 @@ const deleteRoom = async (req, res) => {
   }
 };
 
-module.exports = { getAllRooms, getRoomById, createRoom, updateRoom, deleteRoom };
+// Dedicated branch-scoped student-to-room assignment (safe for both Admin & Warden)
+const assignStudentToRoom = async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Invalid room ID format' });
+  }
+  const { studentId, reason } = req.body || {};
+  if (!studentId || !mongoose.Types.ObjectId.isValid(studentId)) {
+    return res.status(400).json({ success: false, message: 'Valid studentId is required' });
+  }
+
+  const orgId = req.organizationId || req.tenant?.organizationId;
+  const isSuperAdmin = req.tenant?.isSuperAdmin;
+  if (!isSuperAdmin && !orgId) {
+    return res.status(403).json({ success: false, message: 'Organization tenant context is required' });
+  }
+
+  const tx = await startSafeTransaction();
+  const session = tx.session;
+  const sessionOpts = session ? { session } : {};
+  const withSession = (q) => (session ? q.session(session) : q);
+
+  try {
+    const scopeFilter = isSuperAdmin ? (orgId ? { organizationId: orgId } : {}) : { organizationId: orgId };
+    const [room, student] = await Promise.all([
+      withSession(Room.findOne({ _id: req.params.id, ...scopeFilter })),
+      withSession(Student.findOne({ _id: studentId, ...scopeFilter })),
+    ]);
+
+    if (!room) {
+      await tx.abort();
+      return res.status(404).json({ success: false, message: 'Room not found' });
+    }
+    if (!student) {
+      await tx.abort();
+      return res.status(404).json({ success: false, message: 'Student not found' });
+    }
+    if (!isSuperAdmin && (!assertHostelAccess(req, room) || !assertHostelAccess(req, student))) {
+      await tx.abort();
+      return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+    }
+    if (String(student.hostel || '').toUpperCase() !== String(room.hostel || '').toUpperCase()) {
+      await tx.abort();
+      return res.status(400).json({ success: false, message: 'Student belongs to a different hostel branch than the target room' });
+    }
+
+    const oldRoomNo = student.roomNo || null;
+    if (oldRoomNo === room.roomNumber) {
+      await tx.abort();
+      return res.status(200).json({ success: true, data: { student, room }, message: 'Student is already assigned to this room' });
+    }
+
+    const updatedRoom = await Room.findOneAndUpdate(
+      {
+        _id: room._id,
+        ...scopeFilter,
+        $expr: { $lt: [{ $ifNull: ['$occupiedCount', 0] }, '$capacity'] },
+      },
+      [
+        {
+          $set: {
+            occupiedCount: { $add: [{ $ifNull: ['$occupiedCount', 0] }, 1] },
+            status: {
+              $cond: {
+                if: { $gte: [{ $add: [{ $ifNull: ['$occupiedCount', 0] }, 1] }, '$capacity'] },
+                then: 'full',
+                else: 'available',
+              },
+            },
+          },
+        },
+      ],
+      session ? { session, new: true } : { new: true }
+    );
+
+    if (!updatedRoom) {
+      await tx.abort();
+      return res.status(400).json({
+        success: false,
+        message: `Room ${room.roomNumber} is already fully occupied (capacity: ${room.capacity})`,
+      });
+    }
+
+    if (oldRoomNo) {
+      await Room.findOneAndUpdate(
+        { roomNumber: oldRoomNo, hostel: student.hostel, ...scopeFilter },
+        [
+          {
+            $set: {
+              occupiedCount: { $max: [0, { $subtract: [{ $ifNull: ['$occupiedCount', 0] }, 1] }] },
+              status: 'available',
+            },
+          },
+        ],
+        sessionOpts
+      );
+    }
+
+    student.roomNo = room.roomNumber;
+    if (room.hostelId) student.hostelId = room.hostelId;
+    await student.save(sessionOpts);
+
+    if (StudentRoomHistory) {
+      await StudentRoomHistory.create([{
+        organizationId: student.organizationId,
+        hostelId: room.hostelId || student.hostelId || null,
+        studentId: student._id,
+        fromHostel: oldRoomNo ? student.hostel : null,
+        fromRoomNo: oldRoomNo,
+        toHostel: room.hostel,
+        toRoomNo: room.roomNumber,
+        changedBy: req.user._id,
+        changedByName: req.user.name || req.user.email || 'Staff',
+        reason: reason ? String(reason).trim() : 'Room assignment',
+        changedAt: new Date(),
+      }], sessionOpts);
+    }
+
+    await tx.commit();
+    return res.status(200).json({
+      success: true,
+      message: `Student assigned to Room ${room.roomNumber}`,
+      data: { student, room: updatedRoom },
+    });
+  } catch (error) {
+    await tx.abort();
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+module.exports = { getAllRooms, getRoomById, createRoom, updateRoom, deleteRoom, assignStudentToRoom };
 

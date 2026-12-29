@@ -25,7 +25,6 @@ import {
   Percent,
   Clock,
   EyeOff,
-  LayoutGrid,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -43,7 +42,6 @@ import {
 } from 'recharts';
 import { WidgetErrorBoundary } from '@/components/common/WidgetErrorBoundary';
 import { DashboardSkeleton } from '@/components/ui/dashboard-skeleton';
-import { ADMIN_NAV_LINKS } from '@/components/admin/sidebar/adminNavLinks';
 import { MASKED_FINANCIAL_VALUE, isWardenOnlyRole } from '@/utils/financialMask';
 
 const WARDEN_MASKED_FINANCIAL_CARDS = [
@@ -103,20 +101,11 @@ interface RecentSuggestion {
 }
 
 export default function AdminDashboard() {
-  const { user, profile, isAdmin, isWarden, hasFeature } = useAuth();
+  const { user, profile, isAdmin, isWarden } = useAuth();
   const hasStaffAccess = isAdmin || isWarden;
   const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
   const { selectedHostel, currentBranch, isLoading: hostelLoading } = useHostel();
   const navigate = useNavigate();
-
-  const wardenOperationalModules = useMemo(() => {
-    if (!isWardenOnly) return [];
-    return ADMIN_NAV_LINKS.filter((link) => {
-      if (link.to === '/admin/dashboard' || !link.allowWarden) return false;
-      if (!('featureKey' in link) || !link.featureKey) return true;
-      return hasFeature(link.featureKey);
-    });
-  }, [hasFeature, isWardenOnly]);
 
   const { data: dashboardData, isLoading, isError, refetch } = useQuery({
     queryKey: ['adminDashboard', selectedHostel],
@@ -766,62 +755,7 @@ export default function AdminDashboard() {
       </motion.div>
       </WidgetErrorBoundary>
 
-      {/* 6. WARDEN-ONLY: AVAILABLE OPERATIONAL MODULES (feature-gated from shared nav config) */}
-      {isWardenOnly && (
-        <WidgetErrorBoundary title="Available Hostel Modules">
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.5 }}
-          >
-            <Card className="rounded-xl sm:rounded-2xl border-border/50 bg-card shadow-sm">
-              <CardHeader className="p-3 sm:p-4 pb-2 flex flex-row items-center justify-between space-y-0 gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                  </div>
-                  <CardTitle className="text-xs sm:text-sm md:text-base font-bold text-foreground truncate">
-                    Available Hostel Modules
-                  </CardTitle>
-                </div>
-                <Badge variant="outline" className="text-[10px] shrink-0">
-                  {wardenOperationalModules.length} enabled
-                </Badge>
-              </CardHeader>
-              <CardContent className="p-3 sm:p-4 pt-1">
-                {wardenOperationalModules.length === 0 ? (
-                  <p className="text-xs text-muted-foreground py-4 text-center">
-                    No operational modules are currently enabled for this hostel.
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3">
-                    {wardenOperationalModules.map((mod) => {
-                      const ModIcon = mod.icon;
-                      return (
-                        <Link
-                          key={mod.to}
-                          to={mod.to}
-                          className="group flex items-center gap-2.5 p-2.5 sm:p-3 rounded-xl bg-secondary/30 hover:bg-secondary/60 border border-border/40 hover:border-primary/40 transition-all"
-                        >
-                          <div className="w-8 h-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
-                            <ModIcon className="w-4 h-4" />
-                          </div>
-                          <span className="text-[11px] sm:text-xs font-semibold text-foreground truncate flex-1">
-                            {mod.label}
-                          </span>
-                          <ChevronRight className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground shrink-0" />
-                        </Link>
-                      );
-                    })}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </motion.div>
-        </WidgetErrorBoundary>
-      )}
-
-      {/* 7. WARDEN-ONLY: FINANCIAL OVERVIEW (Retains cards & chart layout, masks all figures as ****) */}
+      {/* 6. WARDEN-ONLY: FINANCIAL OVERVIEW (Retains cards & chart layout, masks all figures as ****) */}
       {isWardenOnly && (
         <WidgetErrorBoundary title="Financial Overview">
           <motion.div

@@ -5,6 +5,7 @@ import { useHostel } from '@/contexts/HostelContext';
 import { api } from '@/lib/api';
 import { SidebarNavItem } from './SidebarNavItem';
 import { ADMIN_NAV_LINKS } from './adminNavLinks';
+import { isWardenOnlyRole } from '@/utils/financialMask';
 
 export interface SidebarNavigationProps {
   isCollapsed?: boolean;
@@ -34,7 +35,7 @@ function SidebarNavigationInner({ isCollapsed = false, onNavigate }: SidebarNavi
   });
 
   // Only recompute when hasFeature or role changes
-  const isWardenUser = (isWarden || user?.role === 'warden') && !isAdmin;
+  const isWardenUser = isWardenOnlyRole(user, isAdmin, isWarden);
   const visibleLinks = useMemo(() =>
     ADMIN_NAV_LINKS.filter((link) => {
       if (isWardenUser && !link.allowWarden) return false;

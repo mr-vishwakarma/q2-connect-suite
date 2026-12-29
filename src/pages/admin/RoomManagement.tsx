@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import axios from 'axios';
 import { InlineSkeletonList } from '@/components/ui/dashboard-skeleton';
 import { useHostel } from '@/contexts/HostelContext';
+import { useAuth } from '@/hooks/useAuth';
 import { api } from '@/lib/api';
 import { roomService, studentService } from '@/services/api';
 import type { Room as ApiRoom, StudentApiRecord } from '@/types';
@@ -54,6 +55,7 @@ interface Student {
 
 export default function RoomManagement() {
   const { selectedHostel } = useHostel();
+  const { isAdmin } = useAuth();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
@@ -212,10 +214,7 @@ export default function RoomManagement() {
     if (!selectedRoom || !selectedStudent) return;
 
     try {
-      await studentService.updateStudent(selectedStudent, { 
-        roomNo: selectedRoom.room_number,
-        hostel: selectedHostel
-      });
+      await roomService.assignStudent(selectedRoom.id, selectedStudent);
 
       toast.success('Student assigned to room');
       setShowAssignDialog(false);
@@ -411,13 +410,15 @@ export default function RoomManagement() {
                               >
                                 <Edit2 className="w-4 h-4" />
                               </Button>
-                              <Button
-                                size="sm"
-                                variant="destructive"
-                                onClick={() => handleDeleteRoom(room.id)}
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </Button>
+                              {isAdmin && (
+                                <Button
+                                  size="sm"
+                                  variant="destructive"
+                                  onClick={() => handleDeleteRoom(room.id)}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </Button>
+                              )}
                             </div>
                           </TableCell>
                         </TableRow>

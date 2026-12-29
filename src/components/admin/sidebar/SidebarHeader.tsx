@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/hooks/useAuth';
+import { isWardenOnlyRole } from '@/utils/financialMask';
 
 export interface SidebarHeaderProps {
   isCollapsed?: boolean;
@@ -13,6 +15,10 @@ export function SidebarHeader({
   onToggleCollapse,
   onClose,
 }: SidebarHeaderProps) {
+  const { user, isAdmin, isWarden } = useAuth();
+  const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
+  const portalLabel = isWardenOnly ? 'Warden Portal' : 'Admin Portal';
+
   return (
     <div className="p-5 relative flex items-center justify-between border-b border-sidebar-border/50">
       <Link
@@ -31,7 +37,7 @@ export function SidebarHeader({
         {!isCollapsed && (
           <div className="overflow-hidden whitespace-nowrap flex flex-col justify-center">
             <span className="text-foreground font-bold text-base block leading-tight tracking-tight">Hosteliq</span>
-            <span className="text-[11px] text-muted-foreground font-medium mt-0.5">Admin Portal</span>
+            <span className="text-[11px] text-muted-foreground font-medium mt-0.5">{portalLabel}</span>
           </div>
         )}
       </Link>

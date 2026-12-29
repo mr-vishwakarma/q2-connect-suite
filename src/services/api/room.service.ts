@@ -21,4 +21,9 @@ export const roomService = {
     const res = await api.delete(`/rooms/${id}`);
     return res.data;
   },
+
+  async assignStudent(roomId: string, studentId: string, reason?: string): Promise<ApiResponse<unknown>> {
+    const res = await api.post(`/rooms/${roomId}/assign`, { studentId, reason });
+    return res.data;
+  },
 };

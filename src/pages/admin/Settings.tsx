@@ -32,15 +32,19 @@ import {
   Globe,
 } from 'lucide-react';
 import { useHostel } from '@/contexts/HostelContext';
+import { useAuth } from '@/hooks/useAuth';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AdminPolicyManagement } from '@/components/admin/policies/AdminPolicyManagement';
 import { api } from '@/lib/api';
 import { settingsService } from '@/services/api';
 import { getErrorMessage } from '@/utils/errorHandling';
+import { MASKED_FINANCIAL_VALUE, isWardenOnlyRole } from '@/utils/financialMask';
 import { useNavigate } from 'react-router-dom';
 
 export default function AdminSettings() {
   const { selectedHostel, selectedHostelId, currentBranch, branches, refetchBranches, isLoading: hostelLoading } = useHostel();
+  const { user, isAdmin, isWarden } = useAuth();
+  const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
   const navigate = useNavigate();
 
   // Branch Profile State
@@ -111,7 +115,9 @@ export default function AdminSettings() {
 
       const [settingsRes, subRes] = await Promise.allSettled([
         api.get(`/settings/${targetBranch}`, { signal: controller.signal }),
-        api.get('/billing/subscription', { signal: controller.signal }),
+        isWardenOnly
+          ? Promise.resolve({ data: { success: false, data: null } })
+          : api.get('/billing/subscription', { signal: controller.signal }),
       ]);
 
       if (controller.signal.aborted) return;
@@ -122,15 +128,15 @@ export default function AdminSettings() {
 
       if (settingsRes.status === 'fulfilled' && settingsRes.value.data?.success && settingsRes.value.data.data) {
         const d = settingsRes.value.data.data;
-        setLateFeePerDay(d.lateFeePerDay ?? 20);
+        setLateFeePerDay(typeof d.lateFeePerDay === 'number' ? d.lateFeePerDay : 0);
         setGracePeriodDays(d.gracePeriodDays ?? 5);
-        setSecurityDeposit(d.securityDeposit ?? 5000);
+        setSecurityDeposit(typeof d.securityDeposit === 'number' ? d.securityDeposit : 0);
         setCurfewTime(d.curfewTime || '21:30');
         setWeeklyLaundrySlots(d.weeklyLaundrySlots ?? d.laundrySlotsPerWeek ?? 2);
         setMonthlyRentDueDay(d.monthlyRentDueDay ?? 5);
       }
 
-      if (subRes.status === 'fulfilled' && subRes.value.data?.success && subRes.value.data.data) {
+      if (!isWardenOnly && subRes.status === 'fulfilled' && subRes.value.data?.success && subRes.value.data.data) {
         const s = subRes.value.data.data;
         const limits = s.pricingSnapshot?.limits || s.planId?.limits || s.planSnapshot?.limits || s.plan?.limits || {};
         setSubscriptionData({
@@ -151,7 +157,7 @@ export default function AdminSettings() {
         setLoading(false);
       }
     }
-  }, [selectedHostel, selectedHostelId, hostelLoading]);
+  }, [selectedHostel, selectedHostelId, hostelLoading, isWardenOnly]);
 
   useEffect(() => {
     fetchSettings();
@@ -269,7 +275,9 @@ export default function AdminSettings() {
           <div>
             <h1 className="text-2xl font-bold text-foreground">Hostel Settings &amp; Administration</h1>
             <p className="text-xs text-muted-foreground">
-              Manage branch name, living rules, fee policies, laundry schedules, and plan entitlements.
+              {isWardenOnly
+                ? 'View branch details, living rules, laundry setup, and hostel policies.'
+                : 'Manage branch name, living rules, fee policies, laundry schedules, and plan entitlements.'}
             </p>
           </div>
         </div>
@@ -295,9 +303,9 @@ export default function AdminSettings() {
         </Card>
       )}
 
-      {/* 7 Categorized Settings Tabs */}
+      {/* Categorized Settings Tabs (SaaS Billing & Admin-only Policy Management hidden for Warden) */}
       <Tabs defaultValue="profile" className="space-y-6">
-        <TabsList className="bg-secondary/40 border border-border p-1 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1 h-auto">
+        <TabsList className={`bg-secondary/40 border border-border p-1 grid grid-cols-2 sm:grid-cols-3 ${isWardenOnly ? 'lg:grid-cols-5' : 'lg:grid-cols-7'} gap-1 h-auto`}>
           <TabsTrigger value="profile" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-amber-500 data-[state=active]:text-black">
             <Building2 className="w-3.5 h-3.5" />
             Branch Profile
@@ -314,14 +322,18 @@ export default function AdminSettings() {
             <Users className="w-3.5 h-3.5" />
             Registration
           </TabsTrigger>
-          <TabsTrigger value="billing" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-amber-500 data-[state=active]:text-black">
-            <CreditCard className="w-3.5 h-3.5" />
-            Plan &amp; Capacity
-          </TabsTrigger>
-          <TabsTrigger value="policies" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-amber-500 data-[state=active]:text-black">
-            <FileText className="w-3.5 h-3.5" />
-            Documents &amp; Policies
-          </TabsTrigger>
+          {!isWardenOnly && (
+            <TabsTrigger value="billing" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-amber-500 data-[state=active]:text-black">
+              <CreditCard className="w-3.5 h-3.5" />
+              Plan &amp; Capacity
+            </TabsTrigger>
+          )}
+          {!isWardenOnly && (
+            <TabsTrigger value="policies" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-amber-500 data-[state=active]:text-black">
+              <FileText className="w-3.5 h-3.5" />
+              Documents &amp; Policies
+            </TabsTrigger>
+          )}
           <TabsTrigger value="security" className="text-xs font-semibold gap-1.5 py-2 data-[state=active]:bg-amber-500 data-[state=active]:text-black">
             <Lock className="w-3.5 h-3.5" />
             Security &amp; Roles
@@ -330,29 +342,31 @@ export default function AdminSettings() {
 
         {/* 1. HOSTEL & BRANCH PROFILE */}
         <TabsContent value="profile" className="space-y-6 mt-4">
-          <Card className="border-primary/30 bg-primary/5">
-            <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <span className="w-9 h-9 rounded-lg bg-primary/15 text-purple-300 flex items-center justify-center shrink-0">
-                  <Globe className="w-4 h-4" />
-                </span>
-                <div>
-                  <p className="text-sm font-semibold text-foreground">
-                    Public Hostel Identity Page
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Complete your logo, cover photo, description, amenities, gallery, and shareable QR link for students.
-                  </p>
+          {!isWardenOnly && (
+            <Card className="border-primary/30 bg-primary/5">
+              <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <span className="w-9 h-9 rounded-lg bg-primary/15 text-purple-300 flex items-center justify-center shrink-0">
+                    <Globe className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">
+                      Public Hostel Identity Page
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Complete your logo, cover photo, description, amenities, gallery, and shareable QR link for students.
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <Button asChild size="sm" className="bg-primary hover:bg-primary/90 shrink-0 gap-1.5">
-                <Link to="/admin/hostel-profile">
-                  <span>Complete Hostel Profile</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </Link>
-              </Button>
-            </CardContent>
-          </Card>
+                <Button asChild size="sm" className="bg-primary hover:bg-primary/90 shrink-0 gap-1.5">
+                  <Link to="/admin/hostel-profile">
+                    <span>Complete Hostel Profile</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </Link>
+                </Button>
+              </CardContent>
+            </Card>
+          )}
 
           <Card className="border-border">
             <CardHeader className="border-b border-border/60 pb-4">
@@ -363,17 +377,21 @@ export default function AdminSettings() {
                     Hostel Branch Name &amp; Contact Details
                   </CardTitle>
                   <CardDescription className="text-xs mt-1">
-                    Hostel Owners can update their branch display name and contact information. Parent Organization identity remains protected. Changes immediately update across the dashboard header.
+                    {isWardenOnly
+                      ? 'Read-only branch profile and contact details for your assigned hostel.'
+                      : 'Hostel Owners can update their branch display name and contact information. Parent Organization identity remains protected. Changes immediately update across the dashboard header.'}
                   </CardDescription>
                 </div>
-                <Button
-                  onClick={handleSaveBranchProfile}
-                  disabled={savingBranch}
-                  className="gap-1.5 h-9 text-xs font-semibold"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{savingBranch ? 'Saving...' : 'Save Branch Name'}</span>
-                </Button>
+                {!isWardenOnly && (
+                  <Button
+                    onClick={handleSaveBranchProfile}
+                    disabled={savingBranch}
+                    className="gap-1.5 h-9 text-xs font-semibold"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingBranch ? 'Saving...' : 'Save Branch Name'}</span>
+                  </Button>
+                )}
               </div>
             </CardHeader>
             <CardContent className="space-y-5 pt-6">
@@ -387,6 +405,7 @@ export default function AdminSettings() {
                   <Input
                     value={branchName}
                     onChange={(e) => setBranchName(e.target.value)}
+                    disabled={isWardenOnly}
                     placeholder="e.g., North Campus Residency"
                     className="h-9 text-xs"
                   />
@@ -417,6 +436,7 @@ export default function AdminSettings() {
                   <Input
                     value={branchContactPhone}
                     onChange={(e) => setBranchContactPhone(e.target.value)}
+                    disabled={isWardenOnly}
                     placeholder="+91 98765 43210"
                     className="h-9 text-xs font-mono"
                   />
@@ -432,6 +452,7 @@ export default function AdminSettings() {
                     type="email"
                     value={branchContactEmail}
                     onChange={(e) => setBranchContactEmail(e.target.value)}
+                    disabled={isWardenOnly}
                     placeholder="office@hostelcampus.in"
                     className="h-9 text-xs"
                   />
@@ -446,6 +467,7 @@ export default function AdminSettings() {
                   <Input
                     value={branchAddress}
                     onChange={(e) => setBranchAddress(e.target.value)}
+                    disabled={isWardenOnly}
                     placeholder="Plot 42, Student Living Zone"
                     className="h-9 text-xs"
                   />
@@ -457,6 +479,7 @@ export default function AdminSettings() {
                   <Input
                     value={branchCity}
                     onChange={(e) => setBranchCity(e.target.value)}
+                    disabled={isWardenOnly}
                     placeholder="Kota"
                     className="h-9 text-xs"
                   />
@@ -469,6 +492,7 @@ export default function AdminSettings() {
                     <Input
                       value={branchState}
                       onChange={(e) => setBranchState(e.target.value)}
+                      disabled={isWardenOnly}
                       placeholder="Rajasthan"
                       className="h-9 text-xs"
                     />
@@ -478,6 +502,7 @@ export default function AdminSettings() {
                     <Input
                       value={branchPincode}
                       onChange={(e) => setBranchPincode(e.target.value)}
+                      disabled={isWardenOnly}
                       placeholder="324005"
                       className="h-9 text-xs font-mono"
                     />
@@ -485,16 +510,18 @@ export default function AdminSettings() {
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-border flex justify-end">
-                <Button
-                  onClick={handleSaveBranchProfile}
-                  disabled={savingBranch}
-                  className="gap-2 font-semibold text-xs h-9 px-5 shadow-sm"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{savingBranch ? 'Updating...' : 'Save Branch Details'}</span>
-                </Button>
-              </div>
+              {!isWardenOnly && (
+                <div className="pt-4 border-t border-border flex justify-end">
+                  <Button
+                    onClick={handleSaveBranchProfile}
+                    disabled={savingBranch}
+                    className="gap-2 font-semibold text-xs h-9 px-5 shadow-sm"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingBranch ? 'Updating...' : 'Save Branch Details'}</span>
+                  </Button>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -510,17 +537,21 @@ export default function AdminSettings() {
                     Fee Policies &amp; Living Rules
                   </CardTitle>
                   <CardDescription className="text-xs mt-1">
-                    Policy settings for <strong>{branchDisplay}</strong>. Isolated strictly to this branch.
+                    {isWardenOnly
+                      ? <>Read-only rules for <strong>{branchDisplay}</strong>. Fee policy amounts are restricted to Hostel Admin.</>
+                      : <>Policy settings for <strong>{branchDisplay}</strong>. Isolated strictly to this branch.</>}
                   </CardDescription>
                 </div>
-                <Button
-                  onClick={handleSaveOperations}
-                  disabled={savingOperations}
-                  className="gap-1.5 h-9 text-xs font-semibold"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{savingOperations ? 'Saving...' : 'Save Policies'}</span>
-                </Button>
+                {!isWardenOnly && (
+                  <Button
+                    onClick={handleSaveOperations}
+                    disabled={savingOperations}
+                    className="gap-1.5 h-9 text-xs font-semibold"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingOperations ? 'Saving...' : 'Save Policies'}</span>
+                  </Button>
+                )}
               </div>
             </CardHeader>
             <CardContent className="space-y-5 pt-6">
@@ -537,6 +568,7 @@ export default function AdminSettings() {
                     max="60"
                     value={gracePeriodDays}
                     onChange={(e) => setGracePeriodDays(Math.max(0, parseInt(e.target.value) || 0))}
+                    disabled={isWardenOnly}
                     className="h-9 text-xs"
                   />
                   <p className="text-[11px] text-muted-foreground">Days after monthly anchor due date before late fees start.</p>
@@ -549,12 +581,14 @@ export default function AdminSettings() {
                     Late Fee / Day (₹)
                   </Label>
                   <Input
-                    type="number"
+                    type={isWardenOnly ? 'text' : 'number'}
                     min="0"
                     max="10000"
-                    value={lateFeePerDay}
+                    value={isWardenOnly ? MASKED_FINANCIAL_VALUE : lateFeePerDay}
                     onChange={(e) => setLateFeePerDay(Math.max(0, parseFloat(e.target.value) || 0))}
-                    className="h-9 text-xs"
+                    disabled={isWardenOnly}
+                    readOnly={isWardenOnly}
+                    className={`h-9 text-xs ${isWardenOnly ? 'font-mono tracking-widest' : ''}`}
                   />
                   <p className="text-[11px] text-muted-foreground">Daily overdue penalty applied to unpaid dues.</p>
                 </div>
@@ -566,12 +600,14 @@ export default function AdminSettings() {
                     Default Security Deposit (₹)
                   </Label>
                   <Input
-                    type="number"
+                    type={isWardenOnly ? 'text' : 'number'}
                     min="0"
                     max="500000"
-                    value={securityDeposit}
+                    value={isWardenOnly ? MASKED_FINANCIAL_VALUE : securityDeposit}
                     onChange={(e) => setSecurityDeposit(Math.max(0, parseFloat(e.target.value) || 0))}
-                    className="h-9 text-xs"
+                    disabled={isWardenOnly}
+                    readOnly={isWardenOnly}
+                    className={`h-9 text-xs ${isWardenOnly ? 'font-mono tracking-widest' : ''}`}
                   />
                   <p className="text-[11px] text-muted-foreground">Prefilled refundable deposit for new admissions.</p>
                 </div>
@@ -586,6 +622,7 @@ export default function AdminSettings() {
                     type="time"
                     value={curfewTime}
                     onChange={(e) => setCurfewTime(e.target.value)}
+                    disabled={isWardenOnly}
                     className="h-9 text-xs"
                   />
                   <p className="text-[11px] text-muted-foreground">Hostel night entry closing time.</p>
@@ -603,22 +640,25 @@ export default function AdminSettings() {
                     max="31"
                     value={monthlyRentDueDay}
                     onChange={(e) => setMonthlyRentDueDay(Math.max(1, Math.min(31, parseInt(e.target.value) || 1)))}
+                    disabled={isWardenOnly}
                     className="h-9 text-xs"
                   />
                   <p className="text-[11px] text-muted-foreground">Day of month (1-31) when fee cycle invoices fall due.</p>
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-border flex justify-end">
-                <Button
-                  onClick={handleSaveOperations}
-                  disabled={savingOperations}
-                  className="gap-2 font-semibold text-xs h-9 px-5 shadow-sm"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{savingOperations ? 'Updating...' : 'Save Policies'}</span>
-                </Button>
-              </div>
+              {!isWardenOnly && (
+                <div className="pt-4 border-t border-border flex justify-end">
+                  <Button
+                    onClick={handleSaveOperations}
+                    disabled={savingOperations}
+                    className="gap-2 font-semibold text-xs h-9 px-5 shadow-sm"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingOperations ? 'Updating...' : 'Save Policies'}</span>
+                  </Button>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -730,91 +770,22 @@ export default function AdminSettings() {
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl border border-primary/30 bg-primary/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="text-xs space-y-1">
-                  <p className="font-bold text-foreground">Dynamic Student Registration Form Builder</p>
-                  <p className="text-muted-foreground">
-                    Customize registration sections, custom admission fields, branch overrides, and Level 2 requests.
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => navigate('/admin/registration-form')}
-                  className="gap-1.5 h-8 text-xs font-semibold shrink-0"
-                >
-                  <Sliders className="w-3.5 h-3.5" />
-                  <span>Open Form Builder</span>
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* 5. BILLING & SUBSCRIPTION */}
-        <TabsContent value="billing" className="space-y-6 mt-4">
-          <Card className="border-border">
-            <CardHeader className="pb-4 border-b border-border/60">
-              <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle className="text-base font-bold flex items-center gap-2">
-                    <CreditCard className="w-4 h-4 text-primary" />
-                    Hosteliq SaaS Subscription &amp; Branch Entitlements
-                  </CardTitle>
-                  <CardDescription className="text-xs mt-1">
-                    Your active SaaS subscription tier dictates the maximum number of branches and total bed capacity.
-                  </CardDescription>
-                </div>
-                <Button
-                  onClick={() => navigate('/admin/billing')}
-                  className="gap-1.5 h-8 text-xs font-semibold"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Upgrade Plan</span>
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="pt-6 space-y-5">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
-                  <div className="text-xs text-muted-foreground font-semibold uppercase">Active Plan</div>
-                  <div className="text-xl font-bold text-foreground mt-1">{subscriptionData.planName}</div>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">Cycle: {subscriptionData.billingCycle}</p>
-                </div>
-
-                <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
-                  <div className="text-xs text-muted-foreground font-semibold uppercase">Branch Entitlement</div>
-                  <div className="text-xl font-bold text-primary mt-1">
-                    {usedBranches} / {subscriptionData.maxBranches || '1'}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
-                    {subscriptionData.maxBranches && usedBranches >= subscriptionData.maxBranches
-                      ? 'Branch capacity limit reached'
-                      : 'Slots available'}
-                  </p>
-                </div>
-
-                <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
-                  <div className="text-xs text-muted-foreground font-semibold uppercase">Bed Capacity</div>
-                  <div className="text-xl font-bold text-emerald-400 mt-1">
-                    {usedBeds} / {subscriptionData.maxBeds ? subscriptionData.maxBeds : 'Unlimited'}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">Total resident capacity</p>
-                </div>
-              </div>
-
-              {subscriptionData.maxBranches && usedBranches >= subscriptionData.maxBranches && (
-                <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 flex items-center justify-between">
-                  <div className="text-xs text-amber-300">
-                    <strong>Capacity Notice: </strong> You have used all {subscriptionData.maxBranches} branches included in your current plan. To add more hostel properties, please upgrade your subscription.
+              {!isWardenOnly && (
+                <div className="p-4 rounded-xl border border-primary/30 bg-primary/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs space-y-1">
+                    <p className="font-bold text-foreground">Dynamic Student Registration Form Builder</p>
+                    <p className="text-muted-foreground">
+                      Customize registration sections, custom admission fields, branch overrides, and Level 2 requests.
+                    </p>
                   </div>
                   <Button
+                    type="button"
                     size="sm"
-                    onClick={() => navigate('/admin/billing')}
-                    className="text-xs font-semibold gap-1.5 shrink-0 ml-4"
+                    onClick={() => navigate('/admin/registration-form')}
+                    className="gap-1.5 h-8 text-xs font-semibold shrink-0"
                   >
-                    <span>View Upgrade Plans</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
+                    <Sliders className="w-3.5 h-3.5" />
+                    <span>Open Form Builder</span>
                   </Button>
                 </div>
               )}
@@ -822,14 +793,89 @@ export default function AdminSettings() {
           </Card>
         </TabsContent>
 
-        {/* 6. POLICIES & DOCUMENTS */}
-        <TabsContent value="policies" className="space-y-6 mt-4">
-          <AdminPolicyManagement
-            selectedHostel={selectedHostel}
-            selectedHostelId={selectedHostelId}
-            branchName={branchDisplay}
-          />
-        </TabsContent>
+        {/* 5. BILLING & SUBSCRIPTION (Admin Only — never exposed to Warden) */}
+        {!isWardenOnly && (
+          <TabsContent value="billing" className="space-y-6 mt-4">
+            <Card className="border-border">
+              <CardHeader className="pb-4 border-b border-border/60">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle className="text-base font-bold flex items-center gap-2">
+                      <CreditCard className="w-4 h-4 text-primary" />
+                      Hosteliq SaaS Subscription &amp; Branch Entitlements
+                    </CardTitle>
+                    <CardDescription className="text-xs mt-1">
+                      Your active SaaS subscription tier dictates the maximum number of branches and total bed capacity.
+                    </CardDescription>
+                  </div>
+                  <Button
+                    onClick={() => navigate('/admin/billing')}
+                    className="gap-1.5 h-8 text-xs font-semibold"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Upgrade Plan</span>
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="pt-6 space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
+                    <div className="text-xs text-muted-foreground font-semibold uppercase">Active Plan</div>
+                    <div className="text-xl font-bold text-foreground mt-1">{subscriptionData.planName}</div>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">Cycle: {subscriptionData.billingCycle}</p>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
+                    <div className="text-xs text-muted-foreground font-semibold uppercase">Branch Entitlement</div>
+                    <div className="text-xl font-bold text-primary mt-1">
+                      {usedBranches} / {subscriptionData.maxBranches || '1'}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      {subscriptionData.maxBranches && usedBranches >= subscriptionData.maxBranches
+                        ? 'Branch capacity limit reached'
+                        : 'Slots available'}
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-border/80 bg-secondary/20">
+                    <div className="text-xs text-muted-foreground font-semibold uppercase">Bed Capacity</div>
+                    <div className="text-xl font-bold text-emerald-400 mt-1">
+                      {usedBeds} / {subscriptionData.maxBeds ? subscriptionData.maxBeds : 'Unlimited'}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">Total resident capacity</p>
+                  </div>
+                </div>
+
+                {subscriptionData.maxBranches && usedBranches >= subscriptionData.maxBranches && (
+                  <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 flex items-center justify-between">
+                    <div className="text-xs text-amber-300">
+                      <strong>Capacity Notice: </strong> You have used all {subscriptionData.maxBranches} branches included in your current plan. To add more hostel properties, please upgrade your subscription.
+                    </div>
+                    <Button
+                      size="sm"
+                      onClick={() => navigate('/admin/billing')}
+                      className="text-xs font-semibold gap-1.5 shrink-0 ml-4"
+                    >
+                      <span>View Upgrade Plans</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </Button>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
+
+        {/* 6. POLICIES & DOCUMENTS (Admin Only) */}
+        {!isWardenOnly && (
+          <TabsContent value="policies" className="space-y-6 mt-4">
+            <AdminPolicyManagement
+              selectedHostel={selectedHostel}
+              selectedHostelId={selectedHostelId}
+              branchName={branchDisplay}
+            />
+          </TabsContent>
+        )}
 
         {/* 7. SECURITY & ACCESS */}
         <TabsContent value="security" className="space-y-6 mt-4">

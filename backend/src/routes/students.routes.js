@@ -41,17 +41,17 @@ router.get('/me', getStudent); // student self-profile
 router.get('/alerts/count', adminOrWarden, getAlertsCount);
 router.get('/alerts', adminOrWarden, getAlertStudents);
 router.get('/pending-registrations', adminOrWarden, getPendingRegistrations);
-router.post('/approve-registration/:id', adminOnly, approveRegistration);
-router.post('/approve-and-register/:id', adminOnly, approveAndRegisterStudent);
-router.post('/reject-registration/:id', adminOnly, rejectRegistration);
+router.post('/approve-registration/:id', adminOrWarden, approveRegistration);
+router.post('/approve-and-register/:id', adminOrWarden, approveAndRegisterStudent);
+router.post('/reject-registration/:id', adminOrWarden, rejectRegistration);
 router.post('/force-resend-unconfirmed', adminOnly, forceResendUnconfirmedStudents);
 router.post('/:id/resend-invite', adminOnly, resendStudentInvitation);
 router.get('/:id/detail', adminOrWarden, getStudentDetail);
 router.get('/:id/policy-acceptances', adminOrWarden, getStudentPolicyAcceptances);
 router.get('/:id/activity', adminOrWarden, getStudentActivity);
 router.get('/', adminOrWarden, getAllStudents);
-router.post('/', adminOnly, createStudent);
-router.post('/register', adminOnly, createStudent);
+router.post('/', adminOrWarden, createStudent);
+router.post('/register', adminOrWarden, createStudent);
 router.get('/:id', adminOrWardenOrStudentSelf, getStudent); // admin/warden (branch-scoped) or own student
 router.put('/:id', adminOnly, updateStudent);
 router.delete('/:id', adminOnly, deleteStudent);

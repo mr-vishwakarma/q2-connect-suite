@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { protect } = require('../middleware/auth.middleware');
 const { resolveTenantContext, requireTenantContext } = require('../middleware/tenant.middleware');
-const { adminOnly } = require('../middleware/admin.middleware');
+const { adminOnly, adminOrWarden } = require('../middleware/admin.middleware');
 
 const {
   getFees,
@@ -21,15 +21,15 @@ const {
 router.use(protect, resolveTenantContext, requireTenantContext);
 
 // Dashboard & Calculations
-router.get('/dashboard', adminOnly, getFeeManagementDashboard);
-router.get('/calculate', adminOnly, calculatePayableFeeEndpoint);
+router.get('/dashboard', adminOrWarden, getFeeManagementDashboard);
+router.get('/calculate', adminOrWarden, calculatePayableFeeEndpoint);
 router.get('/student-summary', getStudentFeeSummary);
 
 // Collect payment (atomic operation)
-router.post('/collect', adminOnly, collectPayment);
+router.post('/collect', adminOrWarden, collectPayment);
 
 // Send fee statement/reminder email
-router.post('/send-reminder/:studentId', adminOnly, sendFeeReminderEmail);
+router.post('/send-reminder/:studentId', adminOrWarden, sendFeeReminderEmail);
 
 // Fees
 router.get('/', getFees);

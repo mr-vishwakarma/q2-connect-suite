@@ -24,12 +24,12 @@ import {
 export const ADMIN_NAV_LINKS = [
   { to: '/admin/dashboard', icon: LayoutDashboard, label: 'Dashboard', allowWarden: true },
   { to: '/admin/analytics', icon: BarChart, label: 'Analytics', featureKey: 'advanced_analytics', allowWarden: false },
-  { to: '/admin/register-student', icon: UserPlus, label: 'Register Student', featureKey: 'student_management', allowWarden: false },
+  { to: '/admin/register-student', icon: UserPlus, label: 'Register Student', featureKey: 'student_management', allowWarden: true },
   { to: '/admin/students', icon: Users, label: 'All Students', featureKey: 'student_management', allowWarden: true },
   { to: '/admin/registration-form', icon: SlidersHorizontal, label: 'Registration Form', featureKey: 'registration_form_builder', allowWarden: false },
-  { to: '/admin/fees', icon: DollarSign, label: 'Fee Management', featureKey: 'fee_management', allowWarden: false },
+  { to: '/admin/fees', icon: DollarSign, label: 'Fee Management', featureKey: 'fee_management', allowWarden: true },
   { to: '/admin/billing', icon: CreditCard, label: 'SaaS Billing', allowWarden: false },
-  { to: '/admin/rooms', icon: Building2, label: 'Room Management', featureKey: 'room_management', allowWarden: false },
+  { to: '/admin/rooms', icon: Building2, label: 'Room Management', featureKey: 'room_management', allowWarden: true },
   { to: '/admin/attendance', icon: UserCheck, label: 'Attendance & Passes', featureKey: 'attendance', allowWarden: true },
   { to: '/admin/expenses', icon: Receipt, label: 'Expense Tracker', featureKey: 'expense_management', allowWarden: false },
   { to: '/admin/cashflow', icon: DollarSign, label: 'Cashflow & P&L', featureKey: 'expense_management', allowWarden: false },
@@ -42,6 +42,6 @@ export const ADMIN_NAV_LINKS = [
   { to: '/admin/support', icon: LifeBuoy, label: 'Support', allowWarden: true },
   { to: '/admin/admin-management', icon: Shield, label: 'Admin Management', allowWarden: false },
   { to: '/admin/hostel-profile', icon: Globe, label: 'Complete Hostel Profile', allowWarden: false },
-  { to: '/admin/settings', icon: Settings, label: 'Settings', allowWarden: false },
+  { to: '/admin/settings', icon: Settings, label: 'Settings', allowWarden: true },
 ] as const;
 

@@ -65,6 +65,9 @@ const ProtectedAdminRoute = lazy(() =>
 const AdminOnlyRoute = lazy(() =>
   import("@/components/auth/ProtectedAdminRoute").then((m) => ({ default: m.AdminOnlyRoute }))
 );
+const FeatureRoute = lazy(() =>
+  import("@/components/auth/ProtectedAdminRoute").then((m) => ({ default: m.FeatureRoute }))
+);
 const ProtectedStudentRoute = lazy(() =>
   import("@/components/auth/ProtectedStudentRoute").then((m) => ({ default: m.ProtectedStudentRoute }))
 );
@@ -315,28 +318,28 @@ const App = () => (
                 <Route index element={<Navigate to="/admin/dashboard" replace />} />
                 <Route path="dashboard" element={<AdminDashboard />} />
                 <Route path="analytics" element={<AdminOnlyRoute><AdminAnalytics /></AdminOnlyRoute>} />
-                <Route path="register-student" element={<AdminOnlyRoute><RegisterStudent /></AdminOnlyRoute>} />
+                <Route path="register-student" element={<FeatureRoute featureKey="student_management"><RegisterStudent /></FeatureRoute>} />
                 <Route path="registration-form" element={<AdminOnlyRoute><RegistrationFormBuilder /></AdminOnlyRoute>} />
-                <Route path="complaints" element={<AdminComplaints />} />
-                <Route path="suggestions" element={<AdminSuggestions />} />
-                <Route path="students" element={<AllStudents />} />
-                <Route path="students/:id" element={<StudentDetail />} />
+                <Route path="complaints" element={<FeatureRoute featureKey="complaints"><AdminComplaints /></FeatureRoute>} />
+                <Route path="suggestions" element={<FeatureRoute featureKey="complaints"><AdminSuggestions /></FeatureRoute>} />
+                <Route path="students" element={<FeatureRoute featureKey="student_management"><AllStudents /></FeatureRoute>} />
+                <Route path="students/:id" element={<FeatureRoute featureKey="student_management"><StudentDetail /></FeatureRoute>} />
                 <Route path="support" element={<AdminSupportTickets />} />
-                <Route path="alerts" element={<AdminAlerts />} />
+                <Route path="alerts" element={<FeatureRoute featureKey="fee_management"><AdminAlerts /></FeatureRoute>} />
                 <Route path="admin-management" element={<AdminOnlyRoute><AdminManagement /></AdminOnlyRoute>} />
                 <Route path="admins" element={<Navigate to="/admin/admin-management" replace />} />
-                <Route path="fees" element={<AdminOnlyRoute><FeeManagement /></AdminOnlyRoute>} />
+                <Route path="fees" element={<FeatureRoute featureKey="fee_management"><FeeManagement /></FeatureRoute>} />
                 <Route path="payments" element={<Navigate to="/admin/fees" replace />} />
                 <Route path="billing" element={<AdminOnlyRoute><Billing /></AdminOnlyRoute>} />
-                <Route path="rooms" element={<AdminOnlyRoute><RoomManagement /></AdminOnlyRoute>} />
-                <Route path="attendance" element={<AttendanceManagement />} />
+                <Route path="rooms" element={<FeatureRoute featureKey="room_management"><RoomManagement /></FeatureRoute>} />
+                <Route path="attendance" element={<FeatureRoute featureKey="attendance"><AttendanceManagement /></FeatureRoute>} />
                 <Route path="expenses" element={<AdminOnlyRoute><ExpenseManagement /></AdminOnlyRoute>} />
                 <Route path="cashflow" element={<AdminOnlyRoute><CashflowAnalyzer /></AdminOnlyRoute>} />
-                <Route path="leave-requests" element={<LeaveRequests />} />
-                <Route path="laundry" element={<LaundryManagement />} />
-                <Route path="settings" element={<AdminOnlyRoute><AdminSettings /></AdminOnlyRoute>} />
+                <Route path="leave-requests" element={<FeatureRoute featureKey="mess_management"><LeaveRequests /></FeatureRoute>} />
+                <Route path="laundry" element={<FeatureRoute featureKey="laundry"><LaundryManagement /></FeatureRoute>} />
+                <Route path="settings" element={<AdminSettings />} />
                 <Route path="hostel-profile" element={<AdminOnlyRoute><HostelPublicProfile /></AdminOnlyRoute>} />
-                <Route path="notifications" element={<Notifications />} />
+                <Route path="notifications" element={<FeatureRoute featureKey="notifications"><Notifications /></FeatureRoute>} />
               </Route>
 
               {/* Platform Super Admin Protected Routes */}

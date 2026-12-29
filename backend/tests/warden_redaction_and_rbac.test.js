@@ -18,6 +18,7 @@ const {
   redactPaymentRecord,
   redactDepositRecord,
   redactFeeSummaryPayload,
+  redactFeeDashboardSummary,
   redactHostelFinancialSettings,
   redactSettingsDoc,
   redactOrganizationForNonAdmin,
@@ -114,6 +115,34 @@ describe('wardenRedaction server-side financial & KYC masking', () => {
     assert.equal(sDoc.curfewTime, '22:00');
   });
 
+  it('redacts Fee Management dashboard aggregate summary KPIs for Warden while preserving Admin view and totalStudents', () => {
+    const payload = {
+      students: [{ id: 'st1', fees: 8500 }],
+      summary: {
+        totalStudents: 25,
+        totalExpected: 200000,
+        totalCollected: 150000,
+        totalPending: 50000,
+        overdueAmount: 20000,
+        upcomingAmount: 30000,
+        collectionRate: 75,
+      },
+    };
+    const w = redactFeeDashboardSummary(payload, WARDEN);
+    assert.equal(w.summary.totalStudents, 25);
+    assert.equal(w.summary.totalExpected, null);
+    assert.equal(w.summary.totalCollected, null);
+    assert.equal(w.summary.totalPending, null);
+    assert.equal(w.summary.overdueAmount, null);
+    assert.equal(w.summary.upcomingAmount, null);
+    assert.equal(w.summary.collectionRate, null);
+    assert.equal(w.students[0].fees, 8500);
+
+    const a = redactFeeDashboardSummary(payload, ADMIN);
+    assert.equal(a.summary.totalCollected, 150000);
+    assert.equal(a.summary.collectionRate, 75);
+  });
+
   it('strips sensitive KYC fields from Organization for Warden and Student, preserves for Admin and Super Admin', () => {
     const org = {
       _id: 'o1', name: 'Sunrise', slug: 'sunrise', status: 'ACTIVE',
@@ -150,19 +179,40 @@ describe('Backend RBAC & scoping hardening', () => {
     assert.ok(names.includes('adminOrWarden'), `Expected adminOrWarden on /analytics, got: ${names.join(', ')}`);
   });
 
-  it('receipt.service blocks Warden from reading full financial receipts with 403', async () => {
+  it('receipt.service allows Warden only under tenant & branch scope (never cross-branch)', async () => {
     const src = fs.readFileSync(path.join(__dirname, '../src/services/receipt.service.js'), 'utf8');
-    assert.ok(src.includes("user.role === 'warden' && !isSuperAdmin"), 'receipt.service.js must explicitly block warden role');
+    assert.ok(src.includes('assertHostelAccess({ user, tenant }, payment)'), 'receipt.service.js must enforce assertHostelAccess for staff receipts');
+    assert.ok(src.includes('organizationId: orgId'), 'receipt.service.js must enforce organizationId scoping');
   });
 
   it('ROLE_DEFAULT_PERMISSIONS documents canonical WARDEN operational permissions', () => {
     assert.deepEqual([...ROLE_DEFAULT_PERMISSIONS[SAAS_ROLES.WARDEN]], [
       PERMISSIONS.STUDENTS_VIEW,
+      PERMISSIONS.STUDENTS_CREATE,
       PERMISSIONS.ROOMS_VIEW,
+      PERMISSIONS.ROOMS_MANAGE,
+      PERMISSIONS.FEES_VIEW,
+      PERMISSIONS.FEES_COLLECT,
     ]);
   });
 
-  it('dashboard, hostel, notifications, and upload controllers enforce branch & category guards', () => {
+  it('fees, rooms, laundry, and dashboard controllers enforce branch scoping', () => {
+    const feesSrc = fs.readFileSync(path.join(__dirname, '../src/controllers/fees.controller.js'), 'utf8');
+    assert.ok(feesSrc.includes('redactFeeDashboardSummary(data, req.user)'), 'fees.controller must redact aggregate summary for Warden');
+    assert.ok(feesSrc.includes('assertHostelAccess(req, hostel)'), 'fees.controller must check assertHostelAccess on explicit hostel');
+    assert.ok(feesSrc.includes('assertHostelAccess(req, student)'), 'fees.controller must check assertHostelAccess on student mutations');
+    assert.ok(feesSrc.includes('assertHostelAccess(req, targetStudent)'), 'fees.controller must check assertHostelAccess on calculate');
+
+    const roomsSrc = fs.readFileSync(path.join(__dirname, '../src/controllers/rooms.controller.js'), 'utf8');
+    assert.ok(roomsSrc.includes('assignStudentToRoom'), 'rooms.controller must export assignStudentToRoom');
+    assert.ok(roomsSrc.includes('assertHostelAccess(req, room)'), 'rooms.controller must check assertHostelAccess on room');
+
+    const laundrySrc = fs.readFileSync(path.join(__dirname, '../src/controllers/laundry.controller.js'), 'utf8');
+    assert.ok(laundrySrc.includes('assertHostelAccess(req, hostelDoc || queryHostel)'), 'laundry.controller must check assertHostelAccess on getLaundryConfig');
+
+    const featureSrc = fs.readFileSync(path.join(__dirname, '../src/services/feature.service.js'), 'utf8');
+    assert.ok(featureSrc.includes("key: 'notifications'"), 'feature.service DEFAULT_FEATURES must include notifications');
+
     const dashboardSrc = fs.readFileSync(path.join(__dirname, '../src/controllers/dashboard.controller.js'), 'utf8');
     assert.ok(dashboardSrc.includes('assertHostelAccess(req, hostel)'), 'dashboard.controller must check assertHostelAccess');
 
