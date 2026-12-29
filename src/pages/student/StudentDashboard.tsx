@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import { DashboardLayout } from '@/components/dashboard/DashboardLayout';
@@ -26,6 +26,8 @@ import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'react-toastify';
 import { MealRatingWidget } from '@/components/student/MealRatingWidget';
+import { HostelIssuesCard } from '@/components/student/HostelIssuesCard';
+import { CommunityIssuesModal } from '@/components/student/CommunityIssuesModal';
 import { dashboardService } from '@/services/api';
 
 interface StudentData {
@@ -45,8 +47,29 @@ interface StudentData {
 
 export default function StudentDashboard() {
   const { user, profile, loading: authLoading } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const idCardRef = useRef<HTMLDivElement>(null);
   const [showMealWidget, setShowMealWidget] = useState(false);
+  const [issuesModalOpen, setIssuesModalOpen] = useState(false);
+  const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
+
+  // Support deep link from notifications: /student/dashboard?issues=open&issueId=...
+  useEffect(() => {
+    if (searchParams.get('issues') === 'open') {
+      const targetId = searchParams.get('issueId');
+      setSelectedIssueId(targetId || null);
+      setIssuesModalOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('issues');
+      next.delete('issueId');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  const handleOpenIssuesBoard = useCallback((issueId?: string) => {
+    setSelectedIssueId(issueId || null);
+    setIssuesModalOpen(true);
+  }, []);
 
   // Defer secondary MealRatingWidget slightly after initial viewport paint
   useEffect(() => {
@@ -438,9 +461,25 @@ export default function StudentDashboard() {
             ) : (
               <Skeleton className="h-44 w-full rounded-xl" />
             )}
+
+            <HostelIssuesCard
+              hostelKey={studentData?.hostel ?? profile?.hostel ?? null}
+              enabled={Boolean(user && user.role === 'student')}
+              onOpenBoard={handleOpenIssuesBoard}
+            />
           </motion.div>
         </div>
       </div>
+
+      <CommunityIssuesModal
+        open={issuesModalOpen}
+        onOpenChange={(next) => {
+          setIssuesModalOpen(next);
+          if (!next) setSelectedIssueId(null);
+        }}
+        hostelKey={studentData?.hostel ?? profile?.hostel ?? null}
+        initialIssueId={selectedIssueId}
+      />
     </DashboardLayout>
   );
 }

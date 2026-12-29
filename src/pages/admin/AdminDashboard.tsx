@@ -410,13 +410,22 @@ export default function AdminDashboard() {
               </div>
 
               {/* Footer Button: Manage Complaints */}
-              <Link
-                to="/admin/complaints"
-                className="w-full mt-auto py-1.5 sm:py-2 px-2.5 sm:px-3 bg-secondary/40 hover:bg-secondary/80 border border-border/50 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-medium flex items-center justify-between transition-colors text-foreground"
-              >
-                <span className="truncate">Manage Complaints</span>
-                <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-muted-foreground shrink-0" />
-              </Link>
+              <div className="mt-auto space-y-1.5">
+                <Link
+                  to="/admin/complaints"
+                  className="w-full py-1.5 sm:py-2 px-2.5 sm:px-3 bg-secondary/40 hover:bg-secondary/80 border border-border/50 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-medium flex items-center justify-between transition-colors text-foreground"
+                >
+                  <span className="truncate">Manage Complaints</span>
+                  <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-muted-foreground shrink-0" />
+                </Link>
+                <Link
+                  to="/admin/complaints?tab=community"
+                  className="w-full py-1 px-2.5 sm:px-3 bg-primary/10 hover:bg-primary/20 border border-primary/25 rounded-lg text-[9px] sm:text-[11px] font-semibold flex items-center justify-between transition-colors text-primary"
+                >
+                  <span className="truncate">Community Issues Board</span>
+                  <ChevronRight className="w-3 h-3 shrink-0" />
+                </Link>
+              </div>
             </CardContent>
           </Card>
         </motion.div>
