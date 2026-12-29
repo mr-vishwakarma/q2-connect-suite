@@ -215,6 +215,7 @@ vi.mock('recharts', async () => {
 });
 
 import AdminDashboard from '@/pages/admin/AdminDashboard';
+import { dashboardService } from '@/services/api';
 import AdminAlerts from '@/pages/admin/AdminAlerts';
 import AllStudents from '@/pages/admin/AllStudents';
 import FeeManagement from '@/pages/admin/FeeManagement';
@@ -325,6 +326,22 @@ describe('Warden Navigation Parity, Fee Masking, Settings & Dashboard', () => {
     await waitFor(() => expect(screen.getByText('Menu Ratings Overview')).toBeInTheDocument());
 
     expect(screen.getByText(/Warden, Sunrise Main Branch/)).toBeInTheDocument();
+    expect(screen.getByText('Riya Warden!')).toBeInTheDocument();
+    expect(screen.queryByText(/Deepak Giri/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/View Leave Records/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Total Students')).toBeInTheDocument();
+    expect(screen.getByText('Total Complaints')).toBeInTheDocument();
+    expect(screen.getByText('Total Suggestions')).toBeInTheDocument();
+    expect(screen.getAllByText('42').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('New Complaints')).toBeInTheDocument();
+    expect(screen.getByText('Daily Complaints')).toBeInTheDocument();
+    expect(screen.getByText('Distribution')).toBeInTheDocument();
+    expect(screen.getByText('New Suggestions')).toBeInTheDocument();
+    expect(screen.getByText('Manage Complaints')).toBeInTheDocument();
+    expect(screen.getByText('Community Issues Board')).toBeInTheDocument();
+    expect(screen.getByText('Manage Suggestions')).toBeInTheDocument();
+    expect(screen.getByText('4.5')).toBeInTheDocument();
+    expect(screen.getByText(/12 ratings/)).toBeInTheDocument();
     expect(screen.queryByText('Available Hostel Modules')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /View Details/i })).not.toBeInTheDocument();
 
@@ -357,14 +374,17 @@ describe('Warden Navigation Parity, Fee Masking, Settings & Dashboard', () => {
 
     wrap(<AdminDashboard />);
     await waitFor(() => expect(screen.getByText(/Manager, Sunrise Main Branch/)).toBeInTheDocument());
+    expect(screen.getByText('Hostel Admin!')).toBeInTheDocument();
+    expect(screen.queryByText(/View Leave Records/i)).not.toBeInTheDocument();
     expect(screen.queryByTestId('warden-financial-overview')).not.toBeInTheDocument();
     expect(screen.queryByText('Available Hostel Modules')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /View Details/i })).toHaveAttribute('href', '/admin/analytics');
   });
 
-  it('keeps Settings icon button accessible to both Warden and Admin in AdminTopBar', () => {
-    const { rerender } = wrap(<AdminTopBar title="Sunrise" subtitle="Warden Dashboard" />);
+  it('keeps Settings icon button accessible and scopes black header strictly to dashboard variant in AdminTopBar', () => {
+    const { container, rerender } = wrap(<AdminTopBar title="Sunrise" subtitle="Warden Dashboard" variant="dashboard" />);
     expect(screen.getByLabelText('Settings')).toBeInTheDocument();
+    expect(container.querySelector('header')?.className).toContain('bg-black');
 
     mockAuthState = {
       ...mockAuthState,
@@ -376,11 +396,13 @@ describe('Warden Navigation Parity, Fee Masking, Settings & Dashboard', () => {
     rerender(
       <QueryClientProvider client={qc}>
         <MemoryRouter>
-          <AdminTopBar title="Sunrise" subtitle="Manager Dashboard" />
+          <AdminTopBar title="Fee Management" />
         </MemoryRouter>
       </QueryClientProvider>
     );
     expect(screen.getByLabelText('Settings')).toBeInTheDocument();
+    expect(container.querySelector('header')?.className).toContain('bg-card');
+    expect(container.querySelector('header')?.className).not.toContain('bg-black');
   });
 
   it('masks aggregate KPI cards and hides Export XLS in FeeManagement for Warden while keeping individual student fees visible', async () => {
@@ -473,5 +495,33 @@ describe('Warden Navigation Parity, Fee Masking, Settings & Dashboard', () => {
     wrap(<Notifications />, ['/admin/notifications']);
     await waitFor(() => expect(screen.getByText('Sent Notifications')).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: /Send Notification/i })).not.toBeInTheDocument();
+  });
+
+  it('renders live complaints, suggestions, and accurate distribution percentages without showing empty states', async () => {
+    vi.mocked(dashboardService.getAdminDashboard).mockResolvedValueOnce({
+      data: {
+        stats: { totalStudents: 5, totalComplaints: 2, totalSuggestions: 1, studentsTrend: '+25%', complaintsTrend: '-10%', suggestionsTrend: '+100%' },
+        complaintsSummary: { today: 1, thisWeek: 2, thisMonth: 2 },
+        recentComplaints: [
+          { _id: 'c1', title: 'WiFi down on 2nd floor', description: 'No signal', createdAt: '2026-12-29T10:00:00.000Z', category: 'WiFi', tag: 'WiFi' },
+        ],
+        recentSuggestions: [
+          { _id: 'sg1', title: 'Add water cooler', description: 'Near study hall', createdAt: '2026-12-29T09:00:00.000Z' },
+        ],
+        complaintsData: [{ name: 'Dec 28', value: 1 }, { name: 'Dec 29', value: 1 }],
+        allocationDistribution: { total: 5, allocated: 0, pending: 5, vacant: 0 },
+        ratingSummary: { averageRating: 4.2, totalRatings: 9 },
+      },
+    } as never);
+
+    wrap(<AdminDashboard />);
+    await waitFor(() => expect(screen.getByText('WiFi down on 2nd floor')).toBeInTheDocument());
+    expect(screen.getByText('Add water cooler')).toBeInTheDocument();
+    expect(screen.queryByText('No recent complaints logged.')).not.toBeInTheDocument();
+    expect(screen.queryByText('No recent suggestions')).not.toBeInTheDocument();
+    expect(screen.getAllByText('0 (0%)').length).toBe(2);
+    expect(screen.getByText('5 (100%)')).toBeInTheDocument();
+    expect(screen.getByText('4.2')).toBeInTheDocument();
+    expect(screen.getByText(/9 ratings/)).toBeInTheDocument();
   });
 });

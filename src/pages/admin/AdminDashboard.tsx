@@ -9,13 +9,12 @@ import {
   Users,
   MessageSquare,
   Lightbulb,
-  ListChecks,
   ChevronRight,
   ChevronDown,
   BarChart2,
   Star,
   FileText,
-  MessageSquareDiff,
+  Pencil,
   AlertCircle,
   RefreshCw,
   IndianRupee,
@@ -32,6 +31,7 @@ import { Button } from '@/components/ui/button';
 import {
   AreaChart,
   Area,
+  CartesianGrid,
   XAxis,
   YAxis,
   ResponsiveContainer,
@@ -66,10 +66,63 @@ const MASKED_FEE_CHART_SERIES = [
 function MaskedFinancialTooltip({ active, label }: { active?: boolean; label?: string }) {
   if (!active) return null;
   return (
-    <div className="rounded-lg border border-border bg-[#121622] px-2.5 py-1.5 text-[11px] text-white shadow-lg">
+    <div className="rounded-lg border border-white/10 bg-[#121622] px-2.5 py-1.5 text-[11px] text-white shadow-lg">
       <p className="text-zinc-400">{label || 'Period'}</p>
       <p className="font-bold text-white">Value: {MASKED_FINANCIAL_VALUE}</p>
     </div>
+  );
+}
+
+function getTrendPresentation(rawTrend: string | undefined, positiveIsGood: boolean) {
+  const trend = (rawTrend || '+0%').trim();
+  const isNegative = trend.startsWith('-');
+  const arrow = isNegative ? '↓' : '↑';
+  const colorClass = isNegative
+    ? (positiveIsGood ? 'text-rose-400' : 'text-emerald-400')
+    : 'text-emerald-400';
+  return { arrow, text: trend, colorClass };
+}
+
+function EmptyComplaintsIllustration() {
+  return (
+    <svg viewBox="0 0 120 84" className="w-24 h-[68px] sm:w-28 sm:h-[78px]" aria-hidden="true">
+      <defs>
+        <linearGradient id="emptyCompBubble" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#9d8df1" />
+          <stop offset="100%" stopColor="#5b4f9c" />
+        </linearGradient>
+      </defs>
+      <path d="M22 25 L24 29 L28 31 L24 33 L22 37 L20 33 L16 31 L20 29 Z" fill="#6b5ea6" opacity="0.7" />
+      <path d="M16 47 L17.3 49.6 L20 51 L17.3 52.4 L16 55 L14.7 52.4 L12 51 L14.7 49.6 Z" fill="#8b7bd4" opacity="0.8" />
+      <path d="M98 18 L99.4 20.6 L102 22 L99.4 23.4 L98 26 L96.6 23.4 L94 22 L96.6 20.6 Z" fill="#6b5ea6" opacity="0.75" />
+      <rect x="33" y="20" width="52" height="36" rx="11" fill="url(#emptyCompBubble)" />
+      <path d="M44 54 L41 64 L54 55 Z" fill="#6b5ea6" />
+      <rect x="43" y="31" width="22" height="3.5" rx="1.75" fill="#1b1530" opacity="0.65" />
+      <rect x="43" y="38.5" width="16" height="3.5" rx="1.75" fill="#1b1530" opacity="0.65" />
+      <rect x="43" y="46" width="12" height="3.5" rx="1.75" fill="#1b1530" opacity="0.5" />
+      <circle cx="80" cy="49" r="14" fill="#ef4444" stroke="#09090c" strokeWidth="3.5" />
+      <rect x="78.2" y="40.5" width="3.6" height="10" rx="1.8" fill="#ffffff" />
+      <circle cx="80" cy="54.8" r="2.1" fill="#ffffff" />
+    </svg>
+  );
+}
+
+function EmptySuggestionsIllustration() {
+  return (
+    <svg viewBox="0 0 100 76" className="w-20 h-[60px] sm:w-24 sm:h-[70px]" aria-hidden="true">
+      <defs>
+        <linearGradient id="emptySuggBubble" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#4c1d95" />
+          <stop offset="100%" stopColor="#2e1065" />
+        </linearGradient>
+      </defs>
+      <rect x="20" y="10" width="60" height="44" rx="13" fill="url(#emptySuggBubble)" stroke="#7c3aed" strokeOpacity="0.45" strokeWidth="1.5" />
+      <path d="M35 53 L31 64 L46 53 Z" fill="#3b157a" />
+      <path
+        d="M50 20 L53.4 27.2 L61.2 28.2 L55.5 33.7 L57 41.5 L50 37.7 L43 41.5 L44.5 33.7 L38.8 28.2 L46.6 27.2 Z"
+        fill="#a855f7"
+      />
+    </svg>
   );
 }
 
@@ -150,15 +203,25 @@ export default function AdminDashboard() {
     const allocatedPct = totalAllocCapacity > 0 ? Math.round((allocation.allocated / totalAllocCapacity) * 100) : 0;
     const pendingPct = totalAllocCapacity > 0 ? Math.round((allocation.pending / totalAllocCapacity) * 100) : 0;
     const vacantPct = totalAllocCapacity > 0 ? Math.round((allocation.vacant / totalAllocCapacity) * 100) : 0;
-    const donutData = [
-      { name: 'Allocated', value: allocation.allocated || (stats.totalStudents ? stats.totalStudents : 1), color: '#3b82f6' },
-      { name: 'Pending', value: allocation.pending || 0, color: '#a855f7' },
-      { name: 'Vacant', value: allocation.vacant || 0, color: '#64748b' },
-    ];
-    return { stats, complaintsSummary, recentComplaints, recentSuggestions, complaintsData, allocation, ratingSummary, totalAllocCapacity, allocatedPct, pendingPct, vacantPct, donutData };
+    const hasRealDistribution = (allocation.allocated + allocation.pending + allocation.vacant) > 0;
+    const donutData = hasRealDistribution
+      ? [
+          { name: 'Allocated', value: allocation.allocated || 0, color: '#3b82f6' },
+          { name: 'Pending', value: allocation.pending || 0, color: '#a855f7' },
+          { name: 'Vacant', value: allocation.vacant || 0, color: '#52525b' },
+        ]
+      : [
+          { name: 'Allocated', value: 1, color: '#3b82f6' },
+          { name: 'Pending', value: 0, color: '#a855f7' },
+          { name: 'Vacant', value: 0, color: '#52525b' },
+        ];
+    const studentsTrend = getTrendPresentation(stats.studentsTrend, true);
+    const complaintsTrend = getTrendPresentation(stats.complaintsTrend, false);
+    const suggestionsTrend = getTrendPresentation(stats.suggestionsTrend, true);
+    return { stats, complaintsSummary, recentComplaints, recentSuggestions, complaintsData, allocation, ratingSummary, totalAllocCapacity, allocatedPct, pendingPct, vacantPct, donutData, hasRealDistribution, studentsTrend, complaintsTrend, suggestionsTrend };
   }, [dashboardData]);
 
-  const { stats, complaintsSummary, recentComplaints, recentSuggestions, complaintsData, allocation, ratingSummary, allocatedPct, pendingPct, vacantPct, donutData } = dashboardDerived;
+  const { stats, complaintsSummary, recentComplaints, recentSuggestions, complaintsData, allocation, ratingSummary, allocatedPct, pendingPct, vacantPct, donutData, hasRealDistribution, studentsTrend, complaintsTrend, suggestionsTrend } = dashboardDerived;
 
   // Manager / Warden display name — recomputes only when profile/user changes
   const managerName = useMemo(
@@ -173,7 +236,7 @@ export default function AdminDashboard() {
   return (
     <div className="space-y-3 sm:space-y-4 md:space-y-5 pb-8 max-w-7xl mx-auto">
       {isError && (
-        <div className="bg-card border border-destructive/30 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-destructive">
+        <div className="bg-[#0b0b0f] border border-destructive/30 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-destructive">
           <div className="flex items-center gap-2 min-w-0">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span className="truncate">Could not refresh latest dashboard metrics. Showing last available data.</span>
@@ -184,232 +247,283 @@ export default function AdminDashboard() {
           </Button>
         </div>
       )}
-      {/* 1. HERO BANNER - Compact size matching mobile screen */}
+
+      {/* 1. HERO WELCOME BANNER — compact, dark indigo-purple-charcoal, no Leave Records button */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="relative overflow-hidden rounded-xl sm:rounded-2xl md:rounded-3xl border border-white/5 bg-gradient-to-r from-[#170e14] via-[#121622] to-[#14121a] p-3 sm:p-5 md:p-6 shadow-xl"
+        className="relative overflow-hidden rounded-2xl border border-white/[0.1] shadow-2xl min-h-[126px] sm:min-h-[146px] md:min-h-[164px] flex items-stretch"
+        style={{
+          background: 'linear-gradient(115deg, #0d1122 0%, #16102c 42%, #32124f 62%, #130e1c 82%, #09090d 100%)',
+        }}
       >
-        {/* Ambient Red Glow Aura */}
-        <div className="pointer-events-none absolute -top-8 -left-8 w-44 sm:w-60 h-44 sm:h-60 rounded-full bg-red-600/15 blur-2xl sm:blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-8 right-10 w-48 sm:w-64 h-48 sm:h-64 rounded-full bg-red-600/20 blur-2xl sm:blur-3xl" />
+        {/* Subtle curved purple highlight matching reference */}
+        <div
+          className="pointer-events-none absolute -top-12 left-[34%] w-56 sm:w-80 h-56 sm:h-80 rounded-full opacity-55"
+          style={{
+            background: 'radial-gradient(circle, rgba(168, 85, 247, 0.35) 0%, rgba(126, 34, 206, 0.14) 45%, transparent 72%)',
+          }}
+        />
+        <div className="pointer-events-none absolute inset-y-0 left-0 w-3/5 bg-gradient-to-r from-[#0a0e1d]/90 via-[#120e24]/55 to-transparent" />
 
-        <div className="relative z-10 flex items-center justify-between gap-2 sm:gap-4">
-          {/* Left Text & Action */}
-          <div className="flex-1 min-w-0 pr-1 sm:pr-4">
-            <h1 className="text-base sm:text-xl md:text-2xl font-bold text-white tracking-tight leading-snug">
-              Welcome back, <span className="text-red-500 font-extrabold">{managerName}</span>! 👋
+        {/* Right building backdrop seamlessly blended via edge mask */}
+        <div className="pointer-events-none absolute right-0 bottom-0 top-0 w-[56%] sm:w-[48%] md:w-[44%] overflow-hidden">
+          <img
+            src="/assets/hostel-3d-building.png"
+            alt="Hostel building"
+            width={448}
+            height={252}
+            decoding="async"
+            loading="eager"
+            className="w-full h-full object-cover object-right-bottom opacity-95"
+            style={{
+              WebkitMaskImage: 'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.45) 18%, rgba(0,0,0,1) 46%)',
+              maskImage: 'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.45) 18%, rgba(0,0,0,1) 46%)',
+            }}
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#09090d]/45 via-transparent to-[#140c24]/55" />
+        </div>
+
+        {/* Foreground content */}
+        <div className="relative z-10 flex w-full items-stretch justify-between gap-3 px-4 py-4 sm:px-6 sm:py-5">
+          {/* Left welcome copy */}
+          <div className="flex flex-col justify-center min-w-0 max-w-[60%] sm:max-w-[56%]">
+            <h1 className="text-[17px] xs:text-[19px] sm:text-2xl md:text-[26px] font-bold text-white leading-[1.18] tracking-tight">
+              Welcome back,
             </h1>
-            <p className="text-[11px] sm:text-xs md:text-sm text-zinc-400 mt-0.5 truncate">
+            <p className="text-[18px] xs:text-[20px] sm:text-2xl md:text-[27px] font-extrabold leading-[1.18] tracking-tight mt-0.5 truncate">
+              <span className="bg-gradient-to-r from-[#c084fc] via-[#a855f7] to-[#d8b4fe] bg-clip-text text-transparent">
+                {managerName}!
+              </span>{' '}
+              <span aria-hidden="true" className="text-base sm:text-xl align-middle">👋</span>
+            </p>
+            <p className="text-[11px] sm:text-xs text-zinc-300/80 italic leading-snug mt-2 max-w-[260px] sm:max-w-sm">
+              “A well-managed hostel builds brighter futures.”
+            </p>
+            <p className="text-[10px] sm:text-[11px] text-zinc-400/90 mt-1.5 truncate">
               {hostelLoading && !currentBranch
                 ? 'Loading branch details...'
                 : `${isWardenOnly ? 'Warden' : 'Manager'}, ${currentBranch?.name?.trim() || selectedHostel || 'Branch not configured'}`}
             </p>
-            <p className="text-[9px] sm:text-[11px] md:text-xs text-zinc-500 italic mt-1 line-clamp-1 sm:line-clamp-none">
-              “A well-managed hostel builds brighter futures.”
-            </p>
-            <div className="mt-2.5 sm:mt-4">
-              <Button
-                asChild
-                className="bg-red-600 hover:bg-red-700 text-white font-semibold rounded-lg sm:rounded-xl px-2.5 sm:px-4 py-1.5 sm:py-2.5 h-auto shadow-md sm:shadow-lg shadow-red-600/30 gap-1.5 transition-all text-[11px] sm:text-xs md:text-sm"
-              >
-                <Link to="/admin/leave-requests">
-                  <ListChecks className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                  <span>View Leave Records</span>
-                </Link>
-              </Button>
-            </div>
           </div>
 
-          {/* Right Text & 3D Building artwork */}
-          <div className="flex flex-col items-end shrink-0 pl-1">
-            <div className="text-right mb-1 sm:mb-2">
-              <p className="text-[8px] sm:text-[10px] md:text-xs text-zinc-400 uppercase tracking-wider font-medium">Manage Today</p>
-              <p className="text-[10px] sm:text-xs md:text-sm font-bold text-white leading-tight">For a Better</p>
-              <p className="text-[10px] sm:text-xs md:text-sm font-bold text-white leading-tight">Tomorrow</p>
-              <div className="w-5 sm:w-8 h-[2px] bg-red-500 ml-auto mt-0.5 rounded-full" />
-            </div>
-
-            <div className="relative flex items-center justify-center w-24 h-20 sm:w-36 sm:h-32 md:w-44 md:h-36">
-              {/* Central ambient red aura */}
-              <div
-                className="absolute inset-0 m-auto w-20 h-20 sm:w-32 sm:h-32 rounded-full pointer-events-none"
-                style={{
-                  background: 'radial-gradient(circle, rgba(239, 68, 68, 0.45) 0%, rgba(220, 38, 38, 0.2) 45%, transparent 75%)',
-                  filter: 'blur(8px)',
-                }}
-              />
-              <img
-                src="/assets/hostel-3d-building.png"
-                alt="Hostel 3D View"
-                width={176}
-                height={144}
-                decoding="async"
-                className="relative z-10 w-full h-full object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.7)]"
-                loading="eager"
-              />
-            </div>
+          {/* Right micro tagline */}
+          <div className="flex flex-col items-end justify-start text-right shrink-0">
+            <p className="text-[8px] sm:text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-300/90 leading-tight">
+              Manage Today
+            </p>
+            <p className="text-[10px] sm:text-xs md:text-sm font-bold text-white leading-tight mt-0.5">
+              For a Better
+            </p>
+            <p className="text-[10px] sm:text-xs md:text-sm font-bold text-white leading-tight">
+              Tomorrow
+            </p>
+            <div className="w-6 sm:w-8 h-[2px] bg-red-500 rounded-full mt-1" />
           </div>
         </div>
       </motion.div>
 
-      {/* 2. 3 METRIC STAT CARDS ROW (Maintains 3-column row on mobile) */}
+      {/* 2. 3 METRIC SUMMARY CARDS ROW (3 equal columns on mobile & desktop) */}
       <WidgetErrorBoundary title="Dashboard Metrics">
-      <div className="grid grid-cols-3 gap-2 sm:gap-3 md:gap-4">
-        {/* Card 1: Total Students */}
+      <div className="grid grid-cols-3 gap-1.5 min-[390px]:gap-2 sm:gap-3.5 md:gap-4">
+        {/* Card 1: Total Students — Blue */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
+          transition={{ delay: 0.08 }}
           onClick={() => navigate('/admin/students')}
-          className="cursor-pointer group rounded-xl sm:rounded-2xl bg-card border border-border/50 p-2.5 sm:p-3.5 hover:border-blue-500/40 hover:bg-card/90 transition-all shadow-sm"
+          className="relative overflow-hidden cursor-pointer group rounded-2xl border border-blue-500/20 p-2 min-[390px]:p-2.5 sm:p-4 hover:border-blue-400/45 transition-all shadow-lg flex flex-col justify-between min-h-[120px] sm:min-h-[146px]"
+          style={{
+            background: 'linear-gradient(145deg, #0b1630 0%, #090d19 55%, #07080c 100%)',
+          }}
         >
-          <div className="flex items-center justify-between mb-1.5">
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
-              <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          <Users
+            className="pointer-events-none absolute -right-2 -bottom-2 w-12 h-12 sm:w-16 sm:h-16 text-blue-500/[0.12]"
+            aria-hidden="true"
+          />
+          <div className="relative z-10 flex items-center justify-between gap-1">
+            <div className="w-8 h-8 min-[390px]:w-9 min-[390px]:h-9 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 border border-blue-400/40 shadow-[0_0_16px_rgba(59,130,246,0.35)] flex items-center justify-center text-white shrink-0">
+              <Users className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
+            <div className="w-5 h-5 min-[390px]:w-6 min-[390px]:h-6 sm:w-7 sm:h-7 rounded-full bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-400 group-hover:text-white group-hover:bg-white/[0.1] transition-colors shrink-0">
+              <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            </div>
           </div>
-          <p className="text-[10px] sm:text-xs text-muted-foreground font-medium truncate">Total Students</p>
-          <p className="text-base sm:text-xl md:text-2xl font-extrabold text-blue-400 mt-0.5">
-            {stats.totalStudents}
-          </p>
-          <div className="mt-1 flex items-center flex-wrap gap-0.5">
-            <span className="text-[9px] sm:text-[11px] font-semibold text-emerald-400">
-              ↑ {stats.studentsTrend || '+0%'}
-            </span>
-            <span className="text-[8px] sm:text-[9px] text-muted-foreground hidden sm:inline">from last month</span>
+          <div className="relative z-10 mt-2.5">
+            <p className="text-[9.5px] min-[390px]:text-[10.5px] sm:text-xs font-semibold text-zinc-200 leading-tight tracking-[-0.015em] truncate">
+              Total Students
+            </p>
+            <p className="text-2xl sm:text-3xl font-extrabold text-white mt-0.5 tabular-nums leading-none">
+              {stats.totalStudents}
+            </p>
+            <div className="mt-2 flex items-center gap-1 flex-wrap">
+              <span className={`text-[10px] sm:text-xs font-semibold ${studentsTrend.colorClass}`}>
+                {studentsTrend.arrow} {studentsTrend.text}
+              </span>
+              <span className="text-[9px] text-zinc-500 hidden sm:inline">from last month</span>
+            </div>
           </div>
         </motion.div>
 
-        {/* Card 2: Total Complaints */}
+        {/* Card 2: Total Complaints — Amber */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.15 }}
+          transition={{ delay: 0.12 }}
           onClick={() => navigate('/admin/complaints')}
-          className="cursor-pointer group rounded-xl sm:rounded-2xl bg-card border border-border/50 p-2.5 sm:p-3.5 hover:border-amber-500/40 hover:bg-card/90 transition-all shadow-sm"
+          className="relative overflow-hidden cursor-pointer group rounded-2xl border border-amber-500/20 p-2 min-[390px]:p-2.5 sm:p-4 hover:border-amber-400/45 transition-all shadow-lg flex flex-col justify-between min-h-[120px] sm:min-h-[146px]"
+          style={{
+            background: 'linear-gradient(145deg, #1d1508 0%, #100c08 55%, #07080c 100%)',
+          }}
         >
-          <div className="flex items-center justify-between mb-1.5">
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
-              <MessageSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          <FileText
+            className="pointer-events-none absolute -right-2 -bottom-2 w-12 h-12 sm:w-16 sm:h-16 text-amber-500/[0.1]"
+            aria-hidden="true"
+          />
+          <div className="relative z-10 flex items-center justify-between gap-1">
+            <div className="w-8 h-8 min-[390px]:w-9 min-[390px]:h-9 sm:w-11 sm:h-11 rounded-xl bg-amber-500/15 border border-amber-400/40 shadow-[0_0_16px_rgba(245,158,11,0.22)] flex items-center justify-center text-amber-400 shrink-0">
+              <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
+            <div className="w-5 h-5 min-[390px]:w-6 min-[390px]:h-6 sm:w-7 sm:h-7 rounded-full bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-400 group-hover:text-white group-hover:bg-white/[0.1] transition-colors shrink-0">
+              <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            </div>
           </div>
-          <p className="text-[10px] sm:text-xs text-muted-foreground font-medium truncate">Total Complaints</p>
-          <p className="text-base sm:text-xl md:text-2xl font-extrabold text-amber-400 mt-0.5">
-            {stats.totalComplaints}
-          </p>
-          <div className="mt-1 flex items-center flex-wrap gap-0.5">
-            <span className="text-[9px] sm:text-[11px] font-semibold text-emerald-400">
-              ↓ {stats.complaintsTrend || '-50%'}
-            </span>
-            <span className="text-[8px] sm:text-[9px] text-muted-foreground hidden sm:inline">from last month</span>
+          <div className="relative z-10 mt-2.5">
+            <p className="text-[9.5px] min-[390px]:text-[10.5px] sm:text-xs font-semibold text-zinc-200 leading-tight tracking-[-0.015em] truncate">
+              Total Complaints
+            </p>
+            <p className="text-2xl sm:text-3xl font-extrabold text-white mt-0.5 tabular-nums leading-none">
+              {stats.totalComplaints}
+            </p>
+            <div className="mt-2 flex items-center gap-1 flex-wrap">
+              <span className={`text-[10px] sm:text-xs font-semibold ${complaintsTrend.colorClass}`}>
+                {complaintsTrend.arrow} {complaintsTrend.text}
+              </span>
+              <span className="text-[9px] text-zinc-500 hidden sm:inline">from last month</span>
+            </div>
           </div>
         </motion.div>
 
-        {/* Card 3: Total Suggestions */}
+        {/* Card 3: Total Suggestions — Emerald */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2 }}
+          transition={{ delay: 0.16 }}
           onClick={() => navigate('/admin/suggestions')}
-          className="cursor-pointer group rounded-xl sm:rounded-2xl bg-card border border-border/50 p-2.5 sm:p-3.5 hover:border-emerald-500/40 hover:bg-card/90 transition-all shadow-sm"
+          className="relative overflow-hidden cursor-pointer group rounded-2xl border border-emerald-500/20 p-2 min-[390px]:p-2.5 sm:p-4 hover:border-emerald-400/45 transition-all shadow-lg flex flex-col justify-between min-h-[120px] sm:min-h-[146px]"
+          style={{
+            background: 'linear-gradient(145deg, #081b14 0%, #07100c 55%, #07080c 100%)',
+          }}
         >
-          <div className="flex items-center justify-between mb-1.5">
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-              <Lightbulb className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          <Lightbulb
+            className="pointer-events-none absolute -right-2 -bottom-2 w-12 h-12 sm:w-16 sm:h-16 text-emerald-500/[0.11]"
+            aria-hidden="true"
+          />
+          <div className="relative z-10 flex items-center justify-between gap-1">
+            <div className="w-8 h-8 min-[390px]:w-9 min-[390px]:h-9 sm:w-11 sm:h-11 rounded-xl bg-emerald-500/20 border border-emerald-400/40 shadow-[0_0_16px_rgba(16,185,129,0.28)] flex items-center justify-center text-emerald-400 shrink-0">
+              <Lightbulb className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
+            <div className="w-5 h-5 min-[390px]:w-6 min-[390px]:h-6 sm:w-7 sm:h-7 rounded-full bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-zinc-400 group-hover:text-white group-hover:bg-white/[0.1] transition-colors shrink-0">
+              <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            </div>
           </div>
-          <p className="text-[10px] sm:text-xs text-muted-foreground font-medium truncate">Total Suggestions</p>
-          <p className="text-base sm:text-xl md:text-2xl font-extrabold text-emerald-400 mt-0.5">
-            {stats.totalSuggestions}
-          </p>
-          <div className="mt-1 flex items-center flex-wrap gap-0.5">
-            <span className="text-[9px] sm:text-[11px] font-semibold text-muted-foreground">
-              {stats.suggestionsTrend || '+0%'}
-            </span>
-            <span className="text-[8px] sm:text-[9px] text-muted-foreground hidden sm:inline">from last month</span>
+          <div className="relative z-10 mt-2.5">
+            <p className="text-[9.5px] min-[390px]:text-[10.5px] sm:text-xs font-semibold text-zinc-200 leading-tight tracking-[-0.015em] truncate">
+              Total Suggestions
+            </p>
+            <p className="text-2xl sm:text-3xl font-extrabold text-white mt-0.5 tabular-nums leading-none">
+              {stats.totalSuggestions}
+            </p>
+            <div className="mt-2 flex items-center gap-1 flex-wrap">
+              <span className={`text-[10px] sm:text-xs font-semibold ${suggestionsTrend.colorClass}`}>
+                {suggestionsTrend.arrow} {suggestionsTrend.text}
+              </span>
+              <span className="text-[9px] text-zinc-500 hidden sm:inline">from last month</span>
+            </div>
           </div>
         </motion.div>
       </div>
       </WidgetErrorBoundary>
 
-      {/* 3. ROW 2: NEW COMPLAINTS + DAILY COMPLAINTS (2-Column Row on Mobile!) */}
-      <div className="grid grid-cols-2 gap-2 sm:gap-3 md:gap-4">
+      {/* 3. ROW 2: NEW COMPLAINTS + DAILY COMPLAINTS (2-Column Grid matching reference) */}
+      <div className="grid grid-cols-1 min-[350px]:grid-cols-2 gap-2 sm:gap-4">
         {/* NEW COMPLAINTS CARD */}
         <WidgetErrorBoundary title="New Complaints">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.25 }}
+          transition={{ delay: 0.2 }}
           className="h-full flex flex-col"
         >
-          <Card className="rounded-xl sm:rounded-2xl border-border/50 bg-card flex flex-col h-full shadow-sm overflow-hidden">
-            <CardHeader className="p-2.5 sm:p-3.5 pb-2 flex flex-row items-center justify-between space-y-0">
+          <Card className="rounded-2xl border-white/[0.08] bg-[#09090c] flex flex-col h-full shadow-lg overflow-hidden">
+            <CardHeader className="p-2.5 sm:p-4 pb-2 flex flex-row items-center justify-between space-y-0 gap-1">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 shrink-0">
-                  <FileText className="w-3.5 h-3.5" />
+                <div className="w-5 h-5 min-[410px]:w-6 min-[410px]:h-6 sm:w-8 sm:h-8 rounded-full bg-red-500/15 border border-red-500/25 flex items-center justify-center text-red-400 shrink-0">
+                  <FileText className="w-3 h-3 sm:w-4 sm:h-4" />
                 </div>
-                <CardTitle className="text-xs sm:text-sm md:text-base font-bold text-foreground truncate">
+                <CardTitle className="text-[9.5px] min-[410px]:text-[11px] sm:text-sm md:text-base font-bold text-white tracking-[-0.02em] truncate">
                   New Complaints
                 </CardTitle>
               </div>
               <Link
                 to="/admin/complaints"
-                className="text-[9px] sm:text-xs text-muted-foreground hover:text-foreground flex items-center gap-0.5 font-medium transition-colors shrink-0"
+                className="text-[8.5px] min-[410px]:text-[9.5px] sm:text-xs text-zinc-300 hover:text-white flex items-center gap-0.5 font-medium transition-colors shrink-0 whitespace-nowrap"
               >
                 <span>View All</span>
                 <ChevronRight className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
               </Link>
             </CardHeader>
 
-            <CardContent className="p-2.5 sm:p-3.5 pt-0 flex-1 flex flex-col justify-between space-y-2">
-              {/* Complaints List (Limited to 2 items on mobile for compact fit) */}
-              <div className="space-y-1.5 flex-1 overflow-y-auto max-h-[140px]">
-                {recentComplaints.length > 0 ? (
-                  recentComplaints.map((item) => (
+            <CardContent className="p-3 sm:p-4 pt-1 flex-1 flex flex-col justify-between gap-3">
+              {recentComplaints.length > 0 ? (
+                <div className="space-y-1.5 flex-1 overflow-y-auto max-h-[190px] pr-0.5">
+                  {recentComplaints.map((item) => (
                     <div
                       key={item._id}
                       onClick={() => navigate('/admin/complaints')}
-                      className="p-2 rounded-lg bg-secondary/30 hover:bg-secondary/60 border border-border/40 transition-all cursor-pointer"
+                      className="p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] transition-all cursor-pointer"
                     >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[11px] sm:text-xs font-semibold text-foreground truncate">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] sm:text-xs font-semibold text-white truncate">
                           {item.title}
                         </span>
-                        <span className="text-[8px] sm:text-[10px] px-1.5 py-0.5 rounded bg-red-500/10 text-red-400 font-medium shrink-0">
+                        <span className="text-[8px] sm:text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 font-medium shrink-0">
                           {item.category || 'General'}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-muted-foreground mt-0.5">
+                      <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-zinc-400 mt-1">
                         <span>Room {item.room_no || 'N/A'}</span>
-                        <span className="text-[8px] sm:text-[9px] px-1 py-0.2 rounded bg-secondary text-foreground/70">
+                        <span className="text-[8px] sm:text-[9px] px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-300">
                           {item.tag || item.category || 'Room'}
                         </span>
                       </div>
                     </div>
-                  ))
-                ) : (
-                  <div className="py-6 text-center text-muted-foreground text-[10px] sm:text-xs">
-                    <p>No recent complaints logged.</p>
-                  </div>
-                )}
-              </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex-1 flex flex-col items-center justify-center py-6 sm:py-8 text-center">
+                  <EmptyComplaintsIllustration />
+                  <p className="text-[11px] sm:text-xs text-zinc-300 mt-2">
+                    No recent complaints logged.
+                  </p>
+                </div>
+              )}
 
-              {/* Footer Button: Manage Complaints */}
+              {/* Footer Actions */}
               <div className="mt-auto space-y-1.5">
                 <Link
                   to="/admin/complaints"
-                  className="w-full py-1.5 sm:py-2 px-2.5 sm:px-3 bg-secondary/40 hover:bg-secondary/80 border border-border/50 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-medium flex items-center justify-between transition-colors text-foreground"
+                  className="w-full py-2 px-3 bg-gradient-to-r from-[#171026] to-[#110d1b] hover:from-[#221638] hover:to-[#1a132a] border border-purple-500/25 rounded-xl text-[10px] sm:text-xs font-semibold flex items-center justify-between transition-all text-white"
                 >
-                  <span className="truncate">Manage Complaints</span>
-                  <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-muted-foreground shrink-0" />
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Users className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                    <span className="truncate">Manage Complaints</span>
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
                 </Link>
                 <Link
                   to="/admin/complaints?tab=community"
-                  className="w-full py-1 px-2.5 sm:px-3 bg-primary/10 hover:bg-primary/20 border border-primary/25 rounded-lg text-[9px] sm:text-[11px] font-semibold flex items-center justify-between transition-colors text-primary"
+                  className="w-full py-1.5 px-3 bg-purple-500/[0.08] hover:bg-purple-500/[0.15] border border-purple-500/20 rounded-xl text-[9px] sm:text-[11px] font-medium flex items-center justify-between transition-colors text-purple-300"
                 >
                   <span className="truncate">Community Issues Board</span>
                   <ChevronRight className="w-3 h-3 shrink-0" />
@@ -425,46 +539,48 @@ export default function AdminDashboard() {
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3 }}
+          transition={{ delay: 0.24 }}
           className="h-full flex flex-col"
         >
-          <Card className="rounded-xl sm:rounded-2xl border-border/50 bg-card flex flex-col h-full shadow-sm overflow-hidden">
-            <CardHeader className="p-2.5 sm:p-3.5 pb-1 flex flex-row items-center justify-between space-y-0">
+          <Card className="rounded-2xl border-white/[0.08] bg-[#09090c] flex flex-col h-full shadow-lg overflow-hidden">
+            <CardHeader className="p-2.5 sm:p-4 pb-2 flex flex-row items-center justify-between space-y-0 gap-1">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 shrink-0">
-                  <BarChart2 className="w-3.5 h-3.5" />
+                <div className="w-5 h-5 min-[410px]:w-6 min-[410px]:h-6 sm:w-8 sm:h-8 rounded-full bg-red-500/15 border border-red-500/25 flex items-center justify-center text-red-400 shrink-0">
+                  <BarChart2 className="w-3 h-3 sm:w-4 sm:h-4" />
                 </div>
-                <CardTitle className="text-xs sm:text-sm md:text-base font-bold text-foreground truncate">
+                <CardTitle className="text-[9.5px] min-[410px]:text-[11px] sm:text-sm md:text-base font-bold text-white tracking-[-0.02em] truncate">
                   Daily Complaints
                 </CardTitle>
               </div>
-              <div className="flex items-center gap-0.5 text-[8px] sm:text-[10px] md:text-xs text-muted-foreground bg-secondary/50 border border-border/50 px-1.5 py-0.5 sm:px-2 rounded-md shrink-0">
+              <div className="flex items-center gap-0.5 text-[7.5px] min-[410px]:text-[9px] sm:text-[11px] text-zinc-300 bg-[#14141a] border border-white/[0.1] px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-full shrink-0 whitespace-nowrap">
                 <span>Last 7 Days</span>
-                <ChevronDown className="w-2.5 h-2.5" />
+                <ChevronDown className="w-2 h-2 sm:w-3 sm:h-3" />
               </div>
             </CardHeader>
 
-            <CardContent className="p-2.5 sm:p-3.5 pt-0 flex-1 flex flex-col justify-between">
-              {/* Glowing Red Curve Chart */}
-              <div className="h-[105px] sm:h-[135px] w-full min-w-0 pt-1">
-                <ResponsiveContainer width="100%" height={122} minWidth={0}>
-                  <AreaChart data={complaintsData} margin={{ top: 5, right: 4, left: -32, bottom: 0 }}>
+            <CardContent className="p-2.5 sm:p-4 pt-1 flex-1 flex flex-col justify-between gap-2.5">
+              {/* Red Trend Chart with Dark Square Grid */}
+              <div className="h-[142px] sm:h-[180px] w-full min-w-0 pt-1">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                  <AreaChart data={complaintsData} margin={{ top: 8, right: 6, left: -34, bottom: 2 }}>
                     <defs>
                       <linearGradient id="complaintRedGlow" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#ef4444" stopOpacity={0.4} />
+                        <stop offset="0%" stopColor="#ef4444" stopOpacity={0.35} />
                         <stop offset="90%" stopColor="#ef4444" stopOpacity={0.0} />
                       </linearGradient>
                     </defs>
+                    <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="0" vertical={true} horizontal={true} />
                     <XAxis
                       dataKey="name"
-                      stroke="hsl(var(--muted-foreground))"
-                      fontSize={8}
+                      stroke="#a1a1aa"
+                      fontSize={7.5}
+                      minTickGap={6}
                       tickLine={false}
-                      axisLine={{ stroke: 'hsl(var(--border) / 0.4)' }}
+                      axisLine={{ stroke: 'rgba(255,255,255,0.1)' }}
                     />
                     <YAxis
-                      stroke="hsl(var(--muted-foreground))"
-                      fontSize={8}
+                      stroke="#a1a1aa"
+                      fontSize={9}
                       allowDecimals={false}
                       tickLine={false}
                       axisLine={false}
@@ -472,11 +588,11 @@ export default function AdminDashboard() {
                     <Tooltip
                       contentStyle={{
                         backgroundColor: '#121622',
-                        border: '1px solid rgba(239,68,68,0.3)',
+                        border: '1px solid rgba(239,68,68,0.35)',
                         borderRadius: '8px',
                         color: '#fff',
                         fontSize: '10px',
-                        boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
+                        boxShadow: '0 4px 12px rgba(0,0,0,0.55)',
                         padding: '4px 8px',
                       }}
                       itemStyle={{ color: '#ef4444' }}
@@ -488,32 +604,32 @@ export default function AdminDashboard() {
                       strokeWidth={2}
                       fillOpacity={1}
                       fill="url(#complaintRedGlow)"
-                      dot={{ r: 2.5, fill: '#ef4444', stroke: '#ff0033', strokeWidth: 1 }}
-                      activeDot={{ r: 4, fill: '#ef4444', stroke: '#fff', strokeWidth: 1.5 }}
+                      dot={{ r: 3.5, fill: '#ef4444', stroke: '#ef4444', strokeWidth: 1 }}
+                      activeDot={{ r: 4.5, fill: '#ef4444', stroke: '#fff', strokeWidth: 1.5 }}
                     />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
 
               {/* Bottom 3 Summary Boxes (Today / This Week / This Month) */}
-              <div className="grid grid-cols-3 gap-1 sm:gap-1.5 mt-2 pt-1.5 border-t border-border/30">
-                <div className="bg-[#111622] border border-border/40 rounded-lg py-1 px-0.5 text-center">
-                  <p className="text-[11px] sm:text-sm font-bold text-white leading-tight">
+              <div className="grid grid-cols-3 gap-1 sm:gap-2 mt-auto">
+                <div className="bg-[#0f131f] border border-white/[0.08] rounded-xl py-2 px-0.5 text-center">
+                  <p className="text-sm sm:text-base font-bold text-white leading-tight tabular-nums">
                     {complaintsSummary.today}
                   </p>
-                  <p className="text-[7px] sm:text-[9px] text-zinc-400 mt-0.5">Today</p>
+                  <p className="text-[7.5px] min-[400px]:text-[8.5px] sm:text-[10px] text-zinc-400 mt-0.5 tracking-[-0.02em] whitespace-nowrap">Today</p>
                 </div>
-                <div className="bg-[#111622] border border-border/40 rounded-lg py-1 px-0.5 text-center">
-                  <p className="text-[11px] sm:text-sm font-bold text-white leading-tight">
+                <div className="bg-[#0f131f] border border-white/[0.08] rounded-xl py-2 px-0.5 text-center">
+                  <p className="text-sm sm:text-base font-bold text-white leading-tight tabular-nums">
                     {complaintsSummary.thisWeek}
                   </p>
-                  <p className="text-[7px] sm:text-[9px] text-zinc-400 mt-0.5 truncate">This Week</p>
+                  <p className="text-[7.5px] min-[400px]:text-[8.5px] sm:text-[10px] text-zinc-400 mt-0.5 tracking-[-0.02em] whitespace-nowrap">This Week</p>
                 </div>
-                <div className="bg-[#111622] border border-border/40 rounded-lg py-1 px-0.5 text-center">
-                  <p className="text-[11px] sm:text-sm font-bold text-white leading-tight">
+                <div className="bg-[#0f131f] border border-white/[0.08] rounded-xl py-2 px-0.5 text-center">
+                  <p className="text-sm sm:text-base font-bold text-white leading-tight tabular-nums">
                     {complaintsSummary.thisMonth}
                   </p>
-                  <p className="text-[7px] sm:text-[9px] text-zinc-400 mt-0.5 truncate">This Month</p>
+                  <p className="text-[7.5px] min-[400px]:text-[8.5px] sm:text-[10px] text-zinc-400 mt-0.5 tracking-[-0.02em] whitespace-nowrap">This Month</p>
                 </div>
               </div>
             </CardContent>
@@ -522,90 +638,103 @@ export default function AdminDashboard() {
         </WidgetErrorBoundary>
       </div>
 
-      {/* 4. ROW 3: DISTRIBUTION + NEW SUGGESTIONS (2-Column Row on Mobile!) */}
-      <div className="grid grid-cols-2 gap-2 sm:gap-3 md:gap-4">
+      {/* 4. ROW 3: DISTRIBUTION + NEW SUGGESTIONS (2-Column Grid matching reference) */}
+      <div className="grid grid-cols-1 min-[350px]:grid-cols-2 gap-2 sm:gap-4">
         {/* DISTRIBUTION CARD */}
         <WidgetErrorBoundary title="Student Distribution">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.35 }}
+          transition={{ delay: 0.28 }}
           className="h-full flex flex-col"
         >
-          <Card className="rounded-xl sm:rounded-2xl border-border/50 bg-card flex flex-col h-full shadow-sm overflow-hidden">
-            <CardHeader className="p-2.5 sm:p-3.5 pb-2 flex flex-row items-center justify-between space-y-0">
+          <Card className="rounded-2xl border-white/[0.08] bg-[#09090c] flex flex-col h-full shadow-lg overflow-hidden">
+            <CardHeader className="p-2.5 sm:p-4 pb-2 flex flex-row items-center justify-between space-y-0 gap-1">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 shrink-0">
-                  <Users className="w-3.5 h-3.5" />
+                <div className="w-5 h-5 min-[410px]:w-6 min-[410px]:h-6 sm:w-8 sm:h-8 rounded-full bg-red-500/15 border border-red-500/25 flex items-center justify-center text-red-400 shrink-0">
+                  <Users className="w-3 h-3 sm:w-4 sm:h-4" />
                 </div>
-                <CardTitle className="text-xs sm:text-sm md:text-base font-bold text-foreground truncate">
+                <CardTitle className="text-[9.5px] min-[410px]:text-[11px] sm:text-sm md:text-base font-bold text-white tracking-[-0.02em] truncate">
                   Distribution
                 </CardTitle>
               </div>
-              <div className="flex items-center gap-0.5 text-[8px] sm:text-[10px] md:text-xs text-muted-foreground bg-secondary/50 border border-border/50 px-1.5 py-0.5 sm:px-2 rounded-md shrink-0">
+              <div className="flex items-center gap-0.5 text-[7.5px] min-[410px]:text-[9px] sm:text-[11px] text-zinc-300 bg-[#14141a] border border-white/[0.1] px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-full shrink-0 whitespace-nowrap">
                 <span>Students</span>
-                <ChevronDown className="w-2.5 h-2.5" />
+                <ChevronDown className="w-2 h-2 sm:w-3 sm:h-3" />
               </div>
             </CardHeader>
 
-            <CardContent className="p-2.5 sm:p-3.5 pt-0 flex-1 flex flex-col sm:flex-row items-center justify-between gap-2">
-              {/* Donut Chart with Center Text */}
-              <div className="relative w-[95px] h-[95px] sm:w-[125px] sm:h-[125px] min-w-[95px] shrink-0 flex items-center justify-center mx-auto sm:mx-0">
-                <ResponsiveContainer width={115} height={115}>
+            <CardContent className="p-2.5 sm:p-4 pt-1 flex-1 flex flex-col items-center justify-between gap-3">
+              {/* Donut Chart with Center Total */}
+              <div className="relative w-[124px] h-[124px] sm:w-[144px] sm:h-[144px] md:w-[164px] md:h-[164px] shrink-0 flex items-center justify-center">
+                <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
                       data={donutData}
                       cx="50%"
                       cy="50%"
-                      innerRadius={30}
-                      outerRadius={45}
-                      paddingAngle={3}
+                      innerRadius="64%"
+                      outerRadius="88%"
+                      paddingAngle={2}
                       dataKey="value"
                       stroke="none"
+                      startAngle={90}
+                      endAngle={-270}
                     >
                       {donutData.map((entry, index) => (
                         <Cell key={`donut-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
+                    {hasRealDistribution && (
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: '#121622',
+                          border: '1px solid rgba(255,255,255,0.12)',
+                          borderRadius: '8px',
+                          color: '#fff',
+                          fontSize: '11px',
+                        }}
+                      />
+                    )}
                   </PieChart>
                 </ResponsiveContainer>
                 {/* Center Content */}
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                  <span className="text-sm sm:text-base font-extrabold text-foreground leading-tight">
+                  <span className="text-xl sm:text-2xl font-extrabold text-white leading-tight tabular-nums">
                     {allocation.total || stats.totalStudents}
                   </span>
-                  <span className="text-[8px] sm:text-[10px] text-muted-foreground font-medium">Total</span>
+                  <span className="text-[9px] sm:text-[10px] text-zinc-400 font-medium">Total</span>
                 </div>
               </div>
 
-              {/* Legend with percentages */}
-              <div className="w-full sm:flex-1 space-y-1 sm:space-y-1.5 sm:pr-1">
-                <div className="flex items-center justify-between text-[9px] sm:text-xs">
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
-                    <span className="text-muted-foreground">Allocated</span>
+              {/* Legend Rows */}
+              <div className="w-full space-y-1.5 sm:space-y-2 mt-auto">
+                <div className="flex items-center justify-between text-[10.5px] sm:text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-500 shrink-0" />
+                    <span className="text-zinc-200">Allocated</span>
                   </div>
-                  <span className="font-bold text-foreground">
+                  <span className="font-bold text-white tabular-nums">
                     {allocation.allocated} ({allocatedPct}%)
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between text-[9px] sm:text-xs">
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-purple-500 shrink-0" />
-                    <span className="text-muted-foreground">Pending</span>
+                <div className="flex items-center justify-between text-[10.5px] sm:text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-purple-500 shrink-0" />
+                    <span className="text-zinc-200">Pending</span>
                   </div>
-                  <span className="font-bold text-foreground">
+                  <span className="font-bold text-white tabular-nums">
                     {allocation.pending} ({pendingPct}%)
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between text-[9px] sm:text-xs">
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-slate-500 shrink-0" />
-                    <span className="text-muted-foreground">Vacant</span>
+                <div className="flex items-center justify-between text-[10.5px] sm:text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-zinc-500 shrink-0" />
+                    <span className="text-zinc-200">Vacant</span>
                   </div>
-                  <span className="font-bold text-foreground">
+                  <span className="font-bold text-white tabular-nums">
                     {allocation.vacant} ({vacantPct}%)
                   </span>
                 </div>
@@ -620,49 +749,47 @@ export default function AdminDashboard() {
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4 }}
+          transition={{ delay: 0.32 }}
           className="h-full flex flex-col"
         >
-          <Card className="rounded-xl sm:rounded-2xl border-border/50 bg-card flex flex-col h-full shadow-sm overflow-hidden">
-            <CardHeader className="p-2.5 sm:p-3.5 pb-2 flex flex-row items-center justify-between space-y-0">
+          <Card className="rounded-2xl border-white/[0.08] bg-[#09090c] flex flex-col h-full shadow-lg overflow-hidden">
+            <CardHeader className="p-2.5 sm:p-4 pb-2 flex flex-row items-center justify-between space-y-0 gap-1">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
-                  <Lightbulb className="w-3.5 h-3.5" />
+                <div className="w-5 h-5 min-[410px]:w-6 min-[410px]:h-6 sm:w-8 sm:h-8 rounded-full bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center text-emerald-400 shrink-0">
+                  <Lightbulb className="w-3 h-3 sm:w-4 sm:h-4" />
                 </div>
-                <CardTitle className="text-xs sm:text-sm md:text-base font-bold text-foreground truncate">
+                <CardTitle className="text-[9.5px] min-[410px]:text-[11px] sm:text-sm md:text-base font-bold text-white tracking-[-0.02em] truncate">
                   New Suggestions
                 </CardTitle>
               </div>
               <Link
                 to="/admin/suggestions"
-                className="text-[9px] sm:text-xs text-muted-foreground hover:text-foreground flex items-center gap-0.5 font-medium transition-colors shrink-0"
+                className="text-[8.5px] min-[410px]:text-[9.5px] sm:text-xs text-zinc-300 hover:text-white flex items-center gap-0.5 font-medium transition-colors shrink-0 whitespace-nowrap"
               >
                 <span>View All</span>
                 <ChevronRight className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
               </Link>
             </CardHeader>
 
-            <CardContent className="p-2.5 sm:p-3.5 pt-0 flex-1 flex flex-col justify-between space-y-2">
+            <CardContent className="p-3 sm:p-4 pt-1 flex-1 flex flex-col justify-between gap-3">
               {recentSuggestions.length > 0 ? (
-                <div className="space-y-1.5 flex-1 overflow-y-auto max-h-[140px]">
+                <div className="space-y-1.5 flex-1 overflow-y-auto max-h-[190px] pr-0.5">
                   {recentSuggestions.map((item) => (
                     <div
                       key={item._id}
                       onClick={() => navigate('/admin/suggestions')}
-                      className="p-2 rounded-lg bg-secondary/30 hover:bg-secondary/60 border border-border/40 transition-all cursor-pointer"
+                      className="p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] transition-all cursor-pointer"
                     >
-                      <p className="text-[11px] sm:text-xs font-semibold text-foreground truncate">{item.title}</p>
-                      <p className="text-[9px] sm:text-[10px] text-muted-foreground line-clamp-1">{item.description}</p>
+                      <p className="text-[11px] sm:text-xs font-semibold text-white truncate">{item.title}</p>
+                      <p className="text-[9.5px] sm:text-[10.5px] text-zinc-400 line-clamp-2 mt-0.5">{item.description}</p>
                     </div>
                   ))}
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center py-4 sm:py-6 text-center">
-                  <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-secondary/40 border border-border/40 flex items-center justify-center text-muted-foreground/60 mb-1.5">
-                    <MessageSquareDiff className="w-4 h-4 sm:w-5 sm:h-5" />
-                  </div>
-                  <p className="text-[11px] sm:text-xs font-semibold text-foreground">No recent suggestions</p>
-                  <p className="text-[8px] sm:text-[10px] text-muted-foreground mt-0.5 px-1">
+                <div className="flex-1 flex flex-col items-center justify-center py-5 sm:py-7 text-center">
+                  <EmptySuggestionsIllustration />
+                  <p className="text-[11.5px] sm:text-xs font-bold text-white mt-2">No recent suggestions</p>
+                  <p className="text-[9.5px] sm:text-[10.5px] text-zinc-400 mt-1 px-1 leading-snug">
                     Suggestions from students will appear here.
                   </p>
                 </div>
@@ -671,10 +798,13 @@ export default function AdminDashboard() {
               {/* Footer Button: Manage Suggestions */}
               <Link
                 to="/admin/suggestions"
-                className="w-full mt-auto py-1.5 sm:py-2 px-2.5 sm:px-3 bg-secondary/40 hover:bg-secondary/80 border border-border/50 rounded-lg sm:rounded-xl text-[10px] sm:text-xs font-medium flex items-center justify-between transition-colors text-foreground"
+                className="w-full mt-auto py-2 px-3 bg-gradient-to-r from-[#171026] to-[#110d1b] hover:from-[#221638] hover:to-[#1a132a] border border-purple-500/25 rounded-xl text-[10px] sm:text-xs font-semibold flex items-center justify-between transition-all text-white"
               >
-                <span className="truncate">Manage Suggestions</span>
-                <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-muted-foreground shrink-0" />
+                <span className="flex items-center gap-2 min-w-0">
+                  <Pencil className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                  <span className="truncate">Manage Suggestions</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
               </Link>
             </CardContent>
           </Card>
@@ -682,69 +812,72 @@ export default function AdminDashboard() {
         </WidgetErrorBoundary>
       </div>
 
-      {/* 5. ROW 4: MENU RATINGS OVERVIEW CARD */}
+      {/* 5. ROW 4: FULL-WIDTH MENU RATINGS OVERVIEW CARD */}
       <WidgetErrorBoundary title="Menu Ratings Overview">
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.45 }}
+        transition={{ delay: 0.36 }}
       >
-        <Card className="rounded-xl sm:rounded-2xl border-border/50 bg-card shadow-sm">
-          <CardHeader className="p-3 sm:p-4 pb-2 flex flex-row items-center justify-between space-y-0">
+        <Card className="rounded-2xl border-white/[0.08] bg-[#09090c] shadow-lg overflow-hidden">
+          <CardHeader className="p-4 pb-2.5 flex flex-row items-center justify-between space-y-0 gap-2">
             <div className="flex items-center gap-2">
-              <Star className="w-4 h-4 sm:w-5 sm:h-5 text-amber-500 fill-amber-500 shrink-0" />
-              <CardTitle className="text-xs sm:text-sm md:text-base font-bold text-foreground">
+              <Star className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400 fill-amber-400 shrink-0" />
+              <CardTitle className="text-sm sm:text-base font-bold text-white">
                 Menu Ratings Overview
               </CardTitle>
             </div>
             {!isWardenOnly && (
               <Link
                 to="/admin/analytics"
-                className="text-[10px] sm:text-xs text-muted-foreground hover:text-foreground flex items-center gap-0.5 font-medium transition-colors"
+                className="text-[11px] sm:text-xs text-zinc-300 hover:text-white flex items-center gap-0.5 font-medium transition-colors shrink-0"
               >
                 <span>View Details</span>
-                <ChevronRight className="w-3 h-3" />
+                <ChevronRight className="w-3.5 h-3.5" />
               </Link>
             )}
           </CardHeader>
 
-          <CardContent className="p-3 sm:p-4 pt-1">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 items-center">
-              {/* Left: Score & Stars */}
-              <div className="space-y-0.5 sm:space-y-1 sm:pr-4 sm:border-r border-border/30">
-                <p className="text-xl sm:text-2xl md:text-3xl font-extrabold text-foreground">
+          <CardContent className="p-4 pt-1 sm:p-5 sm:pt-2">
+            <div className="grid grid-cols-1 min-[350px]:grid-cols-[1fr_auto_1.35fr] gap-4 min-[350px]:gap-5 items-center">
+              {/* Left: Average Rating & Stars */}
+              <div className="space-y-1">
+                <p className="text-3xl sm:text-4xl font-extrabold text-white leading-none tabular-nums">
                   {ratingSummary.averageRating || 0}
                 </p>
-                <p className="text-[10px] sm:text-xs text-muted-foreground font-medium">Average Rating</p>
-                <div className="flex items-center gap-1 pt-1">
+                <p className="text-xs text-zinc-300 font-medium pt-0.5">Average Rating</p>
+                <div className="flex items-center flex-wrap gap-1 pt-1.5">
                   {[1, 2, 3, 4, 5].map((s) => (
                     <Star
                       key={s}
                       className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
                         s <= Math.round(ratingSummary.averageRating || 0)
-                          ? 'text-amber-500 fill-amber-500'
+                          ? 'text-amber-400 fill-amber-400'
                           : 'text-zinc-600'
                       }`}
                     />
                   ))}
-                  <span className="text-[10px] sm:text-xs text-muted-foreground ml-1">
+                  <span className="text-[11px] sm:text-xs text-zinc-400 ml-1">
                     ({ratingSummary.totalRatings || 0} ratings)
                   </span>
                 </div>
               </div>
 
-              {/* Right: Message or Status */}
-              <div className="flex items-center gap-2.5 py-1">
-                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-secondary/50 border border-border/40 flex items-center justify-center shrink-0 text-muted-foreground">
-                  <Star className="w-4 h-4 sm:w-5 sm:h-5" />
+              {/* Subtle Vertical Divider */}
+              <div className="hidden min-[350px]:block w-px h-16 bg-white/[0.08]" aria-hidden="true" />
+
+              {/* Right: Status / Empty State */}
+              <div className="flex items-center gap-3.5 py-1">
+                <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-purple-500/15 border border-purple-500/25 flex items-center justify-center shrink-0 text-purple-400">
+                  <BarChart2 className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
-                <div>
-                  <p className="text-xs sm:text-sm font-semibold text-foreground">
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-bold text-white leading-snug">
                     {ratingSummary.totalRatings > 0
                       ? 'Ratings collected this week.'
                       : 'No rating data available.'}
                   </p>
-                  <p className="text-[9px] sm:text-xs text-muted-foreground mt-0.5">
+                  <p className="text-[10.5px] sm:text-xs text-zinc-400 mt-0.5 leading-snug">
                     Ratings from students will appear here.
                   </p>
                 </div>
@@ -791,20 +924,20 @@ export default function AdminDashboard() {
                 return (
                   <Card
                     key={card.key}
-                    className="rounded-xl sm:rounded-2xl border-border/50 bg-card shadow-sm"
+                    className="rounded-2xl border-white/[0.08] bg-[#09090c] shadow-lg"
                   >
                     <CardContent className="p-3 sm:p-4">
                       <div className="flex items-center justify-between mb-2">
-                        <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg border flex items-center justify-center ${card.box} ${card.accent}`}>
-                          <CardIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                        <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl border flex items-center justify-center ${card.box} ${card.accent}`}>
+                          <CardIcon className="w-4 h-4" />
                         </div>
-                        <EyeOff className="w-3 h-3 text-muted-foreground/60" aria-hidden="true" />
+                        <EyeOff className="w-3 h-3 text-zinc-500" aria-hidden="true" />
                       </div>
-                      <p className="text-[10px] sm:text-xs text-muted-foreground font-medium truncate">
+                      <p className="text-[10px] sm:text-xs text-zinc-400 font-medium truncate">
                         {card.label}
                       </p>
                       <p
-                        className="text-base sm:text-xl font-extrabold text-foreground mt-1 tracking-widest"
+                        className="text-base sm:text-xl font-extrabold text-white mt-1 tracking-widest"
                         aria-label={`${card.label}: masked`}
                       >
                         {MASKED_FINANCIAL_VALUE}
@@ -815,26 +948,26 @@ export default function AdminDashboard() {
               })}
             </div>
 
-            <Card className="rounded-xl sm:rounded-2xl border-border/50 bg-card shadow-sm overflow-hidden">
+            <Card className="rounded-2xl border-white/[0.08] bg-[#09090c] shadow-lg overflow-hidden">
               <CardHeader className="p-3 sm:p-4 pb-2 flex flex-row items-center justify-between space-y-0 gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
-                    <BarChart2 className="w-3.5 h-3.5" />
+                  <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center text-emerald-400 shrink-0">
+                    <BarChart2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                   </div>
-                  <CardTitle className="text-xs sm:text-sm md:text-base font-bold text-foreground truncate">
+                  <CardTitle className="text-xs sm:text-sm md:text-base font-bold text-white truncate">
                     Fee Analytics &amp; Collection Trend
                   </CardTitle>
                 </div>
-                <Badge variant="outline" className="text-[10px] shrink-0">
+                <Badge variant="outline" className="text-[10px] border-white/10 text-zinc-300 shrink-0">
                   {MASKED_FINANCIAL_VALUE}
                 </Badge>
               </CardHeader>
               <CardContent className="p-3 sm:p-4 pt-1">
                 <div
-                  className="h-[140px] sm:h-[170px] w-full min-w-0"
+                  className="h-[155px] sm:h-[175px] w-full min-w-0"
                   aria-label="Fee analytics chart with masked financial values"
                 >
-                  <ResponsiveContainer width="100%" height={155} minWidth={0}>
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                     <AreaChart data={MASKED_FEE_CHART_SERIES} margin={{ top: 12, right: 12, left: -10, bottom: 0 }}>
                       <XAxis
                         dataKey="month"
@@ -868,18 +1001,18 @@ export default function AdminDashboard() {
                     </AreaChart>
                   </ResponsiveContainer>
                 </div>
-                <div className="grid grid-cols-3 gap-2 mt-3 pt-2 border-t border-border/30">
-                  <div className="bg-secondary/30 border border-border/40 rounded-lg py-1.5 px-2 text-center">
-                    <p className="text-xs sm:text-sm font-bold text-foreground tracking-widest">{MASKED_FINANCIAL_VALUE}</p>
-                    <p className="text-[9px] sm:text-[10px] text-muted-foreground">Collected</p>
+                <div className="grid grid-cols-3 gap-2 mt-3 pt-2 border-t border-white/[0.08]">
+                  <div className="bg-[#0f131f] border border-white/[0.08] rounded-xl py-1.5 px-2 text-center">
+                    <p className="text-xs sm:text-sm font-bold text-white tracking-widest">{MASKED_FINANCIAL_VALUE}</p>
+                    <p className="text-[9px] sm:text-[10px] text-zinc-400">Collected</p>
                   </div>
-                  <div className="bg-secondary/30 border border-border/40 rounded-lg py-1.5 px-2 text-center">
-                    <p className="text-xs sm:text-sm font-bold text-foreground tracking-widest">{MASKED_FINANCIAL_VALUE}</p>
-                    <p className="text-[9px] sm:text-[10px] text-muted-foreground">Pending</p>
+                  <div className="bg-[#0f131f] border border-white/[0.08] rounded-xl py-1.5 px-2 text-center">
+                    <p className="text-xs sm:text-sm font-bold text-white tracking-widest">{MASKED_FINANCIAL_VALUE}</p>
+                    <p className="text-[9px] sm:text-[10px] text-zinc-400">Pending</p>
                   </div>
-                  <div className="bg-secondary/30 border border-border/40 rounded-lg py-1.5 px-2 text-center">
-                    <p className="text-xs sm:text-sm font-bold text-foreground tracking-widest">{MASKED_FINANCIAL_VALUE}</p>
-                    <p className="text-[9px] sm:text-[10px] text-muted-foreground">Collection Rate</p>
+                  <div className="bg-[#0f131f] border border-white/[0.08] rounded-xl py-1.5 px-2 text-center">
+                    <p className="text-xs sm:text-sm font-bold text-white tracking-widest">{MASKED_FINANCIAL_VALUE}</p>
+                    <p className="text-[9px] sm:text-[10px] text-zinc-400">Collection Rate</p>
                   </div>
                 </div>
               </CardContent>

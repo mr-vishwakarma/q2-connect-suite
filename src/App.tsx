@@ -231,7 +231,12 @@ function AdminShell() {
         description="Hosteliq Hostel Admin Portal"
         noIndex
       />
-      <AdminLayout title={title} subtitle={subtitle} isTitleLoading={isTitleLoading}>
+      <AdminLayout
+        title={title}
+        subtitle={subtitle}
+        isTitleLoading={isTitleLoading}
+        headerVariant={isDashboard ? 'dashboard' : 'default'}
+      >
         <PageErrorBoundary key={location.pathname} pageName="Admin Portal">
           <Outlet />
         </PageErrorBoundary>

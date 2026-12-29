@@ -28,6 +28,7 @@ interface AdminTopBarProps {
   onMenuToggle?: () => void;
   isMenuOpen?: boolean;
   showMenu?: boolean;
+  variant?: 'default' | 'dashboard';
 }
 
 function AdminTopBarInner({
@@ -37,6 +38,7 @@ function AdminTopBarInner({
   onMenuToggle,
   isMenuOpen = false,
   showMenu = true,
+  variant = 'default',
 }: AdminTopBarProps) {
   const { user, profile, isAdmin, isWarden } = useAuth();
   const { selectedHostel } = useHostel();
@@ -110,7 +112,13 @@ function AdminTopBarInner({
   };
 
   return (
-    <header className="h-14 sm:h-16 bg-card border-b border-border flex items-center justify-between px-3 sm:px-6 sticky top-0 z-20">
+    <header
+      className={
+        variant === 'dashboard'
+          ? 'h-14 sm:h-16 bg-black border-b border-white/[0.08] flex items-center justify-between px-3 sm:px-6 sticky top-0 z-20'
+          : 'h-14 sm:h-16 bg-card border-b border-border flex items-center justify-between px-3 sm:px-6 sticky top-0 z-20'
+      }
+    >
       <div className="flex items-center gap-3 sm:gap-4 min-w-0">
         {showMenu && (
           <button

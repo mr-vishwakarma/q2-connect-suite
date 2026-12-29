@@ -11,9 +11,16 @@ interface AdminLayoutProps {
   title: string;
   subtitle?: string;
   isTitleLoading?: boolean;
+  headerVariant?: 'default' | 'dashboard';
 }
 
-export function AdminLayout({ children, title, subtitle, isTitleLoading = false }: AdminLayoutProps) {
+export function AdminLayout({
+  children,
+  title,
+  subtitle,
+  isTitleLoading = false,
+  headerVariant = 'default',
+}: AdminLayoutProps) {
   const {
     isMobileOpen,
     closeMobile,
@@ -58,6 +65,7 @@ export function AdminLayout({ children, title, subtitle, isTitleLoading = false 
           onMenuToggle={toggleMobile}
           isMenuOpen={isMobileOpen}
           showMenu={true}
+          variant={headerVariant}
         />
         <main className="flex-1 p-3 sm:p-4 md:p-6 overflow-x-hidden">
           {children}
