@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Notification = require('../models/Notification');
 const Student = require('../models/Student');
+const { assertHostelAccess, getScopedHostelFilter } = require('../utils/assertHostelAccess');
 
 const getNotifications = async (req, res) => {
   try {
@@ -21,10 +22,20 @@ const getNotifications = async (req, res) => {
       query.organizationId = orgId || new mongoose.Types.ObjectId();
       if (req.user.role === 'student' || scope === 'mine') {
         query.userId = req.user._id;
+      } else if (req.user.role === 'warden') {
+        // Wardens only receive their own or branch-scoped non-financial notifications
+        const hostelScope = getScopedHostelFilter(req);
+        const branchCond = hostelScope && hostelScope.codes.length > 0
+          ? { hostel: { $in: hostelScope.codes }, title: { $not: /fee payment|payment confirmed|refund|security deposit/i } }
+          : { _id: { $in: [] } };
+        query.$or = [{ userId: req.user._id }, branchCond];
       }
     }
 
     if (hostel && hostel !== 'All' && !isSuperAdmin && scope !== 'mine') {
+      if (req.user.role !== 'student' && !assertHostelAccess(req, hostel)) {
+        return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+      }
       query.hostel = hostel;
     }
 

@@ -10,6 +10,7 @@ import { motion } from 'framer-motion';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { formatDateTimeSafe } from '@/utils/dateUtils';
+import { isWardenOnlyRole } from '@/utils/financialMask';
 
 interface TopBarNotification {
   _id: string;
@@ -44,6 +45,7 @@ function AdminTopBarInner({
   const [notifOpen, setNotifOpen] = useState(false);
 
   const canViewAlerts = !!(user && (isAdmin || isWarden || user.role === 'warden'));
+  const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
   const scopeKey = user?.organizationId || user?.id || 'anon';
 
   const { data: alertCount = 0 } = useQuery({
@@ -145,7 +147,7 @@ function AdminTopBarInner({
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
         <HostelSelector />
         <span className="text-foreground font-medium hidden lg:block text-sm">
-          {profile?.name || 'Admin'}
+          {profile?.name || (isWardenOnly ? 'Warden' : 'Admin')}
         </span>
         <motion.button
           onClick={() => navigate('/admin/support')}
@@ -157,15 +159,17 @@ function AdminTopBarInner({
         >
           <LifeBuoy className="w-5 h-5" />
         </motion.button>
-        <motion.button
-          onClick={() => navigate('/admin/settings')}
-          whileHover={{ scale: 1.05 }}
-          whileTap={{ scale: 0.95 }}
-          className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors hidden sm:flex"
-          aria-label="Settings"
-        >
-          <Settings className="w-5 h-5" />
-        </motion.button>
+        {!isWardenOnly && (
+          <motion.button
+            onClick={() => navigate('/admin/settings')}
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors hidden sm:flex"
+            aria-label="Settings"
+          >
+            <Settings className="w-5 h-5" />
+          </motion.button>
+        )}
         <Popover open={notifOpen} onOpenChange={setNotifOpen}>
           <PopoverTrigger asChild>
             <button

@@ -37,6 +37,10 @@ const {
   markSubmittedCustomFieldsUsed,
   redactConfidentialStudentFields,
 } = require('../services/registrationValidation.service');
+const {
+  redactStudentFinancials,
+  redactHostelFinancialSettings,
+} = require('../utils/wardenRedaction');
 
 const STUDENT_STATUSES = ['ACTIVE', 'FORMER_RESIDENT', 'SUSPENDED', 'ALUMNI'];
 const SENSITIVE_ID_FIELD_PATTERN = /aadhaa?r|pan|passport|ssn|bank|account_?no|account_?number|ifsc|govt_?id|national_?id|license|voter/i;
@@ -316,7 +320,7 @@ const getAllStudents = async (req, res) => {
         },
       };
       delete next.user;
-      return redactConfidentialStudentFields(next, req.user);
+      return redactStudentFinancials(redactConfidentialStudentFields(next, req.user), req.user);
     });
 
     return res.status(200).json({
@@ -361,7 +365,7 @@ const getStudent = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
     }
 
-    return res.status(200).json({ success: true, data: enrichRedactedStudentProfile(student, req.user) });
+    return res.status(200).json({ success: true, data: redactStudentFinancials(enrichRedactedStudentProfile(student, req.user), req.user) });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -429,14 +433,15 @@ const getStudentDetail = async (req, res) => {
       }),
     ]);
 
-    const enrichedStudent = enrichRedactedStudentProfile(student, req.user);
+    const enrichedStudent = redactStudentFinancials(enrichRedactedStudentProfile(student, req.user), req.user);
+    const safeHostelInfo = redactHostelFinancialSettings(hostelInfo || null, req.user);
 
     return res.status(200).json({
       success: true,
       data: {
         student: enrichedStudent,
         account: account || null,
-        hostelInfo: hostelInfo || null,
+        hostelInfo: safeHostelInfo,
         room: room || null,
         roommates: roommates || [],
         roomHistory: roomHistory || [],
@@ -1698,7 +1703,8 @@ const getAlertStudents = async (req, res) => {
 
     const targetOrgId = isSuperAdmin ? (orgId || null) : orgId;
     const students = await studentService.getAlertStudents(hostel, targetOrgId);
-    const scopedStudents = isSuperAdmin ? students : students.filter((s) => assertHostelAccess(req, s));
+    const scopedStudents = (isSuperAdmin ? students : students.filter((s) => assertHostelAccess(req, s)))
+      .map((s) => redactStudentFinancials(s, req.user));
     return res.status(200).json({ success: true, data: scopedStudents });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });

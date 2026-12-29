@@ -6,6 +6,7 @@ const Room = require('../models/Room');
 const MenuRating = require('../models/MenuRating');
 const Organization = require('../models/Organization');
 const { sanitizeTimezone, getStartOfTodayUtc, formatDateKeyUtcToTz } = require('../utils/timezone');
+const { assertHostelAccess } = require('../utils/assertHostelAccess');
 
 exports.getAdminDashboard = async (req, res) => {
   try {
@@ -22,6 +23,12 @@ exports.getAdminDashboard = async (req, res) => {
     }
 
     if (hostel && hostel !== 'All') {
+      if (!isSuperAdmin && !assertHostelAccess(req, hostel)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied for this hostel branch',
+        });
+      }
       filter.hostel = hostel;
     } else if (req.tenant?.hostelAccess && !req.tenant.hostelAccess.includes('all') && !isSuperAdmin) {
       filter.hostel = { $in: req.tenant.hostelAccess };

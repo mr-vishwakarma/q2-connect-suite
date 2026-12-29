@@ -42,6 +42,7 @@ import { cn } from '@/lib/utils';
 import { getAvatarUrl } from '@/utils/imageUtils';
 import { formatDateDMY, formatDateTimeSafe } from '@/utils/dateUtils';
 import { getErrorMessage } from '@/utils/errorHandling';
+import { formatINRWithMask, isWardenOnlyRole } from '@/utils/financialMask';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -188,8 +189,8 @@ function getStatusPillClass(status?: string) {
   return 'bg-secondary text-muted-foreground border-border';
 }
 
-function formatINR(value?: number | null) {
-  return `₹${Number(value || 0).toLocaleString('en-IN')}`;
+function formatINR(value?: number | null, masked = false) {
+  return formatINRWithMask(value, masked);
 }
 
 function FieldRow({ label, value, mono = false }: { label: string; value: React.ReactNode; mono?: boolean }) {
@@ -218,6 +219,8 @@ export default function StudentDetail() {
   const navigate = useNavigate();
   const { user, isAdmin, isWarden, loading: authLoading } = useAuth();
   const hasStaffAccess = isAdmin || isWarden;
+  const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
+  const displayINR = (val?: number | null) => formatINR(val, isWardenOnly);
 
   const [activeTab, setActiveTab] = useState<DetailTab>('personal');
   const [detail, setDetail] = useState<StudentDetailResponseData | null>(null);
@@ -701,7 +704,7 @@ export default function StudentDetail() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-5 pt-4 border-t border-border/60">
             <div className="p-2.5 rounded-xl bg-secondary/30 border border-border/50">
               <p className="text-[11px] text-muted-foreground">Monthly Rent</p>
-              <p className="text-sm sm:text-base font-bold text-foreground">{formatINR(student.fees)}</p>
+              <p className="text-sm sm:text-base font-bold text-foreground">{displayINR(student.fees)}</p>
             </div>
             <div className="p-2.5 rounded-xl bg-secondary/30 border border-border/50">
               <p className="text-[11px] text-muted-foreground">Joining Date</p>
@@ -1021,28 +1024,28 @@ export default function StudentDetail() {
                 <Card className="bg-card border-border">
                   <CardContent className="p-4">
                     <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Total Billed</p>
-                    <p className="text-lg font-bold text-foreground mt-1">{formatINR(feeSummary?.summary.totalHostelFeesBilled)}</p>
+                    <p className="text-lg font-bold text-foreground mt-1">{displayINR(feeSummary?.summary.totalHostelFeesBilled)}</p>
                   </CardContent>
                 </Card>
                 <Card className="bg-card border-border">
                   <CardContent className="p-4">
                     <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Fees Paid</p>
-                    <p className="text-lg font-bold text-emerald-400 mt-1">{formatINR(feeSummary?.summary.hostelFeesPaid)}</p>
+                    <p className="text-lg font-bold text-emerald-400 mt-1">{displayINR(feeSummary?.summary.hostelFeesPaid)}</p>
                   </CardContent>
                 </Card>
                 <Card className="bg-card border-border">
                   <CardContent className="p-4">
                     <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Outstanding</p>
-                    <p className="text-lg font-bold text-destructive mt-1">{formatINR(feeSummary?.summary.hostelFeesOutstanding)}</p>
+                    <p className="text-lg font-bold text-destructive mt-1">{displayINR(feeSummary?.summary.hostelFeesOutstanding)}</p>
                   </CardContent>
                 </Card>
                 <Card className="bg-card border-border">
                   <CardContent className="p-4">
                     <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Security Deposit</p>
                     <p className="text-lg font-bold text-foreground mt-1">
-                      {formatINR(feeSummary?.summary.securityDepositPaid)}{' '}
+                      {displayINR(feeSummary?.summary.securityDepositPaid)}{' '}
                       <span className="text-xs font-normal text-muted-foreground">
-                        / {formatINR(feeSummary?.summary.securityDepositRequired)}
+                        / {displayINR(feeSummary?.summary.securityDepositRequired)}
                       </span>
                     </p>
                   </CardContent>
@@ -1088,8 +1091,8 @@ export default function StudentDetail() {
                                 <Badge variant="outline" className={cn('text-[10px] capitalize', getStatusPillClass(f.status))}>{f.status}</Badge>
                               </div>
                               <div className="grid grid-cols-2 gap-1 text-muted-foreground">
-                                <span>Amount: <strong className="text-foreground">{formatINR(f.amount)}</strong></span>
-                                <span>Paid: <strong className="text-emerald-400">{formatINR(f.paidAmount)}</strong></span>
+                                <span>Amount: <strong className="text-foreground">{displayINR(f.amount)}</strong></span>
+                                <span>Paid: <strong className="text-emerald-400">{displayINR(f.paidAmount)}</strong></span>
                                 <span>Due: {formatDateDMY(f.dueDate)}</span>
                                 <span>Receipt: {f.receiptNo || '—'}</span>
                               </div>
@@ -1114,10 +1117,10 @@ export default function StudentDetail() {
                               {feesList.map((f) => (
                                 <TableRow key={f._id} className="border-border">
                                   <TableCell className="font-semibold text-xs">{f.month}</TableCell>
-                                  <TableCell className="text-xs">{formatINR(f.amount)}</TableCell>
-                                  <TableCell className="text-xs">{formatINR(f.lateFee)}</TableCell>
-                                  <TableCell className="text-xs">{formatINR(f.discount)}</TableCell>
-                                  <TableCell className="text-xs text-emerald-400 font-semibold">{formatINR(f.paidAmount)}</TableCell>
+                                  <TableCell className="text-xs">{displayINR(f.amount)}</TableCell>
+                                  <TableCell className="text-xs">{displayINR(f.lateFee)}</TableCell>
+                                  <TableCell className="text-xs">{displayINR(f.discount)}</TableCell>
+                                  <TableCell className="text-xs text-emerald-400 font-semibold">{displayINR(f.paidAmount)}</TableCell>
                                   <TableCell className="text-xs font-mono">{formatDateDMY(f.dueDate)}</TableCell>
                                   <TableCell>
                                     <Badge variant="outline" className={cn('text-[10px] capitalize', getStatusPillClass(f.status))}>{f.status}</Badge>
@@ -1140,13 +1143,13 @@ export default function StudentDetail() {
                             <div key={p._id} className="p-3 rounded-xl border border-border bg-secondary/20 space-y-1.5 text-xs">
                               <div className="flex items-center justify-between">
                                 <span className="font-mono font-semibold text-foreground">{p.receiptNo}</span>
-                                <span className="font-bold text-emerald-400">{formatINR(p.amount)}</span>
+                                <span className="font-bold text-emerald-400">{displayINR(p.amount)}</span>
                               </div>
                               <div className="flex items-center justify-between text-muted-foreground">
                                 <span>{p.month} • {p.paymentMode?.toUpperCase()}</span>
                                 <span className="font-mono">{formatDateDMY(p.paymentDate)}</span>
                               </div>
-                              {p.receiptNo && (
+                              {p.receiptNo && !isWardenOnly && (
                                 <Link
                                   to={`/verify-receipt?no=${encodeURIComponent(p.receiptNo)}`}
                                   className="inline-flex items-center gap-1 text-primary hover:underline text-[11px]"
@@ -1174,16 +1177,20 @@ export default function StudentDetail() {
                               {paymentsList.map((p) => (
                                 <TableRow key={p._id} className="border-border">
                                   <TableCell className="font-mono text-xs">
-                                    <Link
-                                      to={`/verify-receipt?no=${encodeURIComponent(p.receiptNo)}`}
-                                      className="text-primary hover:underline"
-                                    >
-                                      {p.receiptNo}
-                                    </Link>
+                                    {isWardenOnly ? (
+                                      <span className="text-foreground">{p.receiptNo}</span>
+                                    ) : (
+                                      <Link
+                                        to={`/verify-receipt?no=${encodeURIComponent(p.receiptNo)}`}
+                                        className="text-primary hover:underline"
+                                      >
+                                        {p.receiptNo}
+                                      </Link>
+                                    )}
                                   </TableCell>
                                   <TableCell className="text-xs">{p.month}</TableCell>
-                                  <TableCell className="text-xs font-semibold text-emerald-400">{formatINR(p.amount)}</TableCell>
-                                  <TableCell className="text-xs">{formatINR(p.securityDeposit)}</TableCell>
+                                  <TableCell className="text-xs font-semibold text-emerald-400">{displayINR(p.amount)}</TableCell>
+                                  <TableCell className="text-xs">{displayINR(p.securityDeposit)}</TableCell>
                                   <TableCell className="text-xs uppercase">{p.paymentMode}</TableCell>
                                   <TableCell className="text-xs font-mono">{formatDateDMY(p.paymentDate)}</TableCell>
                                   <TableCell className="text-xs">{p.adminName || '—'}</TableCell>
@@ -1206,7 +1213,7 @@ export default function StudentDetail() {
                               <Badge variant="outline" className={cn('text-[10px] capitalize', getStatusPillClass(d.status))}>{d.status}</Badge>
                             </div>
                             <div className="flex items-center justify-between text-muted-foreground">
-                              <span>Paid: <strong className="text-foreground">{formatINR(d.paidAmount)}</strong> / {formatINR(d.amount)}</span>
+                              <span>Paid: <strong className="text-foreground">{displayINR(d.paidAmount)}</strong> / {displayINR(d.amount)}</span>
                               <span className="font-mono">{formatDateDMY(d.collectedDate)}</span>
                             </div>
                           </div>
@@ -1229,8 +1236,8 @@ export default function StudentDetail() {
                             {depositsList.map((d) => (
                               <TableRow key={d._id} className="border-border">
                                 <TableCell className="font-mono text-xs">{d.receiptNo || '—'}</TableCell>
-                                <TableCell className="text-xs">{formatINR(d.amount)}</TableCell>
-                                <TableCell className="text-xs font-semibold">{formatINR(d.paidAmount)}</TableCell>
+                                <TableCell className="text-xs">{displayINR(d.amount)}</TableCell>
+                                <TableCell className="text-xs font-semibold">{displayINR(d.paidAmount)}</TableCell>
                                 <TableCell className="text-xs uppercase">{d.paymentMode || '—'}</TableCell>
                                 <TableCell>
                                   <Badge variant="outline" className={cn('text-[10px] capitalize', getStatusPillClass(d.status))}>{d.status}</Badge>

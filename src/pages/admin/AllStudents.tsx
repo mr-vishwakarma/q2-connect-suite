@@ -3,6 +3,7 @@ import { EditStudentDialog, type EditStudentFormState } from './components/EditS
 import { CompleteRegistrationDialog } from './components/CompleteRegistrationDialog';
 import { getAvatarUrl } from '@/utils/imageUtils';
 import { formatDateDMY } from '@/utils/dateUtils';
+import { formatINRWithMask, isWardenOnlyRole } from '@/utils/financialMask';
 import { useCallback, useEffect, useMemo, useRef, useState, startTransition } from 'react';
 import { cn } from '@/lib/utils';
 import { Link, useNavigate } from 'react-router-dom';
@@ -152,6 +153,7 @@ const STATUS_FILTER_OPTIONS: Array<{ value: 'ACTIVE' | 'FORMER_RESIDENT' | 'SUSP
 export default function AllStudents() {
   const { user, isAdmin, isWarden, loading } = useAuth();
   const hasStaffAccess = isAdmin || isWarden;
+  const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
   const { selectedHostel, branches } = useHostel();
   const navigate = useNavigate();
   const [students, setStudents] = useState<StudentRow[]>([]);
@@ -885,7 +887,9 @@ export default function AllStudents() {
                             </div>
                             <div>
                               <p className="text-muted-foreground text-xs">Fees</p>
-                              <p className="text-foreground font-semibold">{student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : '-'}</p>
+                              <p className="text-foreground font-semibold">
+                                {isWardenOnly ? formatINRWithMask(student.fees, true) : (student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : '-')}
+                              </p>
                             </div>
                             <div>
                               <p className="text-muted-foreground text-xs">Start Date</p>
@@ -1024,7 +1028,7 @@ export default function AllStudents() {
                               </Badge>
                             </TableCell>
                             <TableCell className="text-foreground font-semibold">
-                              {student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : '-'}
+                              {isWardenOnly ? formatINRWithMask(student.fees, true) : (student.fees ? `₹${student.fees.toLocaleString('en-IN')}` : '-')}
                             </TableCell>
                             <TableCell className="text-foreground font-medium font-mono hidden lg:table-cell">
                               {formatDateDMY(student.start_date)}

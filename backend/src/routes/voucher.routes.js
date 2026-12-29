@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
 const { protect } = require('../middleware/auth.middleware');
+const { adminOnly } = require('../middleware/admin.middleware');
 const { requireSuperAdmin } = require('../middleware/rbac.middleware');
 const { resolveTenantContext } = require('../middleware/tenant.middleware');
 const {
@@ -56,7 +57,7 @@ superAdminRouter.patch('/:id/status', updateVoucherStatus);
 // 2. Organization Admin Checkout Routes (Tenant Scoped)
 // ============================================================
 const checkoutRouter = express.Router();
-checkoutRouter.use(protect, resolveTenantContext);
+checkoutRouter.use(protect, adminOnly, resolveTenantContext);
 
 checkoutRouter.post('/apply', voucherValidateLimiter, applyVoucher);
 checkoutRouter.post('/redeem-zero-payable', voucherRedeemLimiter, redeemVoucherZeroPayable);

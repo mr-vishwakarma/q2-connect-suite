@@ -18,8 +18,17 @@ import {
   MessageSquareDiff,
   AlertCircle,
   RefreshCw,
+  IndianRupee,
+  Wallet,
+  TrendingUp,
+  ShieldCheck,
+  Percent,
+  Clock,
+  EyeOff,
+  LayoutGrid,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   AreaChart,
@@ -34,6 +43,37 @@ import {
 } from 'recharts';
 import { WidgetErrorBoundary } from '@/components/common/WidgetErrorBoundary';
 import { DashboardSkeleton } from '@/components/ui/dashboard-skeleton';
+import { ADMIN_NAV_LINKS } from '@/components/admin/sidebar/adminNavLinks';
+import { MASKED_FINANCIAL_VALUE, isWardenOnlyRole } from '@/utils/financialMask';
+
+const WARDEN_MASKED_FINANCIAL_CARDS = [
+  { key: 'thisMonthCollection', label: "This Month's Collection", icon: IndianRupee, accent: 'text-emerald-400', box: 'bg-emerald-500/10 border-emerald-500/20' },
+  { key: 'totalCollection', label: 'Total Collection', icon: Wallet, accent: 'text-blue-400', box: 'bg-blue-500/10 border-blue-500/20' },
+  { key: 'pendingFees', label: 'Pending Fees', icon: Clock, accent: 'text-amber-400', box: 'bg-amber-500/10 border-amber-500/20' },
+  { key: 'outstandingAmount', label: 'Outstanding Amount', icon: AlertCircle, accent: 'text-rose-400', box: 'bg-rose-500/10 border-rose-500/20' },
+  { key: 'securityDepositTotal', label: 'Security Deposit Total', icon: ShieldCheck, accent: 'text-violet-400', box: 'bg-violet-500/10 border-violet-500/20' },
+  { key: 'monthlyRevenue', label: 'Monthly Revenue', icon: TrendingUp, accent: 'text-cyan-400', box: 'bg-cyan-500/10 border-cyan-500/20' },
+  { key: 'collectionPercentage', label: 'Collection Percentage', icon: Percent, accent: 'text-emerald-400', box: 'bg-emerald-500/10 border-emerald-500/20' },
+] as const;
+
+const MASKED_FEE_CHART_SERIES = [
+  { month: 'M1', level: 50 },
+  { month: 'M2', level: 50 },
+  { month: 'M3', level: 50 },
+  { month: 'M4', level: 50 },
+  { month: 'M5', level: 50 },
+  { month: 'M6', level: 50 },
+];
+
+function MaskedFinancialTooltip({ active, label }: { active?: boolean; label?: string }) {
+  if (!active) return null;
+  return (
+    <div className="rounded-lg border border-border bg-[#121622] px-2.5 py-1.5 text-[11px] text-white shadow-lg">
+      <p className="text-zinc-400">{label || 'Period'}</p>
+      <p className="font-bold text-white">Value: {MASKED_FINANCIAL_VALUE}</p>
+    </div>
+  );
+}
 
 interface DashboardStats {
   totalStudents: number;
@@ -63,10 +103,20 @@ interface RecentSuggestion {
 }
 
 export default function AdminDashboard() {
-  const { user, profile, isAdmin, isWarden } = useAuth();
+  const { user, profile, isAdmin, isWarden, hasFeature } = useAuth();
   const hasStaffAccess = isAdmin || isWarden;
+  const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
   const { selectedHostel, currentBranch, isLoading: hostelLoading } = useHostel();
   const navigate = useNavigate();
+
+  const wardenOperationalModules = useMemo(() => {
+    if (!isWardenOnly) return [];
+    return ADMIN_NAV_LINKS.filter((link) => {
+      if (link.to === '/admin/dashboard' || !link.allowWarden) return false;
+      if (!('featureKey' in link) || !link.featureKey) return true;
+      return hasFeature(link.featureKey);
+    });
+  }, [hasFeature, isWardenOnly]);
 
   const { data: dashboardData, isLoading, isError, refetch } = useQuery({
     queryKey: ['adminDashboard', selectedHostel],
@@ -121,10 +171,10 @@ export default function AdminDashboard() {
 
   const { stats, complaintsSummary, recentComplaints, recentSuggestions, complaintsData, allocation, ratingSummary, allocatedPct, pendingPct, vacantPct, donutData } = dashboardDerived;
 
-  // Manager display name — recomputes only when profile/user changes
+  // Manager / Warden display name — recomputes only when profile/user changes
   const managerName = useMemo(
-    () => profile?.name || user?.email?.split('@')[0] || 'Manager',
-    [profile?.name, user?.email]
+    () => profile?.name || user?.email?.split('@')[0] || (isWardenOnly ? 'Warden' : 'Manager'),
+    [profile?.name, user?.email, isWardenOnly]
   );
 
   if ((hostelLoading || isLoading) && !dashboardData) {
@@ -164,7 +214,7 @@ export default function AdminDashboard() {
             <p className="text-[11px] sm:text-xs md:text-sm text-zinc-400 mt-0.5 truncate">
               {hostelLoading && !currentBranch
                 ? 'Loading branch details...'
-                : `Manager, ${currentBranch?.name?.trim() || selectedHostel || 'Branch not configured'}`}
+                : `${isWardenOnly ? 'Warden' : 'Manager'}, ${currentBranch?.name?.trim() || selectedHostel || 'Branch not configured'}`}
             </p>
             <p className="text-[9px] sm:text-[11px] md:text-xs text-zinc-500 italic mt-1 line-clamp-1 sm:line-clamp-none">
               “A well-managed hostel builds brighter futures.”
@@ -649,13 +699,15 @@ export default function AdminDashboard() {
                 Menu Ratings Overview
               </CardTitle>
             </div>
-            <Link
-              to="/admin/analytics"
-              className="text-[10px] sm:text-xs text-muted-foreground hover:text-foreground flex items-center gap-0.5 font-medium transition-colors"
-            >
-              <span>View Details</span>
-              <ChevronRight className="w-3 h-3" />
-            </Link>
+            {!isWardenOnly && (
+              <Link
+                to="/admin/analytics"
+                className="text-[10px] sm:text-xs text-muted-foreground hover:text-foreground flex items-center gap-0.5 font-medium transition-colors"
+              >
+                <span>View Details</span>
+                <ChevronRight className="w-3 h-3" />
+              </Link>
+            )}
           </CardHeader>
 
           <CardContent className="p-3 sm:p-4 pt-1">
@@ -704,6 +756,194 @@ export default function AdminDashboard() {
         </Card>
       </motion.div>
       </WidgetErrorBoundary>
+
+      {/* 6. WARDEN-ONLY: AVAILABLE OPERATIONAL MODULES (feature-gated from shared nav config) */}
+      {isWardenOnly && (
+        <WidgetErrorBoundary title="Available Hostel Modules">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.5 }}
+          >
+            <Card className="rounded-xl sm:rounded-2xl border-border/50 bg-card shadow-sm">
+              <CardHeader className="p-3 sm:p-4 pb-2 flex flex-row items-center justify-between space-y-0 gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                  </div>
+                  <CardTitle className="text-xs sm:text-sm md:text-base font-bold text-foreground truncate">
+                    Available Hostel Modules
+                  </CardTitle>
+                </div>
+                <Badge variant="outline" className="text-[10px] shrink-0">
+                  {wardenOperationalModules.length} enabled
+                </Badge>
+              </CardHeader>
+              <CardContent className="p-3 sm:p-4 pt-1">
+                {wardenOperationalModules.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-4 text-center">
+                    No operational modules are currently enabled for this hostel.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3">
+                    {wardenOperationalModules.map((mod) => {
+                      const ModIcon = mod.icon;
+                      return (
+                        <Link
+                          key={mod.to}
+                          to={mod.to}
+                          className="group flex items-center gap-2.5 p-2.5 sm:p-3 rounded-xl bg-secondary/30 hover:bg-secondary/60 border border-border/40 hover:border-primary/40 transition-all"
+                        >
+                          <div className="w-8 h-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
+                            <ModIcon className="w-4 h-4" />
+                          </div>
+                          <span className="text-[11px] sm:text-xs font-semibold text-foreground truncate flex-1">
+                            {mod.label}
+                          </span>
+                          <ChevronRight className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground shrink-0" />
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </motion.div>
+        </WidgetErrorBoundary>
+      )}
+
+      {/* 7. WARDEN-ONLY: FINANCIAL OVERVIEW (Retains cards & chart layout, masks all figures as ****) */}
+      {isWardenOnly && (
+        <WidgetErrorBoundary title="Financial Overview">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.55 }}
+            className="space-y-3 sm:space-y-4"
+            data-testid="warden-financial-overview"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
+                  <IndianRupee className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm sm:text-base font-bold text-foreground leading-tight">
+                    Financial Overview
+                  </h2>
+                  <p className="text-[10px] sm:text-xs text-muted-foreground">
+                    Hostel financial summary cards retained with sensitive values hidden
+                  </p>
+                </div>
+              </div>
+              <Badge variant="outline" className="text-[10px] gap-1 border-amber-500/30 text-amber-400 bg-amber-500/10">
+                <EyeOff className="w-3 h-3" />
+                Restricted ({MASKED_FINANCIAL_VALUE})
+              </Badge>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3">
+              {WARDEN_MASKED_FINANCIAL_CARDS.map((card) => {
+                const CardIcon = card.icon;
+                return (
+                  <Card
+                    key={card.key}
+                    className="rounded-xl sm:rounded-2xl border-border/50 bg-card shadow-sm"
+                  >
+                    <CardContent className="p-3 sm:p-4">
+                      <div className="flex items-center justify-between mb-2">
+                        <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg border flex items-center justify-center ${card.box} ${card.accent}`}>
+                          <CardIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                        </div>
+                        <EyeOff className="w-3 h-3 text-muted-foreground/60" aria-hidden="true" />
+                      </div>
+                      <p className="text-[10px] sm:text-xs text-muted-foreground font-medium truncate">
+                        {card.label}
+                      </p>
+                      <p
+                        className="text-base sm:text-xl font-extrabold text-foreground mt-1 tracking-widest"
+                        aria-label={`${card.label}: masked`}
+                      >
+                        {MASKED_FINANCIAL_VALUE}
+                      </p>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+
+            <Card className="rounded-xl sm:rounded-2xl border-border/50 bg-card shadow-sm overflow-hidden">
+              <CardHeader className="p-3 sm:p-4 pb-2 flex flex-row items-center justify-between space-y-0 gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
+                    <BarChart2 className="w-3.5 h-3.5" />
+                  </div>
+                  <CardTitle className="text-xs sm:text-sm md:text-base font-bold text-foreground truncate">
+                    Fee Analytics &amp; Collection Trend
+                  </CardTitle>
+                </div>
+                <Badge variant="outline" className="text-[10px] shrink-0">
+                  {MASKED_FINANCIAL_VALUE}
+                </Badge>
+              </CardHeader>
+              <CardContent className="p-3 sm:p-4 pt-1">
+                <div
+                  className="h-[140px] sm:h-[170px] w-full min-w-0"
+                  aria-label="Fee analytics chart with masked financial values"
+                >
+                  <ResponsiveContainer width="100%" height={155} minWidth={0}>
+                    <AreaChart data={MASKED_FEE_CHART_SERIES} margin={{ top: 12, right: 12, left: -10, bottom: 0 }}>
+                      <XAxis
+                        dataKey="month"
+                        stroke="hsl(var(--muted-foreground))"
+                        fontSize={10}
+                        tickLine={false}
+                        axisLine={{ stroke: 'hsl(var(--border) / 0.4)' }}
+                      />
+                      <YAxis
+                        domain={[0, 100]}
+                        ticks={[0, 50, 100]}
+                        tickFormatter={() => MASKED_FINANCIAL_VALUE}
+                        stroke="hsl(var(--muted-foreground))"
+                        fontSize={10}
+                        tickLine={false}
+                        axisLine={false}
+                      />
+                      <Tooltip content={<MaskedFinancialTooltip />} />
+                      <Area
+                        type="linear"
+                        dataKey="level"
+                        stroke="#64748b"
+                        strokeWidth={2}
+                        strokeDasharray="4 4"
+                        fillOpacity={0.08}
+                        fill="#64748b"
+                        dot={false}
+                        activeDot={{ r: 4, fill: '#94a3b8', stroke: '#fff', strokeWidth: 1.5 }}
+                        isAnimationActive={false}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="grid grid-cols-3 gap-2 mt-3 pt-2 border-t border-border/30">
+                  <div className="bg-secondary/30 border border-border/40 rounded-lg py-1.5 px-2 text-center">
+                    <p className="text-xs sm:text-sm font-bold text-foreground tracking-widest">{MASKED_FINANCIAL_VALUE}</p>
+                    <p className="text-[9px] sm:text-[10px] text-muted-foreground">Collected</p>
+                  </div>
+                  <div className="bg-secondary/30 border border-border/40 rounded-lg py-1.5 px-2 text-center">
+                    <p className="text-xs sm:text-sm font-bold text-foreground tracking-widest">{MASKED_FINANCIAL_VALUE}</p>
+                    <p className="text-[9px] sm:text-[10px] text-muted-foreground">Pending</p>
+                  </div>
+                  <div className="bg-secondary/30 border border-border/40 rounded-lg py-1.5 px-2 text-center">
+                    <p className="text-xs sm:text-sm font-bold text-foreground tracking-widest">{MASKED_FINANCIAL_VALUE}</p>
+                    <p className="text-[9px] sm:text-[10px] text-muted-foreground">Collection Rate</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+        </WidgetErrorBoundary>
+      )}
     </div>
   );
 }

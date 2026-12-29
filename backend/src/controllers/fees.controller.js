@@ -11,6 +11,12 @@ const receiptService = require('../services/receipt.service');
 const { calculateCycleDueDate, getNextMonthlyDueDate, calculateBillingPeriod } = require('../utils/billingCycle');
 const { assertHostelAccess, getScopedHostelFilter } = require('../utils/assertHostelAccess');
 const { escapeRegex } = require('../utils/escapeRegex');
+const {
+  redactFeeRecord,
+  redactPaymentRecord,
+  redactDepositRecord,
+  redactFeeSummaryPayload,
+} = require('../utils/wardenRedaction');
 
 const STAFF_FEE_ROLES = new Set(['admin', 'super_admin', 'warden', 'accountant', 'staff']);
 
@@ -227,7 +233,7 @@ const getStudentFeeSummary = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      data: {
+      data: redactFeeSummaryPayload({
         student: {
           _id: student._id,
           name: student.name,
@@ -255,7 +261,7 @@ const getStudentFeeSummary = async (req, res) => {
           gracePeriodDays: hostelSettings?.gracePeriodDays ?? 5,
         },
         hasLateFeeNotice: Number(feeTotals.unpaidOrPendingWithDueDateCount || 0) > 0,
-      },
+      }, req.user),
     });
   } catch (error) {
     console.error('getStudentFeeSummary error:', error);
@@ -354,7 +360,7 @@ const getFees = async (req, res) => {
       page: pageNum,
       totalPages: Math.ceil(total / limitAmount) || (total === 0 ? 0 : 1),
       limit: limitAmount,
-      data: fees 
+      data: fees.map((f) => redactFeeRecord(f, req.user))
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -684,7 +690,7 @@ const getFeePayments = async (req, res) => {
       page: pageNum,
       totalPages: Math.ceil(total / limitAmount) || (total === 0 ? 0 : 1),
       limit: limitAmount,
-      data: payments 
+      data: payments.map((p) => redactPaymentRecord(p, req.user))
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -767,7 +773,7 @@ const getSecurityDeposits = async (req, res) => {
       page: pageNum,
       totalPages: Math.ceil(total / limitAmount) || (total === 0 ? 0 : 1),
       limit: limitAmount,
-      data: deposits
+      data: deposits.map((d) => redactDepositRecord(d, req.user))
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });

@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Settings = require('../models/Settings');
 const Hostel = require('../models/Hostel');
+const { redactSettingsDoc } = require('../utils/wardenRedaction');
 
 const isValidObjectIdHex = (val) =>
   typeof val === 'string' ? /^[0-9a-fA-F]{24}$/.test(val.trim()) : val instanceof mongoose.Types.ObjectId;
@@ -164,7 +165,7 @@ const getSettings = async (req, res) => {
       }
     }
 
-    return res.status(200).json({ success: true, data: settings });
+    return res.status(200).json({ success: true, data: redactSettingsDoc(settings, req.user) });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -322,7 +323,7 @@ const updateSettings = async (req, res) => {
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     );
     
-    return res.status(200).json({ success: true, data: settings });
+    return res.status(200).json({ success: true, data: redactSettingsDoc(settings, req.user) });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }

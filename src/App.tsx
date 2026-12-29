@@ -160,6 +160,7 @@ const adminTitles: Record<string, string> = {
   "/admin/expenses": "Expense Tracker",
   "/admin/cashflow": "Cashflow & P&L",
   "/admin/leave-requests": "Leave Requests",
+  "/admin/laundry": "Laundry Management",
   "/admin/support": "Support Tickets",
   "/admin/settings": "Settings",
   "/admin/hostel-profile": "Complete Hostel Profile",
@@ -205,7 +206,9 @@ function StudentShell() {
 function AdminShell() {
   const location = useLocation();
   useFeatureUsageTracker(true);
+  const { user, isAdmin, isWarden } = useAuth();
   const { selectedHostel, currentBranch, isLoading: hostelLoading } = useHostel();
+  const isWardenOnly = (isWarden || user?.role === "warden") && !isAdmin && !user?.isSuperAdmin && user?.role !== "super_admin";
   const isDashboard = location.pathname === "/admin/dashboard";
   const isTitleLoading = isDashboard && hostelLoading && !currentBranch;
   const resolvedBranchTitle = currentBranch
@@ -216,7 +219,7 @@ function AdminShell() {
     : location.pathname.startsWith("/admin/students/")
       ? "Student Profile"
       : (adminTitles[location.pathname] ?? "Admin Panel");
-  const subtitle = isDashboard ? "Manager Dashboard" : undefined;
+  const subtitle = isDashboard ? (isWardenOnly ? "Warden Dashboard" : "Manager Dashboard") : undefined;
 
   return (
     <ProtectedAdminRoute>

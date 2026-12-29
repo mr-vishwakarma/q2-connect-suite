@@ -2094,11 +2094,12 @@ const getMe = async (req, res) => {
       } catch {}
     }
 
+    const { redactOrganizationForNonAdmin } = require('../utils/wardenRedaction');
     return res.status(200).json({
       success: true,
       user: userPayload,
       student: studentProfile,
-      organization: resolvedOrgFeatures.organization,
+      organization: redactOrganizationForNonAdmin(resolvedOrgFeatures.organization, req.user),
       features: resolvedOrgFeatures.features,
       policyStatus,
     });

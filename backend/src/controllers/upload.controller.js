@@ -315,6 +315,23 @@ const authorizeUpload = async (req, res) => {
     }
 
     // 6. Role & Ownership Permission Guard
+    const ADMIN_ONLY_UPLOAD_CATEGORIES = new Set([
+      'FEE_RECEIPT',
+      'ORGANIZATION_AADHAAR',
+      'ORGANIZATION_LOGO',
+      'ORGANIZATION_COVER',
+      'ORGANIZATION_GALLERY',
+      'HOSTEL_POLICY_ASSET',
+    ]);
+    const isAdminOrSuperAdmin = Boolean(
+      req.user?.isSuperAdmin || req.user?.role === 'super_admin' || req.user?.role === 'admin'
+    );
+    if (ADMIN_ONLY_UPLOAD_CATEGORIES.has(category) && !isAdminOrSuperAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: `Role '${req.user?.role || 'unknown'}' is not authorized to upload category ${category}`,
+      });
+    }
     if (category === 'PROFILE_PHOTO' && req.user?.role === 'student') {
       // Students may only authorize photo uploads for their own profile
       if (resourceId && resourceId !== req.user._id.toString() && resourceId !== req.user.studentId?.toString()) {

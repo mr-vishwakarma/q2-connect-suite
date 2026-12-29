@@ -6,6 +6,8 @@ const Subscription = require('../models/Subscription');
 const { assertTenantOwnership } = require('../middleware/tenant.middleware');
 const { logAuditAction } = require('../middleware/audit.middleware');
 const { escapeRegex } = require('../utils/escapeRegex');
+const { assertHostelAccess } = require('../utils/assertHostelAccess');
+const { redactHostelFinancialSettings } = require('../utils/wardenRedaction');
 
 /**
  * Controller for tenant-scoped Hostel Branch Management
@@ -138,7 +140,7 @@ const hostelController = {
         const occupancyRate = capacity > 0 ? Math.round((occupied / capacity) * 100) : 0;
 
         return {
-          ...h,
+          ...redactHostelFinancialSettings(h, req.user),
           metrics: {
             capacity,
             occupied,
@@ -184,6 +186,9 @@ const hostelController = {
       if (!assertTenantOwnership(hostel, req)) {
         return res.status(403).json({ success: false, message: 'Access denied: Branch belongs to another organization' });
       }
+      if (!req.tenant?.isSuperAdmin && !req.user?.isSuperAdmin && !assertHostelAccess(req, hostel)) {
+        return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+      }
 
       // Aggregate room & occupancy stats
       const [roomAgg, studentCount] = await Promise.all([
@@ -214,7 +219,7 @@ const hostelController = {
       return res.status(200).json({
         success: true,
         data: {
-          ...hostel,
+          ...redactHostelFinancialSettings(hostel, req.user),
           metrics: {
             capacity,
             occupied,
@@ -386,6 +391,9 @@ const hostelController = {
       if (!assertTenantOwnership(hostel, req)) {
         return res.status(403).json({ success: false, message: 'Access denied: Branch belongs to another organization' });
       }
+      if (!req.tenant?.isSuperAdmin && !req.user?.isSuperAdmin && !assertHostelAccess(req, hostel)) {
+        return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+      }
 
       const updatableFields = [
         'name',
@@ -476,6 +484,9 @@ const hostelController = {
       if (!assertTenantOwnership(hostel, req)) {
         return res.status(403).json({ success: false, message: 'Access denied: Branch belongs to another organization' });
       }
+      if (!req.tenant?.isSuperAdmin && !req.user?.isSuperAdmin && !assertHostelAccess(req, hostel)) {
+        return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
+      }
 
       const oldStatus = hostel.status;
       hostel.status = status;
@@ -515,6 +526,9 @@ const hostelController = {
 
       if (!assertTenantOwnership(hostel, req)) {
         return res.status(403).json({ success: false, message: 'Access denied: Branch belongs to another organization' });
+      }
+      if (!req.tenant?.isSuperAdmin && !req.user?.isSuperAdmin && !assertHostelAccess(req, hostel)) {
+        return res.status(403).json({ success: false, message: 'Access denied for this hostel branch' });
       }
 
       // Safety check: Cannot delete a branch with active students (strictly org-scoped)!
