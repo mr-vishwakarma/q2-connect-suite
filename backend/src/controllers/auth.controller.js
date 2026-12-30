@@ -15,6 +15,7 @@ const {
 const { getBackendBaseUrl } = require('../config/domains');
 const { PORTALS, normalizePortal, isRoleAllowedForPortal } = require('../utils/portalAccess');
 const { escapeRegex } = require('../utils/escapeRegex');
+const { redactOrganizationForNonAdmin } = require('../utils/wardenRedaction');
 const { logAuditAction } = require('../middleware/audit.middleware');
 const { impersonationService } = require('../services/impersonation.service');
 const {
@@ -568,7 +569,7 @@ const handleUnifiedLogin = async (req, res, defaultPortal) => {
       mustChangePassword: Boolean(user.mustChangePassword),
       user: userPayload,
       student: studentProfile,
-      organization: resolvedOrgFeatures.organization,
+      organization: redactOrganizationForNonAdmin(resolvedOrgFeatures.organization, user),
       features: resolvedOrgFeatures.features,
       policyStatus,
     });
@@ -1033,7 +1034,7 @@ const exchangeOAuthCode = async (req, res) => {
       mustChangePassword: Boolean(user.mustChangePassword),
       user: userPayload,
       student: studentProfile,
-      organization: resolvedOrgFeatures.organization,
+      organization: redactOrganizationForNonAdmin(resolvedOrgFeatures.organization, user),
       features: resolvedOrgFeatures.features,
       policyStatus,
     });
@@ -1252,7 +1253,7 @@ const verifyMfa = async (req, res) => {
       mustChangePassword: Boolean(user.mustChangePassword),
       user: userPayload,
       student: null,
-      organization: resolvedOrgFeatures.organization,
+      organization: redactOrganizationForNonAdmin(resolvedOrgFeatures.organization, user),
       features: resolvedOrgFeatures.features,
       policyStatus: null,
     });
@@ -1613,7 +1614,7 @@ const googleLogin = async (req, res) => {
         refreshToken,
         user: userPayload,
         student: studentProfile,
-        organization: resolvedOrgFeatures.organization,
+        organization: redactOrganizationForNonAdmin(resolvedOrgFeatures.organization, user),
         features: resolvedOrgFeatures.features,
         policyStatus,
       });
@@ -1820,7 +1821,7 @@ const completeGoogleSetup = async (req, res) => {
       refreshToken,
       user: user.toJSON(),
       student,
-      organization: resolvedOrgFeatures.organization,
+      organization: redactOrganizationForNonAdmin(resolvedOrgFeatures.organization, user),
       features: resolvedOrgFeatures.features,
       policyStatus,
     });

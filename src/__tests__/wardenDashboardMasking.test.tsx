@@ -291,6 +291,7 @@ describe('Warden Navigation Parity, Fee Masking, Settings & Dashboard', () => {
       'Suggestions',
       'Alert',
       'Settings',
+      'Complete Hostel Profile',
       'Attendance & Passes',
       'Notifications',
       'Support',

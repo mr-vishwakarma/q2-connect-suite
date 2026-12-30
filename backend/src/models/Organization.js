@@ -78,6 +78,7 @@ const organizationSchema = new mongoose.Schema(
     pendingChangesSubmittedAt: { type: Date, default: null },
     publicProfileUpdatedAt: { type: Date },
     publicProfilePublishedAt: { type: Date },
+    publicProfileVersion: { type: Number, default: 1 },
     legalName: { type: String, trim: true },
     contactEmail: { type: String, required: true, lowercase: true, trim: true },
     phone: { type: String, trim: true },

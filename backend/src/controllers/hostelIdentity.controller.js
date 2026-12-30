@@ -10,6 +10,8 @@ const {
 } = require('../utils/slug.util');
 const {
   DEFAULT_BRAND_THEME,
+  HOSTEL_PROFILE_SECTION_FIELDS,
+  WARDEN_RESTRICTED_PROFILE_FIELDS,
   buildCanonicalPublicUrl,
   mergeAmenities,
   computePublicProfileCompletion,
@@ -22,9 +24,12 @@ const {
   normalizeAccommodationCards,
   normalizeNearbyDestinations,
   normalizeBrandTheme,
+  mergeBrandTheme,
   pickEditableSnapshot,
   applyPublicIdentitySnapshot,
 } = require('../utils/hostelIdentity.util');
+const { isWardenOnlyUser } = require('../utils/wardenRedaction');
+const { assertHostelAccess } = require('../utils/assertHostelAccess');
 
 const MAX_GALLERY_IMAGES = 8;
 const MAX_AMENITIES = 20;
@@ -239,10 +244,12 @@ exports.checkSlugAvailability = async (req, res, next) => {
   }
 };
 
-function buildCombinedManagementPayload(org, activeHostels) {
+function buildCombinedManagementPayload(org, activeHostels, { isWardenOnly = false } = {}) {
   const primary = activeHostels[0] || null;
   const completion = computePublicProfileCompletion(org, primary);
   const publicData = serializePublicIdentity(org, activeHostels);
+  const hasSavedOrgAmenities =
+    org.publicProfileStatus && org.publicProfileStatus !== 'NOT_STARTED' && Array.isArray(org.amenities);
 
   return {
     organizationId: String(org._id),
@@ -256,6 +263,7 @@ function buildCombinedManagementPayload(org, activeHostels) {
     pendingChangesSubmittedAt: org.pendingChangesSubmittedAt || null,
     publicProfileUpdatedAt: org.publicProfileUpdatedAt || org.updatedAt || null,
     publicProfilePublishedAt: org.publicProfilePublishedAt || null,
+    publicProfileVersion: Number(org.publicProfileVersion) || 1,
     completion,
     onboardingSnapshot: {
       name: org.name,
@@ -265,8 +273,8 @@ function buildCombinedManagementPayload(org, activeHostels) {
       state: org.state || primary?.state || '',
       pincode: org.pincode || primary?.pincode || '',
       country: org.country || primary?.country || 'India',
-      contactEmail: org.contactEmail || '',
-      phone: org.phone || '',
+      contactEmail: isWardenOnly ? '' : (org.contactEmail || ''),
+      phone: isWardenOnly ? '' : (org.phone || ''),
       branchCount: activeHostels.length,
       primaryBranchName: primary?.name || '',
       genderType: primary?.genderType || null,
@@ -274,11 +282,11 @@ function buildCombinedManagementPayload(org, activeHostels) {
       totalRooms: activeHostels.reduce((sum, h) => sum + (Number(h?.totalRooms) || 0), 0),
     },
     editableFields: {
-      logo: org.logo || primary?.logo || '',
+      logo: org.logo !== undefined ? org.logo : (primary?.logo || ''),
       logoFileId: org.logoFileId || '',
       coverImage: org.coverImage || '',
       coverImageFileId: org.coverImageFileId || '',
-      tagline: org.tagline || primary?.tagline || '',
+      tagline: org.tagline !== undefined ? org.tagline : (primary?.tagline || ''),
       heroHeadline: org.heroHeadline || '',
       heroHighlight: normalizeHeroHighlight(org.heroHighlight),
       aboutHeading: org.aboutHeading || '',
@@ -287,7 +295,7 @@ function buildCombinedManagementPayload(org, activeHostels) {
       aboutVideoUrl: org.aboutVideoUrl || '',
       highlights: normalizeHighlights(org.highlights),
       description: org.description || '',
-      amenities: mergeAmenities(org.amenities, primary?.amenities),
+      amenities: hasSavedOrgAmenities ? mergeAmenities(org.amenities) : mergeAmenities(org.amenities, primary?.amenities),
       amenitiesBgImage: org.amenitiesBgImage || '',
       amenitiesBgImageFileId: org.amenitiesBgImageFileId || '',
       accommodationCards: normalizeAccommodationCards(org.accommodationCards),
@@ -338,7 +346,9 @@ exports.getOwnerPublicProfile = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      data: buildCombinedManagementPayload(org, activeHostels),
+      data: buildCombinedManagementPayload(org, activeHostels, {
+        isWardenOnly: isWardenOnlyUser(req.user),
+      }),
     });
   } catch (err) {
     return next(err);
@@ -347,10 +357,11 @@ exports.getOwnerPublicProfile = async (req, res, next) => {
 
 /**
  * PUT /api/hostels/public-profile
- * Hostel Owner saves additional profile details.
- * Strictly forbids editing `slug`, `slugAliases`, or publishing directly.
- * If already PUBLISHED, freezes the current approved snapshot so visitors keep seeing
- * approved content until Super Admin approves the new edits.
+ * Shared Hostel Admin + Warden profile completion & update handler.
+ * Strictly forbids editing `slug`, `slugAliases`, org identity, KYC, or publishing directly.
+ * Supports optional `section` + `expectedVersion` optimistic concurrency with atomic `$set`.
+ * If already PUBLISHED, atomically freezes the approved snapshot before applying edits so
+ * concurrent updates cannot leak unapproved changes onto the live page.
  */
 exports.updateOwnerPublicProfile = async (req, res, next) => {
   try {
@@ -364,37 +375,101 @@ exports.updateOwnerPublicProfile = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Organization not found.' });
     }
 
+    const isWardenOnly = isWardenOnlyUser(req.user);
+    const body = req.body || {};
+
     const activeHostels = await Hostel.find({
       organizationId: org._id,
       status: 'ACTIVE',
       isDeleted: { $ne: true },
     }).sort({ createdAt: 1 });
     const activeHostelObjs = activeHostels.map((h) => h.toObject());
+    const orgObj = typeof org.toObject === 'function' ? org.toObject() : org;
+    const currentVersion = Number(orgObj.publicProfileVersion) || 1;
 
-    const wasPublished = org.publicProfileStatus === 'PUBLISHED';
-    if (wasPublished && !org.publishedSnapshot) {
-      // Freeze the previously approved public view right before applying owner's pending edits
-      org.publishedSnapshot = {
-        ...serializePublicIdentity(org.toObject(), activeHostelObjs),
-        _draftBackup: pickEditableSnapshot(org.toObject()),
-      };
-      org.markModified('publishedSnapshot');
+    // Validate optional optimistic concurrency version token
+    let expectedVersion = null;
+    if (body.expectedVersion !== undefined && body.expectedVersion !== null && body.expectedVersion !== '') {
+      const parsedVersion = Number(body.expectedVersion);
+      if (!Number.isInteger(parsedVersion) || parsedVersion < 1) {
+        return res.status(400).json({ success: false, message: 'Invalid expectedVersion value.' });
+      }
+      expectedVersion = parsedVersion;
+      if (expectedVersion !== currentVersion) {
+        return res.status(409).json({
+          success: false,
+          code: 'PROFILE_CONFLICT',
+          message: 'This hostel profile was updated by another user. Reload the latest version and try again.',
+          data: buildCombinedManagementPayload(orgObj, activeHostelObjs, { isWardenOnly }),
+        });
+      }
     }
 
-    const body = req.body || {};
+    // Optional section filter — restricts keys applied to the declared section
+    const requestedSection =
+      typeof body.section === 'string' && body.section.trim() ? body.section.trim().toLowerCase() : null;
+    if (requestedSection && !Object.prototype.hasOwnProperty.call(HOSTEL_PROFILE_SECTION_FIELDS, requestedSection)) {
+      return res.status(400).json({ success: false, message: `Invalid profile section '${requestedSection}'.` });
+    }
+    const allowedSectionKeys = requestedSection ? new Set(HOSTEL_PROFILE_SECTION_FIELDS[requestedSection]) : null;
+    const canApply = (field) => !allowedSectionKeys || allowedSectionKeys.has(field);
 
-    if (typeof body.tagline === 'string') org.tagline = body.tagline.trim().slice(0, 160);
-    if (typeof body.heroHeadline === 'string') org.heroHeadline = body.heroHeadline.trim().slice(0, 140);
-    if (body.heroHighlight !== undefined) {
-      org.heroHighlight = normalizeHeroHighlight(body.heroHighlight) || undefined;
+    // Block Warden from mutating Admin-only organization branding fields (logo / logoFileId)
+    if (isWardenOnly) {
+      const primaryLogo = activeHostelObjs[0]?.logo || '';
+      const currentLogo = orgObj.logo !== undefined ? String(orgObj.logo || '').trim() : String(primaryLogo).trim();
+      const currentLogoFileId = String(orgObj.logoFileId || '').trim();
+      for (const restricted of WARDEN_RESTRICTED_PROFILE_FIELDS) {
+        if (!canApply(restricted) || body[restricted] === undefined) continue;
+        const incomingVal = String(body[restricted] || '').trim();
+        const existingVal = restricted === 'logo' ? currentLogo : currentLogoFileId;
+        if (incomingVal !== existingVal) {
+          return res.status(403).json({
+            success: false,
+            code: 'ADMIN_ONLY_FIELD',
+            message: 'Only a Hostel Admin can update the official hostel logo.',
+          });
+        }
+      }
     }
-    if (typeof body.aboutHeading === 'string') org.aboutHeading = body.aboutHeading.trim().slice(0, 120);
-    if (body.aboutImage !== undefined) {
-      const raw = String(body.aboutImage || '').trim();
-      org.aboutImage = raw ? sanitizeSafeUrl(raw) : '';
-      if (typeof body.aboutImageFileId === 'string') org.aboutImageFileId = body.aboutImageFileId.trim();
+
+    const patchSet = {};
+    const validateImagePair = (urlKey, fileIdKey, label) => {
+      if (!canApply(urlKey) || body[urlKey] === undefined) return { ok: true };
+      const raw = String(body[urlKey] || '').trim();
+      if (!raw) {
+        patchSet[urlKey] = '';
+        patchSet[fileIdKey] = '';
+        return { ok: true };
+      }
+      const safe = sanitizeSafeUrl(raw);
+      if (!safe) {
+        return { ok: false, message: `${label} must be a valid https:// or http:// URL.` };
+      }
+      patchSet[urlKey] = safe;
+      if (canApply(fileIdKey) && typeof body[fileIdKey] === 'string') {
+        patchSet[fileIdKey] = body[fileIdKey].trim();
+      }
+      return { ok: true };
+    };
+
+    if (canApply('tagline') && typeof body.tagline === 'string') {
+      patchSet.tagline = body.tagline.trim().slice(0, 160);
     }
-    if (body.aboutVideoUrl !== undefined) {
+    if (canApply('heroHeadline') && typeof body.heroHeadline === 'string') {
+      patchSet.heroHeadline = body.heroHeadline.trim().slice(0, 140);
+    }
+    if (canApply('heroHighlight') && body.heroHighlight !== undefined) {
+      patchSet.heroHighlight = normalizeHeroHighlight(body.heroHighlight) || null;
+    }
+    if (canApply('aboutHeading') && typeof body.aboutHeading === 'string') {
+      patchSet.aboutHeading = body.aboutHeading.trim().slice(0, 120);
+    }
+    const aboutImgCheck = validateImagePair('aboutImage', 'aboutImageFileId', 'About image URL');
+    if (!aboutImgCheck.ok) {
+      return res.status(400).json({ success: false, message: aboutImgCheck.message });
+    }
+    if (canApply('aboutVideoUrl') && body.aboutVideoUrl !== undefined) {
       const raw = String(body.aboutVideoUrl || '').trim();
       const safe = sanitizeVideoUrl(raw);
       if (raw && !safe) {
@@ -403,128 +478,198 @@ exports.updateOwnerPublicProfile = async (req, res, next) => {
           message: 'Video URL must be a valid YouTube, Vimeo, or direct MP4/WebM https:// link.',
         });
       }
-      org.aboutVideoUrl = safe;
+      patchSet.aboutVideoUrl = safe;
     }
-    if (Array.isArray(body.highlights)) {
-      org.highlights = normalizeHighlights(body.highlights);
+    if (canApply('highlights') && Array.isArray(body.highlights)) {
+      patchSet.highlights = normalizeHighlights(body.highlights);
     }
-    if (typeof body.description === 'string') org.description = body.description.trim().slice(0, 2000);
-    if (typeof body.diningInfo === 'string') org.diningInfo = body.diningInfo.trim().slice(0, 600);
-    if (typeof body.accommodationInfo === 'string') {
-      org.accommodationInfo = body.accommodationInfo.trim().slice(0, 600);
+    if (canApply('description') && typeof body.description === 'string') {
+      patchSet.description = body.description.trim().slice(0, 2000);
+    }
+    if (canApply('diningInfo') && typeof body.diningInfo === 'string') {
+      patchSet.diningInfo = body.diningInfo.trim().slice(0, 600);
+    }
+    if (canApply('accommodationInfo') && typeof body.accommodationInfo === 'string') {
+      patchSet.accommodationInfo = body.accommodationInfo.trim().slice(0, 600);
     }
 
-    if (typeof body.publicPhone === 'string') org.publicPhone = body.publicPhone.trim().slice(0, 24);
-    if (typeof body.publicEmail === 'string') {
+    if (canApply('publicPhone') && typeof body.publicPhone === 'string') {
+      patchSet.publicPhone = body.publicPhone.trim().slice(0, 24);
+    }
+    if (canApply('publicEmail') && typeof body.publicEmail === 'string') {
       const cleaned = body.publicEmail.trim().toLowerCase();
       if (cleaned && !isValidEmail(cleaned)) {
         return res.status(400).json({ success: false, message: 'Please enter a valid public email address.' });
       }
-      org.publicEmail = cleaned;
+      patchSet.publicEmail = cleaned;
     }
 
-    if (body.googleMapsUrl !== undefined) {
+    if (canApply('googleMapsUrl') && body.googleMapsUrl !== undefined) {
       const raw = String(body.googleMapsUrl || '').trim();
       const safe = sanitizeSafeUrl(raw);
       if (raw && !safe) {
         return res.status(400).json({ success: false, message: 'Google Maps URL must start with https:// or http://.' });
       }
-      org.googleMapsUrl = safe;
+      patchSet.googleMapsUrl = safe;
     }
 
-    if (body.website !== undefined) {
+    if (canApply('website') && body.website !== undefined) {
       const raw = String(body.website || '').trim();
       const safe = sanitizeSafeUrl(raw);
       if (raw && !safe) {
         return res.status(400).json({ success: false, message: 'Website URL must start with https:// or http://.' });
       }
-      org.website = safe;
+      patchSet.website = safe;
     }
 
-    if (body.logo !== undefined) {
-      const raw = String(body.logo || '').trim();
-      org.logo = raw ? sanitizeSafeUrl(raw) : '';
-      if (typeof body.logoFileId === 'string') org.logoFileId = body.logoFileId.trim();
-    }
-
-    if (body.coverImage !== undefined) {
-      const raw = String(body.coverImage || '').trim();
-      org.coverImage = raw ? sanitizeSafeUrl(raw) : '';
-      if (typeof body.coverImageFileId === 'string') org.coverImageFileId = body.coverImageFileId.trim();
-    }
-
-    if (body.amenitiesBgImage !== undefined) {
-      const raw = String(body.amenitiesBgImage || '').trim();
-      org.amenitiesBgImage = raw ? sanitizeSafeUrl(raw) : '';
-      if (typeof body.amenitiesBgImageFileId === 'string') {
-        org.amenitiesBgImageFileId = body.amenitiesBgImageFileId.trim();
+    if (!isWardenOnly) {
+      const logoCheck = validateImagePair('logo', 'logoFileId', 'Logo URL');
+      if (!logoCheck.ok) {
+        return res.status(400).json({ success: false, message: logoCheck.message });
       }
     }
 
-    if (body.locationMapImage !== undefined) {
-      const raw = String(body.locationMapImage || '').trim();
-      org.locationMapImage = raw ? sanitizeSafeUrl(raw) : '';
-      if (typeof body.locationMapImageFileId === 'string') {
-        org.locationMapImageFileId = body.locationMapImageFileId.trim();
+    const coverCheck = validateImagePair('coverImage', 'coverImageFileId', 'Cover image URL');
+    if (!coverCheck.ok) {
+      return res.status(400).json({ success: false, message: coverCheck.message });
+    }
+
+    const amenitiesBgCheck = validateImagePair('amenitiesBgImage', 'amenitiesBgImageFileId', 'Amenities background URL');
+    if (!amenitiesBgCheck.ok) {
+      return res.status(400).json({ success: false, message: amenitiesBgCheck.message });
+    }
+
+    const mapImgCheck = validateImagePair('locationMapImage', 'locationMapImageFileId', 'Location map image URL');
+    if (!mapImgCheck.ok) {
+      return res.status(400).json({ success: false, message: mapImgCheck.message });
+    }
+
+    if (canApply('amenities') && Array.isArray(body.amenities)) {
+      patchSet.amenities = mergeAmenities(body.amenities).slice(0, MAX_AMENITIES);
+    }
+
+    if (canApply('accommodationCards') && Array.isArray(body.accommodationCards)) {
+      patchSet.accommodationCards = normalizeAccommodationCards(body.accommodationCards);
+    }
+
+    if (canApply('nearbyDestinations') && Array.isArray(body.nearbyDestinations)) {
+      patchSet.nearbyDestinations = normalizeNearbyDestinations(body.nearbyDestinations);
+    }
+
+    if (canApply('brandTheme') && body.brandTheme !== undefined) {
+      patchSet.brandTheme = mergeBrandTheme(orgObj.brandTheme, body.brandTheme);
+    }
+
+    if (canApply('galleryImages') && Array.isArray(body.galleryImages)) {
+      const validatedGallery = [];
+      for (const g of body.galleryImages.slice(0, MAX_GALLERY_IMAGES)) {
+        const rawUrl = String(g?.url || '').trim();
+        if (!rawUrl) continue;
+        const safeUrl = sanitizeSafeUrl(rawUrl);
+        if (!safeUrl) {
+          return res.status(400).json({ success: false, message: 'Each gallery image must have a valid https:// or http:// URL.' });
+        }
+        validatedGallery.push({
+          url: safeUrl,
+          fileId: typeof g?.fileId === 'string' ? g.fileId.trim() : '',
+          caption: typeof g?.caption === 'string' ? g.caption.trim().slice(0, 140) : '',
+        });
       }
+      patchSet.galleryImages = validatedGallery;
     }
 
-    if (Array.isArray(body.amenities)) {
-      org.amenities = mergeAmenities(body.amenities).slice(0, MAX_AMENITIES);
+    const wasPublished = orgObj.publicProfileStatus === 'PUBLISHED';
+
+    // Atomically freeze publishedSnapshot on first post-publish edit BEFORE applying pending changes
+    if (wasPublished && !orgObj.publishedSnapshot) {
+      const frozenSnapshot = {
+        ...serializePublicIdentity(orgObj, activeHostelObjs),
+        _draftBackup: pickEditableSnapshot(orgObj),
+      };
+      await Organization.findOneAndUpdate(
+        { _id: org._id, isDeleted: { $ne: true }, publishedSnapshot: null },
+        { $set: { publishedSnapshot: frozenSnapshot } }
+      );
     }
 
-    if (Array.isArray(body.accommodationCards)) {
-      org.accommodationCards = normalizeAccommodationCards(body.accommodationCards);
-    }
+    const now = new Date();
+    const versionFilter =
+      expectedVersion === null
+        ? {}
+        : expectedVersion === 1
+          ? { $or: [{ publicProfileVersion: 1 }, { publicProfileVersion: { $exists: false } }] }
+          : { publicProfileVersion: expectedVersion };
 
-    if (Array.isArray(body.nearbyDestinations)) {
-      org.nearbyDestinations = normalizeNearbyDestinations(body.nearbyDestinations);
-    }
-
-    if (body.brandTheme !== undefined) {
-      org.brandTheme = normalizeBrandTheme(body.brandTheme);
-    }
-
-    if (Array.isArray(body.galleryImages)) {
-      org.galleryImages = body.galleryImages
-        .map((g) => {
-          const safeUrl = sanitizeSafeUrl(g?.url);
-          if (!safeUrl) return null;
-          return {
-            url: safeUrl,
-            fileId: typeof g?.fileId === 'string' ? g.fileId.trim() : '',
-            caption: typeof g?.caption === 'string' ? g.caption.trim().slice(0, 140) : '',
-          };
-        })
-        .filter(Boolean)
-        .slice(0, MAX_GALLERY_IMAGES);
-    }
-
-    const primary = activeHostels[0] || null;
-    const completion = computePublicProfileCompletion(org, primary);
-    org.publicProfileStatus = resolveNextPublicStatus(org.publicProfileStatus, completion);
-    org.publicProfileUpdatedAt = new Date();
-
+    const updateSet = {
+      ...patchSet,
+      publicProfileUpdatedAt: now,
+    };
     if (wasPublished) {
-      org.hasPendingChanges = true;
-      org.pendingChangesSubmittedAt = new Date();
+      updateSet.hasPendingChanges = true;
+      updateSet.pendingChangesSubmittedAt = now;
     }
 
-    await org.save();
+    const updatedOrgDoc = await Organization.findOneAndUpdate(
+      { _id: org._id, isDeleted: { $ne: true }, ...versionFilter },
+      { $set: updateSet, $inc: { publicProfileVersion: 1 } },
+      { new: true }
+    );
 
-    // Only sync branch branding immediately when NOT awaiting approval for a live published page
-    if (primary && !wasPublished) {
-      if (org.logo) primary.logo = org.logo;
-      if (org.tagline) primary.tagline = org.tagline;
-      if (Array.isArray(body.amenities)) primary.amenities = org.amenities;
-      await primary.save();
+    if (!updatedOrgDoc) {
+      const latestOrg = await Organization.findOne({ _id: org._id, isDeleted: { $ne: true } }).lean();
+      if (!latestOrg) {
+        return res.status(404).json({ success: false, message: 'Organization not found.' });
+      }
+      return res.status(409).json({
+        success: false,
+        code: 'PROFILE_CONFLICT',
+        message: 'This hostel profile was updated by another user. Reload the latest version and try again.',
+        data: buildCombinedManagementPayload(latestOrg, activeHostelObjs, { isWardenOnly }),
+      });
+    }
+
+    const updatedOrgObj = typeof updatedOrgDoc.toObject === 'function' ? updatedOrgDoc.toObject() : updatedOrgDoc;
+    const primary = activeHostels[0] || null;
+    const completion = computePublicProfileCompletion(updatedOrgObj, primary);
+    const nextStatus = resolveNextPublicStatus(updatedOrgObj.publicProfileStatus, completion);
+
+    if (nextStatus !== updatedOrgObj.publicProfileStatus) {
+      await Organization.findOneAndUpdate(
+        { _id: org._id, isDeleted: { $ne: true }, publicProfileStatus: updatedOrgObj.publicProfileStatus },
+        { $set: { publicProfileStatus: nextStatus } }
+      );
+      updatedOrgObj.publicProfileStatus = nextStatus;
+    }
+
+    // Only sync branch branding immediately when NOT awaiting approval for a live published page,
+    // and only if the actor has access to the primary branch (prevents Branch-B Warden mutating Branch-A).
+    if (primary && !wasPublished && assertHostelAccess(req, primary)) {
+      let primaryDirty = false;
+      if (Object.prototype.hasOwnProperty.call(patchSet, 'logo')) {
+        primary.logo = patchSet.logo;
+        primaryDirty = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(patchSet, 'tagline')) {
+        primary.tagline = patchSet.tagline;
+        primaryDirty = true;
+      }
+      if (Object.prototype.hasOwnProperty.call(patchSet, 'amenities')) {
+        primary.amenities = patchSet.amenities;
+        primaryDirty = true;
+      }
+      if (primaryDirty) {
+        await primary.save();
+      }
     }
 
     await invalidatePublicIdentityCaches();
     await logAudit(req, 'UPDATE_HOSTEL_PUBLIC_PROFILE', org._id, {
       percentage: completion.percentage,
-      status: org.publicProfileStatus,
-      hasPendingChanges: Boolean(org.hasPendingChanges),
+      status: updatedOrgObj.publicProfileStatus,
+      hasPendingChanges: Boolean(updatedOrgObj.hasPendingChanges),
+      section: requestedSection || 'all',
+      fieldsUpdated: Object.keys(patchSet),
+      publicProfileVersion: Number(updatedOrgObj.publicProfileVersion) || 1,
     });
 
     const freshHostels = activeHostels.map((h) => h.toObject());
@@ -535,7 +680,7 @@ exports.updateOwnerPublicProfile = async (req, res, next) => {
         : completion.isReady
           ? 'Profile saved and ready for Super Admin review.'
           : 'Hostel profile progress saved.',
-      data: buildCombinedManagementPayload(org.toObject(), freshHostels),
+      data: buildCombinedManagementPayload(updatedOrgObj, freshHostels, { isWardenOnly }),
     });
   } catch (err) {
     return next(err);
@@ -847,6 +992,7 @@ exports.discardPendingPublicIdentityChanges = async (req, res, next) => {
     org.pendingChangesSubmittedAt = null;
     org.publicProfileUpdatedAt = new Date();
     await org.save();
+    await invalidatePublicIdentityCaches();
 
     const activeHostels = await Hostel.find({
       organizationId: org._id,

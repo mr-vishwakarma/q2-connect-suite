@@ -41,7 +41,7 @@ export const ADMIN_NAV_LINKS = [
   { to: '/admin/alerts', icon: AlertTriangle, label: 'Alert', featureKey: 'fee_management', allowWarden: true },
   { to: '/admin/support', icon: LifeBuoy, label: 'Support', allowWarden: true },
   { to: '/admin/admin-management', icon: Shield, label: 'Admin Management', allowWarden: false },
-  { to: '/admin/hostel-profile', icon: Globe, label: 'Complete Hostel Profile', allowWarden: false },
+  { to: '/admin/hostel-profile', icon: Globe, label: 'Complete Hostel Profile', allowWarden: true },
   { to: '/admin/settings', icon: Settings, label: 'Settings', allowWarden: true },
 ] as const;
 

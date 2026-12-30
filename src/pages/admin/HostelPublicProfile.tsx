@@ -8,12 +8,15 @@ import {
   Globe,
   ImagePlus,
   Loader2,
+  Lock,
   Palette,
   Plus,
   QrCode,
+  RefreshCw,
   RotateCcw,
   Save,
   Trash2,
+  Undo2,
   Upload,
 } from 'lucide-react';
 import { toast } from 'react-toastify';
@@ -48,8 +51,12 @@ import {
   type HostelBrandTheme,
   type HostelHighlightItem,
   type HostelNearbyDestination,
+  type OwnerProfileUpdatePayload,
   type PublicGalleryImage,
 } from '@/services/api/publicIdentity.service';
+import { useAuth } from '@/hooks/useAuth';
+import { useHostel } from '@/contexts/HostelContext';
+import { isWardenOnlyRole } from '@/utils/financialMask';
 import { uploadMedia } from '@/utils/uploadService';
 
 const STANDARD_AMENITIES = [
@@ -96,11 +103,100 @@ const NEARBY_CATEGORIES = [
   { value: 'landmark', label: 'Other Landmark' },
 ] as const;
 
+function toCanonicalSnapshot(values: {
+  logo: string;
+  logoFileId: string;
+  coverImage: string;
+  coverImageFileId: string;
+  tagline: string;
+  heroHeadline: string;
+  highlightEyebrow: string;
+  highlightTitle: string;
+  highlightSubtitle: string;
+  aboutHeading: string;
+  aboutImage: string;
+  aboutImageFileId: string;
+  aboutVideoUrl: string;
+  highlights: HostelHighlightItem[];
+  description: string;
+  diningInfo: string;
+  accommodationInfo: string;
+  amenities: string[];
+  amenitiesBgImage: string;
+  amenitiesBgImageFileId: string;
+  accommodationCards: HostelAccommodationCard[];
+  galleryImages: PublicGalleryImage[];
+  locationMapImage: string;
+  locationMapImageFileId: string;
+  nearbyDestinations: HostelNearbyDestination[];
+  brandTheme: HostelBrandTheme;
+  publicPhone: string;
+  publicEmail: string;
+  googleMapsUrl: string;
+  website: string;
+}) {
+  return {
+    logo: values.logo,
+    logoFileId: values.logoFileId,
+    coverImage: values.coverImage,
+    coverImageFileId: values.coverImageFileId,
+    tagline: values.tagline,
+    heroHeadline: values.heroHeadline,
+    heroHighlight: values.highlightTitle.trim()
+      ? {
+          eyebrow: values.highlightEyebrow.trim(),
+          title: values.highlightTitle.trim(),
+          subtitle: values.highlightSubtitle.trim(),
+        }
+      : null,
+    aboutHeading: values.aboutHeading,
+    aboutImage: values.aboutImage,
+    aboutImageFileId: values.aboutImageFileId,
+    aboutVideoUrl: values.aboutVideoUrl,
+    highlights: values.highlights,
+    description: values.description,
+    diningInfo: values.diningInfo,
+    accommodationInfo: values.accommodationInfo,
+    amenities: values.amenities,
+    amenitiesBgImage: values.amenitiesBgImage,
+    amenitiesBgImageFileId: values.amenitiesBgImageFileId,
+    accommodationCards: values.accommodationCards,
+    galleryImages: values.galleryImages,
+    locationMapImage: values.locationMapImage,
+    locationMapImageFileId: values.locationMapImageFileId,
+    nearbyDestinations: values.nearbyDestinations,
+    brandTheme: values.brandTheme,
+    publicPhone: values.publicPhone,
+    publicEmail: values.publicEmail,
+    googleMapsUrl: values.googleMapsUrl,
+    website: values.website,
+  };
+}
+
+type CanonicalFormSnapshot = ReturnType<typeof toCanonicalSnapshot>;
+
+function mapSectionToTab(section?: string): string {
+  if (section === 'contact' || section === 'location') return 'location';
+  if (section === 'spaces') return 'spaces';
+  if (section === 'facilities') return 'facilities';
+  if (section === 'theme') return 'theme';
+  return 'identity';
+}
+
 export default function HostelPublicProfile() {
+  const { user, isAdmin, isWarden } = useAuth();
+  const { refetchBranches } = useHostel();
+  const isWardenOnly = isWardenOnlyRole(user, isAdmin, isWarden);
+
   const [payload, setPayload] = useState<CombinedHostelIdentityPayload | null>(null);
+  const [savedSnapshot, setSavedSnapshot] = useState<CanonicalFormSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [conflictMessage, setConflictMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploadingKey, setUploadingKey] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState('identity');
   const [previewOpen, setPreviewOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
 
@@ -142,50 +238,194 @@ export default function HostelPublicProfile() {
 
   const hydrateForm = (data: CombinedHostelIdentityPayload) => {
     const f = data.editableFields;
+    const nextLogo = f.logo || '';
+    const nextLogoFileId = f.logoFileId || '';
+    const nextCoverImage = f.coverImage || '';
+    const nextCoverImageFileId = f.coverImageFileId || '';
+    const nextTagline = f.tagline || '';
+    const nextHeroHeadline = f.heroHeadline || '';
+    const nextHighlightEyebrow = f.heroHighlight?.eyebrow || '';
+    const nextHighlightTitle = f.heroHighlight?.title || '';
+    const nextHighlightSubtitle = f.heroHighlight?.subtitle || '';
+    const nextAboutHeading = f.aboutHeading || '';
+    const nextAboutImage = f.aboutImage || '';
+    const nextAboutImageFileId = f.aboutImageFileId || '';
+    const nextAboutVideoUrl = f.aboutVideoUrl || '';
+    const nextHighlights = f.highlights || [];
+    const nextDescription = f.description || '';
+    const nextDiningInfo = f.diningInfo || '';
+    const nextAccommodationInfo = f.accommodationInfo || '';
+    const nextAmenities = f.amenities || [];
+    const nextAmenitiesBgImage = f.amenitiesBgImage || '';
+    const nextAmenitiesBgImageFileId = f.amenitiesBgImageFileId || '';
+    const nextAccommodationCards = f.accommodationCards || [];
+    const nextGalleryImages = f.galleryImages || [];
+    const nextLocationMapImage = f.locationMapImage || '';
+    const nextLocationMapImageFileId = f.locationMapImageFileId || '';
+    const nextNearbyDestinations = f.nearbyDestinations || [];
+    const nextBrandTheme = f.brandTheme || { ...DEFAULT_BRAND_THEME };
+    const nextPublicPhone = f.publicPhone || '';
+    const nextPublicEmail = f.publicEmail || '';
+    const nextGoogleMapsUrl = f.googleMapsUrl || '';
+    const nextWebsite = f.website || '';
+
     setPayload(data);
-    setLogo(f.logo || '');
-    setLogoFileId(f.logoFileId || '');
-    setCoverImage(f.coverImage || '');
-    setCoverImageFileId(f.coverImageFileId || '');
-    setTagline(f.tagline || '');
-    setHeroHeadline(f.heroHeadline || '');
-    setHighlightEyebrow(f.heroHighlight?.eyebrow || '');
-    setHighlightTitle(f.heroHighlight?.title || '');
-    setHighlightSubtitle(f.heroHighlight?.subtitle || '');
-    setAboutHeading(f.aboutHeading || '');
-    setAboutImage(f.aboutImage || '');
-    setAboutImageFileId(f.aboutImageFileId || '');
-    setAboutVideoUrl(f.aboutVideoUrl || '');
-    setHighlights(f.highlights || []);
-    setDescription(f.description || '');
-    setDiningInfo(f.diningInfo || '');
-    setAccommodationInfo(f.accommodationInfo || '');
-    setAmenities(f.amenities || []);
-    setAmenitiesBgImage(f.amenitiesBgImage || '');
-    setAmenitiesBgImageFileId(f.amenitiesBgImageFileId || '');
-    setAccommodationCards(f.accommodationCards || []);
-    setGalleryImages(f.galleryImages || []);
-    setLocationMapImage(f.locationMapImage || '');
-    setLocationMapImageFileId(f.locationMapImageFileId || '');
-    setNearbyDestinations(f.nearbyDestinations || []);
-    setBrandTheme(f.brandTheme || { ...DEFAULT_BRAND_THEME });
-    setPublicPhone(f.publicPhone || '');
-    setPublicEmail(f.publicEmail || '');
-    setGoogleMapsUrl(f.googleMapsUrl || '');
-    setWebsite(f.website || '');
+    setLogo(nextLogo);
+    setLogoFileId(nextLogoFileId);
+    setCoverImage(nextCoverImage);
+    setCoverImageFileId(nextCoverImageFileId);
+    setTagline(nextTagline);
+    setHeroHeadline(nextHeroHeadline);
+    setHighlightEyebrow(nextHighlightEyebrow);
+    setHighlightTitle(nextHighlightTitle);
+    setHighlightSubtitle(nextHighlightSubtitle);
+    setAboutHeading(nextAboutHeading);
+    setAboutImage(nextAboutImage);
+    setAboutImageFileId(nextAboutImageFileId);
+    setAboutVideoUrl(nextAboutVideoUrl);
+    setHighlights(nextHighlights);
+    setDescription(nextDescription);
+    setDiningInfo(nextDiningInfo);
+    setAccommodationInfo(nextAccommodationInfo);
+    setAmenities(nextAmenities);
+    setAmenitiesBgImage(nextAmenitiesBgImage);
+    setAmenitiesBgImageFileId(nextAmenitiesBgImageFileId);
+    setAccommodationCards(nextAccommodationCards);
+    setGalleryImages(nextGalleryImages);
+    setLocationMapImage(nextLocationMapImage);
+    setLocationMapImageFileId(nextLocationMapImageFileId);
+    setNearbyDestinations(nextNearbyDestinations);
+    setBrandTheme(nextBrandTheme);
+    setPublicPhone(nextPublicPhone);
+    setPublicEmail(nextPublicEmail);
+    setGoogleMapsUrl(nextGoogleMapsUrl);
+    setWebsite(nextWebsite);
+    setSavedSnapshot(
+      toCanonicalSnapshot({
+        logo: nextLogo,
+        logoFileId: nextLogoFileId,
+        coverImage: nextCoverImage,
+        coverImageFileId: nextCoverImageFileId,
+        tagline: nextTagline,
+        heroHeadline: nextHeroHeadline,
+        highlightEyebrow: nextHighlightEyebrow,
+        highlightTitle: nextHighlightTitle,
+        highlightSubtitle: nextHighlightSubtitle,
+        aboutHeading: nextAboutHeading,
+        aboutImage: nextAboutImage,
+        aboutImageFileId: nextAboutImageFileId,
+        aboutVideoUrl: nextAboutVideoUrl,
+        highlights: nextHighlights,
+        description: nextDescription,
+        diningInfo: nextDiningInfo,
+        accommodationInfo: nextAccommodationInfo,
+        amenities: nextAmenities,
+        amenitiesBgImage: nextAmenitiesBgImage,
+        amenitiesBgImageFileId: nextAmenitiesBgImageFileId,
+        accommodationCards: nextAccommodationCards,
+        galleryImages: nextGalleryImages,
+        locationMapImage: nextLocationMapImage,
+        locationMapImageFileId: nextLocationMapImageFileId,
+        nearbyDestinations: nextNearbyDestinations,
+        brandTheme: nextBrandTheme,
+        publicPhone: nextPublicPhone,
+        publicEmail: nextPublicEmail,
+        googleMapsUrl: nextGoogleMapsUrl,
+        website: nextWebsite,
+      })
+    );
+    setConflictMessage(null);
+    setLoadError(null);
+  };
+
+  const currentSnapshot = toCanonicalSnapshot({
+    logo,
+    logoFileId,
+    coverImage,
+    coverImageFileId,
+    tagline,
+    heroHeadline,
+    highlightEyebrow,
+    highlightTitle,
+    highlightSubtitle,
+    aboutHeading,
+    aboutImage,
+    aboutImageFileId,
+    aboutVideoUrl,
+    highlights,
+    description,
+    diningInfo,
+    accommodationInfo,
+    amenities,
+    amenitiesBgImage,
+    amenitiesBgImageFileId,
+    accommodationCards,
+    galleryImages,
+    locationMapImage,
+    locationMapImageFileId,
+    nearbyDestinations,
+    brandTheme,
+    publicPhone,
+    publicEmail,
+    googleMapsUrl,
+    website,
+  });
+
+  const buildChangedPatch = (): OwnerProfileUpdatePayload => {
+    const patch: OwnerProfileUpdatePayload = {};
+    if (!savedSnapshot) return patch;
+    const keys = Object.keys(currentSnapshot) as Array<keyof CanonicalFormSnapshot>;
+    for (const key of keys) {
+      if (isWardenOnly && (key === 'logo' || key === 'logoFileId')) continue;
+      if (JSON.stringify(currentSnapshot[key]) !== JSON.stringify(savedSnapshot[key])) {
+        (patch as Record<string, unknown>)[key] = currentSnapshot[key];
+      }
+    }
+    return patch;
+  };
+
+  const changedPatch = buildChangedPatch();
+  const isDirty = savedSnapshot !== null && Object.keys(changedPatch).length > 0;
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isDirty]);
+
+  const handleDiscard = () => {
+    if (!payload) return;
+    hydrateForm(payload);
+    toast.info('Unsaved changes discarded.');
   };
 
   const fetchProfile = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const data = await publicIdentityService.getOwnerProfile();
       hydrateForm(data);
-    } catch {
-      toast.error('Failed to load hostel public profile');
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        'Failed to load hostel public profile';
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleRefresh = async () => {
+    if (isDirty && !window.confirm('You have unsaved changes. Reload the latest saved profile and discard them?')) {
+      return;
+    }
+    await fetchProfile();
+  };
 
   useEffect(() => {
     void fetchProfile();
@@ -200,9 +440,11 @@ export default function HostelPublicProfile() {
     if (!file || !payload) return;
     try {
       setUploadingKey(slotKey);
+      setUploadProgress(0);
       const uploaded = await uploadMedia(file, {
         category,
         resourceId: payload.organizationId,
+        onProgress: (percent) => setUploadProgress(percent),
       });
       onSuccess(uploaded.url, uploaded.fileId);
       toast.success('Image uploaded — click Save Changes to apply.');
@@ -210,24 +452,27 @@ export default function HostelPublicProfile() {
       toast.error(err instanceof Error ? err.message : 'Image upload failed');
     } finally {
       setUploadingKey(null);
+      setUploadProgress(null);
     }
   };
 
-  const handleUploadGallery = async (files: FileList | null) => {
-    if (!files || !payload) return;
+  const handleUploadGallery = async (files: File[] | null) => {
+    if (!files || files.length === 0 || !payload) return;
     const remainingSlots = Math.max(0, 8 - galleryImages.length);
     if (remainingSlots === 0) {
       toast.info('Maximum 8 gallery photos allowed.');
       return;
     }
-    const batch = Array.from(files).slice(0, remainingSlots);
+    const batch = files.slice(0, remainingSlots);
     try {
       setUploadingKey('GALLERY');
+      setUploadProgress(0);
       const uploadedList: PublicGalleryImage[] = [];
       for (const file of batch) {
         const res = await uploadMedia(file, {
           category: 'ORGANIZATION_GALLERY',
           resourceId: payload.organizationId,
+          onProgress: (percent) => setUploadProgress(percent),
         });
         uploadedList.push({ url: res.url, fileId: res.fileId, caption: '' });
       }
@@ -237,55 +482,51 @@ export default function HostelPublicProfile() {
       toast.error(err instanceof Error ? err.message : 'Gallery upload failed');
     } finally {
       setUploadingKey(null);
+      setUploadProgress(null);
     }
   };
 
   const handleSave = async () => {
+    if (!payload) return;
+
+    const patch = buildChangedPatch();
+    if (Object.keys(patch).length === 0) {
+      toast.info('No changes to save.');
+      return;
+    }
+
+    if (patch.highlights && highlights.some((h) => !h.title.trim())) {
+      toast.error('Please add a title to every highlight row or remove empty rows before saving.');
+      setActiveTab('identity');
+      return;
+    }
+    if (patch.accommodationCards && accommodationCards.some((c) => !c.title.trim())) {
+      toast.error('Please add a title to every accommodation card or remove empty cards before saving.');
+      setActiveTab('spaces');
+      return;
+    }
+    if (patch.nearbyDestinations && nearbyDestinations.some((n) => !n.label.trim())) {
+      toast.error('Please add a place name to every nearby destination or remove empty rows before saving.');
+      setActiveTab('location');
+      return;
+    }
+
+    if (payload.publicProfileVersion !== undefined) {
+      patch.expectedVersion = payload.publicProfileVersion;
+    }
+
     try {
       setSaving(true);
-      const heroHighlight = highlightTitle.trim()
-        ? {
-            eyebrow: highlightEyebrow.trim(),
-            title: highlightTitle.trim(),
-            subtitle: highlightSubtitle.trim(),
-          }
-        : null;
-      const res = await publicIdentityService.updateOwnerProfile({
-        logo,
-        logoFileId,
-        coverImage,
-        coverImageFileId,
-        tagline,
-        heroHeadline,
-        heroHighlight,
-        aboutHeading,
-        aboutImage,
-        aboutImageFileId,
-        aboutVideoUrl,
-        highlights: highlights.filter((h) => h.title.trim().length > 0),
-        description,
-        amenities,
-        amenitiesBgImage,
-        amenitiesBgImageFileId,
-        accommodationCards: accommodationCards.filter((c) => c.title.trim().length > 0),
-        galleryImages,
-        diningInfo,
-        accommodationInfo,
-        locationMapImage,
-        locationMapImageFileId,
-        nearbyDestinations: nearbyDestinations.filter((n) => n.label.trim().length > 0),
-        brandTheme,
-        publicPhone,
-        publicEmail,
-        googleMapsUrl,
-        website,
-      });
+      const res = await publicIdentityService.updateOwnerProfile(patch);
       hydrateForm(res.data);
+      void refetchBranches?.();
       toast.success(res.message);
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
-        'Could not save hostel profile';
+      const response = (err as { response?: { status?: number; data?: { code?: string; message?: string } } })?.response;
+      const msg = response?.data?.message || 'Could not save hostel profile';
+      if (response?.status === 409 && response?.data?.code === 'PROFILE_CONFLICT') {
+        setConflictMessage(msg);
+      }
       toast.error(msg);
     } finally {
       setSaving(false);
@@ -302,12 +543,34 @@ export default function HostelPublicProfile() {
     }
   };
 
-  if (loading || !payload) {
+  if (loading && !payload) {
     return (
       <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="w-4 h-4 animate-spin" />
         <span>Loading your hostel public page...</span>
       </div>
+    );
+  }
+
+  if (!payload) {
+    return (
+      <Card className="max-w-lg mx-auto mt-8 border-red-500/30 bg-card/90">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base flex items-center gap-2 text-red-300">
+            <AlertTriangle className="w-4 h-4" />
+            Unable to load hostel profile
+          </CardTitle>
+          <CardDescription className="text-xs">
+            {loadError || 'Something went wrong while loading the hostel public profile.'}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="pt-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => void fetchProfile()} className="gap-1.5">
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </Button>
+        </CardContent>
+      </Card>
     );
   }
 
@@ -378,6 +641,21 @@ export default function HostelPublicProfile() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {isDirty && (
+                <Badge variant="outline" className="text-[11px] font-semibold bg-amber-500/15 text-amber-300 border-amber-500/35">
+                  Unsaved changes
+                </Badge>
+              )}
+              <Button type="button" variant="outline" size="sm" onClick={() => void handleRefresh()} disabled={loading || saving} className="gap-1.5 min-h-[40px] sm:min-h-9">
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                Refresh
+              </Button>
+              {isDirty && (
+                <Button type="button" variant="outline" size="sm" onClick={handleDiscard} disabled={saving} className="gap-1.5 min-h-[40px] sm:min-h-9">
+                  <Undo2 className="w-3.5 h-3.5" />
+                  Discard
+                </Button>
+              )}
               <Button type="button" variant="outline" size="sm" onClick={handleCopyUrl} className="gap-1.5 min-h-[40px] sm:min-h-9">
                 <Copy className="w-3.5 h-3.5" />
                 Copy Link
@@ -393,7 +671,7 @@ export default function HostelPublicProfile() {
               <Button
                 type="button"
                 size="sm"
-                disabled={saving}
+                disabled={saving || uploadingKey !== null}
                 onClick={() => void handleSave()}
                 className="bg-primary hover:bg-primary/90 gap-1.5 min-h-[40px] sm:min-h-9"
               >
@@ -405,6 +683,19 @@ export default function HostelPublicProfile() {
         </CardHeader>
 
         <CardContent className="pt-4 space-y-4">
+          {conflictMessage && (
+            <div role="alert" className="rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-red-200">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-300" />
+                <span>{conflictMessage}</span>
+              </div>
+              <Button type="button" size="sm" variant="outline" onClick={() => void fetchProfile()} className="gap-1.5 shrink-0 border-red-400/40 text-red-200 hover:bg-red-500/15">
+                <RefreshCw className="w-3.5 h-3.5" />
+                Reload Latest
+              </Button>
+            </div>
+          )}
+
           {isPublished && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-amber-200">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
@@ -432,19 +723,39 @@ export default function HostelPublicProfile() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-xs">
-            {payload.completion.requiredChecks.map((check) => (
-              <div
-                key={check.key}
-                className={`rounded-lg border px-2.5 py-2 flex items-center gap-2 ${
-                  check.completed
-                    ? 'border-emerald-500/25 bg-emerald-500/5 text-emerald-300'
-                    : 'border-amber-500/25 bg-amber-500/5 text-amber-200'
-                }`}
-              >
-                {check.completed ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <Circle className="w-3.5 h-3.5 shrink-0" />}
-                <span className="truncate">{check.label}</span>
-              </div>
-            ))}
+            {payload.completion.requiredChecks.map((check) => {
+              const isEditableSection = check.section === 'identity' || check.section === 'contact';
+              if (isEditableSection) {
+                return (
+                  <button
+                    key={check.key}
+                    type="button"
+                    onClick={() => setActiveTab(mapSectionToTab(check.section))}
+                    className={`rounded-lg border px-2.5 py-2 flex items-center gap-2 text-left transition-colors hover:brightness-110 ${
+                      check.completed
+                        ? 'border-emerald-500/25 bg-emerald-500/5 text-emerald-300'
+                        : 'border-amber-500/25 bg-amber-500/5 text-amber-200'
+                    }`}
+                  >
+                    {check.completed ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <Circle className="w-3.5 h-3.5 shrink-0" />}
+                    <span className="truncate">{check.label}</span>
+                  </button>
+                );
+              }
+              return (
+                <div
+                  key={check.key}
+                  className={`rounded-lg border px-2.5 py-2 flex items-center gap-2 ${
+                    check.completed
+                      ? 'border-emerald-500/25 bg-emerald-500/5 text-emerald-300'
+                      : 'border-amber-500/25 bg-amber-500/5 text-amber-200'
+                  }`}
+                >
+                  {check.completed ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <Circle className="w-3.5 h-3.5 shrink-0" />}
+                  <span className="truncate">{check.label}</span>
+                </div>
+              );
+            })}
           </div>
         </CardContent>
       </Card>
@@ -482,7 +793,7 @@ export default function HostelPublicProfile() {
       </Card>
 
       {/* Sectioned Editor Tabs */}
-      <Tabs defaultValue="identity" className="space-y-4">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList className="w-full justify-start overflow-x-auto flex-nowrap">
           <TabsTrigger value="identity">Hero &amp; About</TabsTrigger>
           <TabsTrigger value="spaces">Spaces &amp; Gallery</TabsTrigger>
@@ -497,37 +808,53 @@ export default function HostelPublicProfile() {
             <CardHeader className="pb-3">
               <CardTitle className="text-base font-semibold">Branding Images &amp; Hero</CardTitle>
               <CardDescription className="text-xs">
-                Optional media uses tasteful fallbacks if left blank. JPG, PNG, or WebP.
+                Optional media uses tasteful fallbacks if left blank. JPG, PNG, or WebP (max 2 MB logo, 5 MB photos).
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="space-y-2">
-                  <Label className="text-xs font-semibold">Hostel Logo</Label>
+                  <div className="flex items-center gap-1.5">
+                    <Label className="text-xs font-semibold">Hostel Logo</Label>
+                    {isWardenOnly && (
+                      <Badge variant="outline" className="text-[10px] gap-1 py-0 px-1.5 text-muted-foreground">
+                        <Lock className="w-2.5 h-2.5" />
+                        Admin only
+                      </Badge>
+                    )}
+                  </div>
                   <div className="flex items-center gap-3">
                     <HostelBrandLogo logo={logo || null} name={payload.name} size="lg" />
-                    <div className="flex flex-col gap-1.5">
-                      <label className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/60 hover:bg-secondary px-3 py-2 text-xs font-medium cursor-pointer">
-                        {uploadingKey === 'LOGO' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                        <span>{logo ? 'Replace' : 'Upload'}</span>
-                        <input
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp"
-                          className="sr-only"
-                          onChange={(e) =>
-                            void uploadSingleAsset(e.target.files?.[0], 'LOGO', 'ORGANIZATION_LOGO', (url, fileId) => {
-                              setLogo(url);
-                              setLogoFileId(fileId);
-                            })
-                          }
-                        />
-                      </label>
-                      {logo && (
-                        <button type="button" onClick={() => { setLogo(''); setLogoFileId(''); }} className="text-[11px] text-red-400 text-left hover:underline">
-                          Remove
-                        </button>
-                      )}
-                    </div>
+                    {isWardenOnly ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        Official hostel logo is managed by Hostel Admin.
+                      </p>
+                    ) : (
+                      <div className="flex flex-col gap-1.5">
+                        <label className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/60 hover:bg-secondary px-3 py-2 text-xs font-medium cursor-pointer">
+                          {uploadingKey === 'LOGO' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                          <span>{uploadingKey === 'LOGO' && uploadProgress !== null ? `${uploadProgress}%` : logo ? 'Replace' : 'Upload'}</span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            className="sr-only"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              void uploadSingleAsset(file, 'LOGO', 'ORGANIZATION_LOGO', (url, fileId) => {
+                                setLogo(url);
+                                setLogoFileId(fileId);
+                              });
+                            }}
+                          />
+                        </label>
+                        {logo && (
+                          <button type="button" onClick={() => { setLogo(''); setLogoFileId(''); }} className="text-[11px] text-red-400 text-left hover:underline">
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -539,17 +866,19 @@ export default function HostelPublicProfile() {
                   <div className="flex items-center gap-3">
                     <label className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/60 hover:bg-secondary px-3 py-1.5 text-xs font-medium cursor-pointer">
                       {uploadingKey === 'COVER' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                      <span>{coverImage ? 'Replace' : 'Upload'}</span>
+                      <span>{uploadingKey === 'COVER' && uploadProgress !== null ? `${uploadProgress}%` : coverImage ? 'Replace' : 'Upload'}</span>
                       <input
                         type="file"
                         accept="image/jpeg,image/png,image/webp"
                         className="sr-only"
-                        onChange={(e) =>
-                          void uploadSingleAsset(e.target.files?.[0], 'COVER', 'ORGANIZATION_COVER', (url, fileId) => {
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          void uploadSingleAsset(file, 'COVER', 'ORGANIZATION_COVER', (url, fileId) => {
                             setCoverImage(url);
                             setCoverImageFileId(fileId);
-                          })
-                        }
+                          });
+                        }}
                       />
                     </label>
                     {coverImage && (
@@ -568,17 +897,19 @@ export default function HostelPublicProfile() {
                   <div className="flex items-center gap-3">
                     <label className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/60 hover:bg-secondary px-3 py-1.5 text-xs font-medium cursor-pointer">
                       {uploadingKey === 'ABOUT' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                      <span>{aboutImage ? 'Replace' : 'Upload'}</span>
+                      <span>{uploadingKey === 'ABOUT' && uploadProgress !== null ? `${uploadProgress}%` : aboutImage ? 'Replace' : 'Upload'}</span>
                       <input
                         type="file"
                         accept="image/jpeg,image/png,image/webp"
                         className="sr-only"
-                        onChange={(e) =>
-                          void uploadSingleAsset(e.target.files?.[0], 'ABOUT', 'ORGANIZATION_GALLERY', (url, fileId) => {
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          void uploadSingleAsset(file, 'ABOUT', 'ORGANIZATION_GALLERY', (url, fileId) => {
                             setAboutImage(url);
                             setAboutImageFileId(fileId);
-                          })
-                        }
+                          });
+                        }}
                       />
                     </label>
                     {aboutImage && (
@@ -724,16 +1055,18 @@ export default function HostelPublicProfile() {
                         </div>
                         <label className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-border bg-secondary/60 hover:bg-secondary px-2 py-1.5 text-[11px] font-medium cursor-pointer">
                           {uploadingKey === `SPACE_${idx}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
-                          <span>{card.imageUrl ? 'Replace' : 'Upload'}</span>
+                          <span>{uploadingKey === `SPACE_${idx}` && uploadProgress !== null ? `${uploadProgress}%` : card.imageUrl ? 'Replace' : 'Upload'}</span>
                           <input
                             type="file"
                             accept="image/jpeg,image/png,image/webp"
                             className="sr-only"
-                            onChange={(e) =>
-                              void uploadSingleAsset(e.target.files?.[0], `SPACE_${idx}`, 'ORGANIZATION_GALLERY', (url, fileId) => {
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              void uploadSingleAsset(file, `SPACE_${idx}`, 'ORGANIZATION_GALLERY', (url, fileId) => {
                                 setAccommodationCards((prev) => prev.map((it, i) => (i === idx ? { ...it, imageUrl: url, imageFileId: fileId } : it)));
-                              })
-                            }
+                              });
+                            }}
                           />
                         </label>
                       </div>
@@ -766,8 +1099,8 @@ export default function HostelPublicProfile() {
               </div>
               <label className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/60 hover:bg-secondary px-3 py-2 text-xs font-medium cursor-pointer">
                 {uploadingKey === 'GALLERY' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" />}
-                <span>Add Photos</span>
-                <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only" onChange={(e) => void handleUploadGallery(e.target.files)} />
+                <span>{uploadingKey === 'GALLERY' && uploadProgress !== null ? `${uploadProgress}%` : 'Add Photos'}</span>
+                <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only" onChange={(e) => { const picked = e.target.files ? Array.from(e.target.files) : null; e.target.value = ''; void handleUploadGallery(picked); }} />
               </label>
             </CardHeader>
             <CardContent>
@@ -828,17 +1161,19 @@ export default function HostelPublicProfile() {
                   <div className="flex items-center gap-3">
                     <label className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/60 hover:bg-secondary px-3 py-2 text-xs font-medium cursor-pointer">
                       {uploadingKey === 'AMENITIES_BG' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                      <span>{amenitiesBgImage ? 'Replace Photo' : 'Upload Photo'}</span>
+                      <span>{uploadingKey === 'AMENITIES_BG' && uploadProgress !== null ? `${uploadProgress}%` : amenitiesBgImage ? 'Replace Photo' : 'Upload Photo'}</span>
                       <input
                         type="file"
                         accept="image/jpeg,image/png,image/webp"
                         className="sr-only"
-                        onChange={(e) =>
-                          void uploadSingleAsset(e.target.files?.[0], 'AMENITIES_BG', 'ORGANIZATION_COVER', (url, fileId) => {
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          void uploadSingleAsset(file, 'AMENITIES_BG', 'ORGANIZATION_COVER', (url, fileId) => {
                             setAmenitiesBgImage(url);
                             setAmenitiesBgImageFileId(fileId);
-                          })
-                        }
+                          });
+                        }}
                       />
                     </label>
                     {amenitiesBgImage && (
@@ -932,17 +1267,19 @@ export default function HostelPublicProfile() {
                   <div className="flex items-center gap-3">
                     <label className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/60 hover:bg-secondary px-3 py-2 text-xs font-medium cursor-pointer">
                       {uploadingKey === 'LOCATION_MAP' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                      <span>{locationMapImage ? 'Replace Map' : 'Upload Map Image'}</span>
+                      <span>{uploadingKey === 'LOCATION_MAP' && uploadProgress !== null ? `${uploadProgress}%` : locationMapImage ? 'Replace Map' : 'Upload Map Image'}</span>
                       <input
                         type="file"
                         accept="image/jpeg,image/png,image/webp"
                         className="sr-only"
-                        onChange={(e) =>
-                          void uploadSingleAsset(e.target.files?.[0], 'LOCATION_MAP', 'ORGANIZATION_GALLERY', (url, fileId) => {
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          void uploadSingleAsset(file, 'LOCATION_MAP', 'ORGANIZATION_GALLERY', (url, fileId) => {
                             setLocationMapImage(url);
                             setLocationMapImageFileId(fileId);
-                          })
-                        }
+                          });
+                        }}
                       />
                     </label>
                     {locationMapImage && (
@@ -1011,7 +1348,7 @@ export default function HostelPublicProfile() {
           <Eye className="w-4 h-4" />
           Preview Editorial Page
         </Button>
-        <Button type="button" disabled={saving} onClick={() => void handleSave()} className="min-h-[44px] bg-primary hover:bg-primary/90 gap-1.5 px-6">
+        <Button type="button" disabled={saving || uploadingKey !== null} onClick={() => void handleSave()} className="min-h-[44px] bg-primary hover:bg-primary/90 gap-1.5 px-6">
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
           <span>{saving ? 'Saving...' : 'Save Changes'}</span>
         </Button>

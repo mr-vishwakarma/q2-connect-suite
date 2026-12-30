@@ -262,6 +262,38 @@ function resolveUploadTenant(req) {
   return req.tenant?.organizationId || req.user?.activeOrganizationId || null;
 }
 
+const ADMIN_ONLY_UPLOAD_CATEGORIES = new Set([
+  'FEE_RECEIPT',
+  'ORGANIZATION_AADHAAR',
+  'ORGANIZATION_LOGO',
+  'HOSTEL_POLICY_ASSET',
+]);
+
+const ADMIN_OR_WARDEN_UPLOAD_CATEGORIES = new Set([
+  'ORGANIZATION_COVER',
+  'ORGANIZATION_GALLERY',
+]);
+
+function checkUploadCategoryPermission(req, category) {
+  const isAdminOrSuperAdmin = Boolean(
+    req.user?.isSuperAdmin || req.user?.role === 'super_admin' || req.user?.role === 'admin'
+  );
+  const isWarden = req.user?.role === 'warden';
+  if (ADMIN_ONLY_UPLOAD_CATEGORIES.has(category) && !isAdminOrSuperAdmin) {
+    return {
+      ok: false,
+      message: `Role '${req.user?.role || 'unknown'}' is not authorized to upload category ${category}`,
+    };
+  }
+  if (ADMIN_OR_WARDEN_UPLOAD_CATEGORIES.has(category) && !isAdminOrSuperAdmin && !isWarden) {
+    return {
+      ok: false,
+      message: `Role '${req.user?.role || 'unknown'}' is not authorized to upload category ${category}`,
+    };
+  }
+  return { ok: true };
+}
+
 // @desc    Authorize a direct client-to-ImageKit upload
 // @route   POST /api/upload/authorize
 // @access  Private (Authenticated users)
@@ -281,6 +313,14 @@ const authorizeUpload = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: `Invalid upload category. Allowed categories: ${Object.keys(UPLOAD_CATEGORIES).join(', ')}`,
+      });
+    }
+
+    const confirmPermission = checkUploadCategoryPermission(req, category);
+    if (!confirmPermission.ok) {
+      return res.status(403).json({
+        success: false,
+        message: confirmPermission.message,
       });
     }
 
@@ -314,24 +354,7 @@ const authorizeUpload = async (req, res) => {
       });
     }
 
-    // 6. Role & Ownership Permission Guard
-    const ADMIN_ONLY_UPLOAD_CATEGORIES = new Set([
-      'FEE_RECEIPT',
-      'ORGANIZATION_AADHAAR',
-      'ORGANIZATION_LOGO',
-      'ORGANIZATION_COVER',
-      'ORGANIZATION_GALLERY',
-      'HOSTEL_POLICY_ASSET',
-    ]);
-    const isAdminOrSuperAdmin = Boolean(
-      req.user?.isSuperAdmin || req.user?.role === 'super_admin' || req.user?.role === 'admin'
-    );
-    if (ADMIN_ONLY_UPLOAD_CATEGORIES.has(category) && !isAdminOrSuperAdmin) {
-      return res.status(403).json({
-        success: false,
-        message: `Role '${req.user?.role || 'unknown'}' is not authorized to upload category ${category}`,
-      });
-    }
+    // 6. Role & Ownership Permission Guard (category access enforced right after category lookup)
     if (category === 'PROFILE_PHOTO' && req.user?.role === 'student') {
       // Students may only authorize photo uploads for their own profile
       if (resourceId && resourceId !== req.user._id.toString() && resourceId !== req.user.studentId?.toString()) {
@@ -431,6 +454,14 @@ const confirmUpload = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: `Invalid upload category. Allowed categories: ${Object.keys(UPLOAD_CATEGORIES).join(', ')}`,
+      });
+    }
+
+    const confirmPermission = checkUploadCategoryPermission(req, category);
+    if (!confirmPermission.ok) {
+      return res.status(403).json({
+        success: false,
+        message: confirmPermission.message,
       });
     }
 
@@ -611,6 +642,14 @@ const uploadFile = async (req, res) => {
     }
 
     // Strictly derive folder from authoritative tenant context (ignore req.body.folder)
+    const requestedCategory = String(req.body?.category || 'GENERAL_MEDIA').trim();
+    const uploadPermission = checkUploadCategoryPermission(req, requestedCategory);
+    if (!uploadPermission.ok) {
+      return res.status(403).json({
+        success: false,
+        message: uploadPermission.message,
+      });
+    }
     const safeOrgId = String(organizationId || 'global').replace(/[^a-zA-Z0-9_-]/g, '');
     const categoryConfig = UPLOAD_CATEGORIES[req.body?.category];
     if (categoryConfig) {

@@ -343,7 +343,7 @@ const App = () => (
                 <Route path="leave-requests" element={<FeatureRoute featureKey="mess_management"><LeaveRequests /></FeatureRoute>} />
                 <Route path="laundry" element={<FeatureRoute featureKey="laundry"><LaundryManagement /></FeatureRoute>} />
                 <Route path="settings" element={<AdminSettings />} />
-                <Route path="hostel-profile" element={<AdminOnlyRoute><HostelPublicProfile /></AdminOnlyRoute>} />
+                <Route path="hostel-profile" element={<HostelPublicProfile />} />
                 <Route path="notifications" element={<FeatureRoute featureKey="notifications"><Notifications /></FeatureRoute>} />
               </Route>
 

@@ -188,6 +188,71 @@ function normalizeNearbyDestinations(list) {
     .slice(0, 12);
 }
 
+function isValidPublicEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
+}
+
+function isValidPublicContact(publicPhone, publicEmail) {
+  const phoneDigits = String(publicPhone || '').replace(/\D/g, '');
+  const email = String(publicEmail || '').trim();
+  return phoneDigits.length >= 7 || isValidPublicEmail(email);
+}
+
+const HOSTEL_PROFILE_SECTION_FIELDS = Object.freeze({
+  identity: [
+    'logo',
+    'logoFileId',
+    'coverImage',
+    'coverImageFileId',
+    'tagline',
+    'heroHeadline',
+    'heroHighlight',
+    'aboutHeading',
+    'aboutImage',
+    'aboutImageFileId',
+    'aboutVideoUrl',
+    'highlights',
+    'description',
+    'diningInfo',
+    'accommodationInfo',
+  ],
+  spaces: ['accommodationCards', 'galleryImages'],
+  facilities: ['amenities', 'amenitiesBgImage', 'amenitiesBgImageFileId'],
+  location: [
+    'publicPhone',
+    'publicEmail',
+    'googleMapsUrl',
+    'website',
+    'nearbyDestinations',
+    'locationMapImage',
+    'locationMapImageFileId',
+  ],
+  theme: ['brandTheme'],
+});
+
+const WARDEN_RESTRICTED_PROFILE_FIELDS = Object.freeze(['logo', 'logoFileId']);
+
+function mergeBrandTheme(existing, patch) {
+  const base = normalizeBrandTheme(existing);
+  if (!patch || typeof patch !== 'object') {
+    return base;
+  }
+  return {
+    primaryColor:
+      patch.primaryColor !== undefined
+        ? sanitizeHexColor(patch.primaryColor, base.primaryColor)
+        : base.primaryColor,
+    accentColor:
+      patch.accentColor !== undefined
+        ? sanitizeHexColor(patch.accentColor, base.accentColor)
+        : base.accentColor,
+    surfaceColor:
+      patch.surfaceColor !== undefined
+        ? sanitizeHexColor(patch.surfaceColor, base.surfaceColor)
+        : base.surfaceColor,
+  };
+}
+
 function normalizeBrandTheme(theme) {
   if (!theme || typeof theme !== 'object') {
     return { ...DEFAULT_BRAND_THEME };
@@ -214,10 +279,13 @@ function computePublicProfileCompletion(org, primaryHostel = null) {
   const publicPhone = String(org?.publicPhone || '').trim();
   const publicEmail = String(org?.publicEmail || '').trim();
 
-  const logo = String(org?.logo || primaryHostel?.logo || '').trim();
+  const logo = String(org?.logo !== undefined ? org.logo : (primaryHostel?.logo || '')).trim();
   const coverImage = String(org?.coverImage || '').trim();
-  const tagline = String(org?.tagline || primaryHostel?.tagline || '').trim();
-  const amenities = mergeAmenities(org?.amenities, primaryHostel?.amenities);
+  const tagline = String(org?.tagline !== undefined ? org.tagline : (primaryHostel?.tagline || '')).trim();
+  const amenities =
+    org?.publicProfileStatus && org.publicProfileStatus !== 'NOT_STARTED' && Array.isArray(org?.amenities)
+      ? mergeAmenities(org.amenities)
+      : mergeAmenities(org?.amenities, primaryHostel?.amenities);
 
   const requiredChecks = [
     { key: 'name', label: 'Official hostel name', section: 'onboarding', completed: name.length >= 2 },
@@ -238,7 +306,7 @@ function computePublicProfileCompletion(org, primaryHostel = null) {
       key: 'publicContact',
       label: 'At least one public contact (phone or email)',
       section: 'contact',
-      completed: Boolean(publicPhone || publicEmail),
+      completed: isValidPublicContact(publicPhone, publicEmail),
     },
   ];
 
@@ -273,22 +341,36 @@ function computePublicProfileCompletion(org, primaryHostel = null) {
   const percentage = Math.round((completedRequired.length / requiredChecks.length) * 100);
   const isReady = missingRequired.length === 0;
 
+  const normalizedTheme = normalizeBrandTheme(org?.brandTheme);
+  const hasCustomTheme =
+    normalizedTheme.primaryColor !== DEFAULT_BRAND_THEME.primaryColor ||
+    normalizedTheme.accentColor !== DEFAULT_BRAND_THEME.accentColor ||
+    normalizedTheme.surfaceColor !== DEFAULT_BRAND_THEME.surfaceColor;
+
   const ownerFieldsTouched =
+    Boolean(logo) ||
     Boolean(coverImage) ||
     Boolean(tagline) ||
     Boolean(description) ||
     Boolean(publicPhone) ||
     Boolean(publicEmail) ||
+    Boolean(String(org?.aboutHeading || '').trim()) ||
     Boolean(String(org?.aboutImage || '').trim()) ||
+    Boolean(sanitizeVideoUrl(org?.aboutVideoUrl)) ||
     Boolean(String(org?.heroHeadline || '').trim()) ||
     Boolean(normalizeHeroHighlight(org?.heroHighlight)) ||
+    (Array.isArray(org?.highlights) && org.highlights.length > 0) ||
+    amenities.length > 0 ||
+    Boolean(String(org?.amenitiesBgImage || '').trim()) ||
     (Array.isArray(org?.accommodationCards) && org.accommodationCards.length > 0) ||
     (Array.isArray(org?.nearbyDestinations) && org.nearbyDestinations.length > 0) ||
     (Array.isArray(org?.galleryImages) && org.galleryImages.length > 0) ||
     Boolean(String(org?.diningInfo || '').trim()) ||
     Boolean(String(org?.accommodationInfo || '').trim()) ||
+    Boolean(String(org?.locationMapImage || '').trim()) ||
     Boolean(String(org?.googleMapsUrl || '').trim()) ||
-    Boolean(String(org?.website || '').trim());
+    Boolean(String(org?.website || '').trim()) ||
+    hasCustomTheme;
 
   let derivedStatus = 'NOT_STARTED';
   if (isReady) {
@@ -464,9 +546,12 @@ function applyPublicIdentitySnapshot(org, activeHostels = []) {
 module.exports = {
   PUBLIC_PROFILE_STATUSES,
   DEFAULT_BRAND_THEME,
+  HOSTEL_PROFILE_SECTION_FIELDS,
+  WARDEN_RESTRICTED_PROFILE_FIELDS,
   CANONICAL_PUBLIC_BASE_URL,
   buildCanonicalPublicUrl,
   mergeAmenities,
+  isValidPublicContact,
   computePublicProfileCompletion,
   resolveNextPublicStatus,
   serializePublicIdentity,
@@ -478,6 +563,7 @@ module.exports = {
   normalizeAccommodationCards,
   normalizeNearbyDestinations,
   normalizeBrandTheme,
+  mergeBrandTheme,
   pickEditableSnapshot,
   applyPublicIdentitySnapshot,
 };

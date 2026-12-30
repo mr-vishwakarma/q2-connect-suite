@@ -19,6 +19,7 @@ export type UploadCategory =
   | 'ORGANIZATION_COVER'
   | 'ORGANIZATION_GALLERY'
   | 'ORGANIZATION_AADHAAR'
+  | 'HOSTEL_POLICY_ASSET'
   | 'STUDENT_REGISTRATION_DOC'
   | 'SUPPORT_TICKET_ATTACHMENT'
   | 'GENERAL_MEDIA';
@@ -52,6 +53,7 @@ export async function uploadMedia(file: File, options: UploadOptions): Promise<U
     ORGANIZATION_COVER: 5 * 1024 * 1024,
     ORGANIZATION_GALLERY: 5 * 1024 * 1024,
     ORGANIZATION_AADHAAR: 5 * 1024 * 1024,
+    HOSTEL_POLICY_ASSET: 5 * 1024 * 1024,
     STUDENT_REGISTRATION_DOC: 5 * 1024 * 1024,
     SUPPORT_TICKET_ATTACHMENT: 5 * 1024 * 1024,
     GENERAL_MEDIA: 10 * 1024 * 1024,
@@ -115,7 +117,14 @@ export async function uploadMedia(file: File, options: UploadOptions): Promise<U
         console.warn('[UploadService] Direct ImageKit upload encountered an error; attempting server fallback:', directUploadErr);
       }
     }
-  } catch (authErr) {
+  } catch (authErr: unknown) {
+    const status = (authErr as { response?: { status?: number } })?.response?.status;
+    if (status === 401 || status === 403) {
+      const msg =
+        (authErr as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        'You are not authorized to upload this category.';
+      throw new Error(msg);
+    }
     console.warn('[UploadService] Upload authorization failed; attempting legacy server upload:', authErr);
   }
 

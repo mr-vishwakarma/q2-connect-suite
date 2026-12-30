@@ -439,6 +439,9 @@ const viewPolicyVersion = async (req, res) => {
     }
 
     if (req.user.role === 'student') {
+      if (!['PUBLISHED', 'SUPERSEDED'].includes(version.status)) {
+        return res.status(403).json({ success: false, message: 'Unpublished policy drafts are not accessible to students' });
+      }
       try {
         await logAuditAction({
           req,
@@ -500,7 +503,7 @@ const viewPolicyAsset = async (req, res) => {
     const idx = Number.parseInt(index, 10);
 
     const version = await HostelPolicyVersion.findById(versionId)
-      .select('organizationId originalAssetReferences')
+      .select('organizationId status originalAssetReferences')
       .lean();
     if (!version) {
       return res.status(404).json({ success: false, message: 'Policy document version not found' });
@@ -513,6 +516,10 @@ const viewPolicyAsset = async (req, res) => {
       (!userOrgId || String(version.organizationId) !== String(userOrgId))
     ) {
       return res.status(403).json({ success: false, message: 'Access denied to foreign policy asset' });
+    }
+
+    if (req.user.role === 'student' && !['PUBLISHED', 'SUPERSEDED'].includes(version.status)) {
+      return res.status(403).json({ success: false, message: 'Unpublished policy draft assets are not accessible to students' });
     }
 
     const ref = Array.isArray(version.originalAssetReferences) ? version.originalAssetReferences[idx] : null;

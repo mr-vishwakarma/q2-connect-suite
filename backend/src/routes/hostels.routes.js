@@ -2,17 +2,17 @@ const express = require('express');
 const router = express.Router();
 const { protect } = require('../middleware/auth.middleware');
 const { resolveTenantContext } = require('../middleware/tenant.middleware');
-const { adminOnly } = require('../middleware/admin.middleware');
+const { adminOnly, adminOrWarden } = require('../middleware/admin.middleware');
 const hostelController = require('../controllers/hostel.controller');
 const hostelIdentityController = require('../controllers/hostelIdentity.controller');
 
 // Require authentication and resolve tenant context
 router.use(protect, resolveTenantContext);
 
-// Hostel Owner public identity profile completion (registered before /:id!)
-router.get('/public-profile', adminOnly, hostelIdentityController.getOwnerPublicProfile);
-router.put('/public-profile', adminOnly, hostelIdentityController.updateOwnerPublicProfile);
-router.get('/public-profile/preview', adminOnly, hostelIdentityController.previewOwnerPublicProfile);
+// Shared Hostel Admin + Warden public identity profile completion (registered before /:id!)
+router.get('/public-profile', adminOrWarden, hostelIdentityController.getOwnerPublicProfile);
+router.put('/public-profile', adminOrWarden, hostelIdentityController.updateOwnerPublicProfile);
+router.get('/public-profile/preview', adminOrWarden, hostelIdentityController.previewOwnerPublicProfile);
 
 // Public to authenticated tenant users (students, staff, admins)
 router.get('/', hostelController.getHostels);

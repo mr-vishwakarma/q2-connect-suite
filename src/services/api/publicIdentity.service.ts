@@ -132,6 +132,7 @@ export interface CombinedHostelIdentityPayload {
   pendingChangesSubmittedAt?: string | null;
   publicProfileUpdatedAt: string | null;
   publicProfilePublishedAt: string | null;
+  publicProfileVersion?: number;
   completion: ProfileCompletionSummary;
   onboardingSnapshot: {
     name: string;
@@ -200,7 +201,11 @@ export interface PublicIdentityLookupResponse {
   name?: string;
 }
 
+export type HostelProfileSection = 'identity' | 'spaces' | 'facilities' | 'location' | 'theme';
+
 export interface OwnerProfileUpdatePayload {
+  expectedVersion?: number;
+  section?: HostelProfileSection;
   logo?: string;
   logoFileId?: string;
   coverImage?: string;
