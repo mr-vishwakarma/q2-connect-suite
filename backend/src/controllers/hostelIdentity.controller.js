@@ -258,7 +258,10 @@ function buildCombinedManagementPayload(org, activeHostels, { isWardenOnly = fal
     slugAliases: Array.isArray(org.slugAliases) ? org.slugAliases : [],
     canonicalUrl: buildCanonicalPublicUrl(org.slug),
     organizationStatus: org.status,
-    publicProfileStatus: org.publicProfileStatus || completion.derivedStatus,
+    publicProfileStatus: resolveNextPublicStatus(
+      org.publicProfileStatus || completion.derivedStatus,
+      completion
+    ),
     hasPendingChanges: Boolean(org.hasPendingChanges),
     pendingChangesSubmittedAt: org.pendingChangesSubmittedAt || null,
     publicProfileUpdatedAt: org.publicProfileUpdatedAt || org.updatedAt || null,
@@ -312,6 +315,10 @@ function buildCombinedManagementPayload(org, activeHostels, { isWardenOnly = fal
       locationMapImageFileId: org.locationMapImageFileId || '',
       nearbyDestinations: normalizeNearbyDestinations(org.nearbyDestinations),
       brandTheme: normalizeBrandTheme(org.brandTheme),
+      address: org.address || primary?.address || '',
+      city: org.city || primary?.city || '',
+      state: org.state || primary?.state || '',
+      pincode: org.pincode || primary?.pincode || '',
       publicPhone: org.publicPhone || '',
       publicEmail: org.publicEmail || '',
       googleMapsUrl: org.googleMapsUrl || '',
@@ -493,6 +500,19 @@ exports.updateOwnerPublicProfile = async (req, res, next) => {
       patchSet.accommodationInfo = body.accommodationInfo.trim().slice(0, 600);
     }
 
+    if (canApply('address') && typeof body.address === 'string') {
+      patchSet.address = body.address.trim().slice(0, 240);
+    }
+    if (canApply('city') && typeof body.city === 'string') {
+      patchSet.city = body.city.trim().slice(0, 80);
+    }
+    if (canApply('state') && typeof body.state === 'string') {
+      patchSet.state = body.state.trim().slice(0, 80);
+    }
+    if (canApply('pincode') && typeof body.pincode === 'string') {
+      patchSet.pincode = body.pincode.replace(/[^\d\s-]/g, '').trim().slice(0, 12);
+    }
+
     if (canApply('publicPhone') && typeof body.publicPhone === 'string') {
       patchSet.publicPhone = body.publicPhone.trim().slice(0, 24);
     }
@@ -656,6 +676,12 @@ exports.updateOwnerPublicProfile = async (req, res, next) => {
       if (Object.prototype.hasOwnProperty.call(patchSet, 'amenities')) {
         primary.amenities = patchSet.amenities;
         primaryDirty = true;
+      }
+      for (const addrField of ['address', 'city', 'state', 'pincode']) {
+        if (Object.prototype.hasOwnProperty.call(patchSet, addrField)) {
+          primary[addrField] = patchSet[addrField];
+          primaryDirty = true;
+        }
       }
       if (primaryDirty) {
         await primary.save();
@@ -836,6 +862,10 @@ exports.updateSuperAdminPublicIdentityStatus = async (req, res, next) => {
         if (org.logo) activeHostels[0].logo = org.logo;
         if (org.tagline) activeHostels[0].tagline = org.tagline;
         if (Array.isArray(org.amenities)) activeHostels[0].amenities = org.amenities;
+        if (org.address) activeHostels[0].address = org.address;
+        if (org.city) activeHostels[0].city = org.city;
+        if (org.state) activeHostels[0].state = org.state;
+        if (org.pincode) activeHostels[0].pincode = org.pincode;
         await activeHostels[0].save();
       }
     }
@@ -915,6 +945,10 @@ exports.approvePendingPublicIdentityChanges = async (req, res, next) => {
       if (org.logo) activeHostels[0].logo = org.logo;
       if (org.tagline) activeHostels[0].tagline = org.tagline;
       if (Array.isArray(org.amenities)) activeHostels[0].amenities = org.amenities;
+      if (org.address) activeHostels[0].address = org.address;
+      if (org.city) activeHostels[0].city = org.city;
+      if (org.state) activeHostels[0].state = org.state;
+      if (org.pincode) activeHostels[0].pincode = org.pincode;
       await activeHostels[0].save();
     }
 
@@ -983,6 +1017,10 @@ exports.discardPendingPublicIdentityChanges = async (req, res, next) => {
       locationMapImageFileId: backup.locationMapImageFileId || '',
       nearbyDestinations: backup.nearbyDestinations || [],
       brandTheme: backup.brandTheme || { ...DEFAULT_BRAND_THEME },
+      ...(Object.prototype.hasOwnProperty.call(backup, 'address') ? { address: backup.address || '' } : {}),
+      ...(Object.prototype.hasOwnProperty.call(backup, 'city') ? { city: backup.city || '' } : {}),
+      ...(Object.prototype.hasOwnProperty.call(backup, 'state') ? { state: backup.state || '' } : {}),
+      ...(Object.prototype.hasOwnProperty.call(backup, 'pincode') ? { pincode: backup.pincode || '' } : {}),
       publicPhone: backup.publicPhone || '',
       publicEmail: backup.publicEmail || '',
       googleMapsUrl: backup.googleMapsUrl || '',

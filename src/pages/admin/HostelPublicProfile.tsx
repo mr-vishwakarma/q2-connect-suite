@@ -130,6 +130,10 @@ function toCanonicalSnapshot(values: {
   locationMapImageFileId: string;
   nearbyDestinations: HostelNearbyDestination[];
   brandTheme: HostelBrandTheme;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
   publicPhone: string;
   publicEmail: string;
   googleMapsUrl: string;
@@ -166,6 +170,10 @@ function toCanonicalSnapshot(values: {
     locationMapImageFileId: values.locationMapImageFileId,
     nearbyDestinations: values.nearbyDestinations,
     brandTheme: values.brandTheme,
+    address: values.address,
+    city: values.city,
+    state: values.state,
+    pincode: values.pincode,
     publicPhone: values.publicPhone,
     publicEmail: values.publicEmail,
     googleMapsUrl: values.googleMapsUrl,
@@ -231,6 +239,10 @@ export default function HostelPublicProfile() {
   const [locationMapImageFileId, setLocationMapImageFileId] = useState('');
   const [nearbyDestinations, setNearbyDestinations] = useState<HostelNearbyDestination[]>([]);
   const [brandTheme, setBrandTheme] = useState<HostelBrandTheme>({ ...DEFAULT_BRAND_THEME });
+  const [address, setAddress] = useState('');
+  const [city, setCity] = useState('');
+  const [state, setState] = useState('');
+  const [pincode, setPincode] = useState('');
   const [publicPhone, setPublicPhone] = useState('');
   const [publicEmail, setPublicEmail] = useState('');
   const [googleMapsUrl, setGoogleMapsUrl] = useState('');
@@ -264,6 +276,10 @@ export default function HostelPublicProfile() {
     const nextLocationMapImageFileId = f.locationMapImageFileId || '';
     const nextNearbyDestinations = f.nearbyDestinations || [];
     const nextBrandTheme = f.brandTheme || { ...DEFAULT_BRAND_THEME };
+    const nextAddress = f.address ?? data.onboardingSnapshot.address ?? '';
+    const nextCity = f.city ?? data.onboardingSnapshot.city ?? '';
+    const nextState = f.state ?? data.onboardingSnapshot.state ?? '';
+    const nextPincode = f.pincode ?? data.onboardingSnapshot.pincode ?? '';
     const nextPublicPhone = f.publicPhone || '';
     const nextPublicEmail = f.publicEmail || '';
     const nextGoogleMapsUrl = f.googleMapsUrl || '';
@@ -296,6 +312,10 @@ export default function HostelPublicProfile() {
     setLocationMapImageFileId(nextLocationMapImageFileId);
     setNearbyDestinations(nextNearbyDestinations);
     setBrandTheme(nextBrandTheme);
+    setAddress(nextAddress);
+    setCity(nextCity);
+    setState(nextState);
+    setPincode(nextPincode);
     setPublicPhone(nextPublicPhone);
     setPublicEmail(nextPublicEmail);
     setGoogleMapsUrl(nextGoogleMapsUrl);
@@ -328,6 +348,10 @@ export default function HostelPublicProfile() {
         locationMapImageFileId: nextLocationMapImageFileId,
         nearbyDestinations: nextNearbyDestinations,
         brandTheme: nextBrandTheme,
+        address: nextAddress,
+        city: nextCity,
+        state: nextState,
+        pincode: nextPincode,
         publicPhone: nextPublicPhone,
         publicEmail: nextPublicEmail,
         googleMapsUrl: nextGoogleMapsUrl,
@@ -365,6 +389,10 @@ export default function HostelPublicProfile() {
     locationMapImageFileId,
     nearbyDestinations,
     brandTheme,
+    address,
+    city,
+    state,
+    pincode,
     publicPhone,
     publicEmail,
     googleMapsUrl,
@@ -604,6 +632,10 @@ export default function HostelPublicProfile() {
     locationMapImage: locationMapImage || null,
     nearbyDestinations: nearbyDestinations.filter((n) => n.label.trim().length > 0),
     brandTheme,
+    address: address || null,
+    city: city || null,
+    state: state || null,
+    pincode: pincode || null,
     publicPhone: publicPhone || null,
     publicEmail: publicEmail || null,
     googleMapsUrl: googleMapsUrl || null,
@@ -724,7 +756,10 @@ export default function HostelPublicProfile() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-xs">
             {payload.completion.requiredChecks.map((check) => {
-              const isEditableSection = check.section === 'identity' || check.section === 'contact';
+              const isEditableSection =
+                check.section === 'identity' ||
+                check.section === 'contact' ||
+                check.section === 'location';
               if (isEditableSection) {
                 return (
                   <button
@@ -780,7 +815,14 @@ export default function HostelPublicProfile() {
           <div className="rounded-lg bg-secondary/40 border border-border/60 p-3">
             <span className="text-muted-foreground block mb-0.5">Location</span>
             <span className="font-medium text-foreground">
-              {[payload.onboardingSnapshot.city, payload.onboardingSnapshot.state].filter(Boolean).join(', ') || 'Pending'}
+              {[
+                payload.onboardingSnapshot.address,
+                payload.onboardingSnapshot.city,
+                payload.onboardingSnapshot.state,
+                payload.onboardingSnapshot.pincode,
+              ]
+                .filter(Boolean)
+                .join(', ') || 'Pending'}
             </span>
           </div>
           <div className="rounded-lg bg-secondary/40 border border-border/60 p-3">
@@ -1190,6 +1232,67 @@ export default function HostelPublicProfile() {
 
         {/* TAB 4: Location & Public Contact */}
         <TabsContent value="location" className="space-y-4">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base font-semibold">
+                Public Location &amp; Address
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Pre-filled from Super Admin onboarding and editable by your hostel. City and state fulfill the required location check (100%); adding a street address and pincode is optional and recommended for exact map pins and directions.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5 md:col-span-2">
+                <Label htmlFor="hi-address" className="text-xs font-semibold">
+                  Public Street Address <span className="text-muted-foreground font-normal">(Optional)</span>
+                </Label>
+                <Input
+                  id="hi-address"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  maxLength={240}
+                  placeholder="e.g., Plot 14, MP Nagar Zone II, Near DB Mall"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="hi-city" className="text-xs font-semibold">
+                  City <span className="text-red-400">*</span>
+                </Label>
+                <Input
+                  id="hi-city"
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  maxLength={80}
+                  placeholder="e.g., Bhopal"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="hi-state" className="text-xs font-semibold">
+                    State <span className="text-red-400">*</span>
+                  </Label>
+                  <Input
+                    id="hi-state"
+                    value={state}
+                    onChange={(e) => setState(e.target.value)}
+                    maxLength={80}
+                    placeholder="e.g., Madhya Pradesh"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="hi-pincode" className="text-xs font-semibold">Pincode</Label>
+                  <Input
+                    id="hi-pincode"
+                    value={pincode}
+                    onChange={(e) => setPincode(e.target.value.replace(/[^\d\s-]/g, ''))}
+                    maxLength={12}
+                    placeholder="e.g., 462011"
+                  />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base font-semibold">

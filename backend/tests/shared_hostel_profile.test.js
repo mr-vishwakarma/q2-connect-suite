@@ -546,3 +546,300 @@ test('hostelPolicy.controller blocks students from viewing unpublished draft ver
     restorers.reverse().forEach((fn) => fn());
   }
 });
+
+test('updateOwnerPublicProfile saves location fields to reach 100%, approve syncs primary branch, and discard handles legacy backups safely', async () => {
+  const restorers = [];
+  const orgId = new mongoose.Types.ObjectId();
+  const branchId = new mongoose.Types.ObjectId();
+
+  let dbOrg = {
+    _id: orgId,
+    name: 'IndEyes Q2 Girls Hostel',
+    slug: 'q2-hostel',
+    address: '',
+    city: 'Bhopal',
+    state: 'Madhya Pradesh',
+    pincode: '',
+    description: 'Safe girls hostel with spacious rooms, daily meals, Wi-Fi, and 24/7 security.',
+    publicPhone: '+91 98765 43210',
+    publicProfileStatus: 'IN_PROGRESS',
+    publicProfileVersion: 1,
+    publishedSnapshot: null,
+  };
+
+  let primarySaved = 0;
+  const primary = makeFakeHostelDoc(
+    {
+      _id: branchId,
+      organizationId: orgId,
+      name: 'Main Campus',
+      address: '',
+      city: 'Bhopal',
+      state: 'Madhya Pradesh',
+      pincode: '',
+      status: 'ACTIVE',
+      floors: 3,
+      totalRooms: 30,
+    },
+    () => {
+      primarySaved += 1;
+    }
+  );
+
+  try {
+    stubMethod(Organization, 'findOne', () => makeChainable(makeFakeOrgDoc(dbOrg)), restorers);
+    stubMethod(
+      Organization,
+      'findOneAndUpdate',
+      async (filter, update) => {
+        if (filter.publicProfileVersion !== undefined && filter.publicProfileVersion !== dbOrg.publicProfileVersion) {
+          return null;
+        }
+        dbOrg = {
+          ...dbOrg,
+          ...(update.$set || {}),
+          publicProfileVersion: (dbOrg.publicProfileVersion || 1) + (update.$inc?.publicProfileVersion || 0),
+        };
+        return makeFakeOrgDoc(dbOrg);
+      },
+      restorers
+    );
+    stubMethod(Hostel, 'find', () => makeChainable([primary]), restorers);
+    stubMethod(AuditLog, 'create', async () => ({}), restorers);
+    stubMethod(cacheService, 'invalidateKeys', async () => true, restorers);
+
+    // 1. Section 'location' save completes 80% -> 100% READY_FOR_REVIEW and syncs primary branch
+    const saveRes = createMockRes();
+    await hostelIdentityController.updateOwnerPublicProfile(
+      {
+        user: { _id: 'a1', role: 'admin', activeOrganizationId: orgId },
+        tenant: { organizationId: orgId, hostelAccess: ['all'] },
+        body: {
+          expectedVersion: 1,
+          section: 'location',
+          address: 'Plot 14, MP Nagar Zone II',
+          city: 'Bhopal',
+          state: 'Madhya Pradesh',
+          pincode: '462011abc',
+        },
+      },
+      saveRes,
+      (err) => {
+        throw err;
+      }
+    );
+    assert.equal(saveRes.statusCode, 200);
+    assert.equal(dbOrg.address, 'Plot 14, MP Nagar Zone II');
+    assert.equal(dbOrg.pincode, '462011');
+    assert.equal(dbOrg.publicProfileStatus, 'READY_FOR_REVIEW');
+    assert.equal(saveRes.body.data.completion.percentage, 100);
+    assert.equal(saveRes.body.data.completion.isReady, true);
+    assert.equal(primarySaved, 1);
+    assert.equal(primary.address, 'Plot 14, MP Nagar Zone II');
+    assert.equal(primary.pincode, '462011');
+
+    // 2. Super Admin approve syncs updated org address fields to activeHostels[0]
+    let approveOrgSaved = false;
+    const approveOrgDoc = {
+      ...dbOrg,
+      address: 'New Approved Street 99',
+      city: 'Indore',
+      state: 'Madhya Pradesh',
+      pincode: '452001',
+      hasPendingChanges: true,
+      toObject() {
+        const { toObject: _t, save: _s, markModified: _m, ...rest } = approveOrgDoc;
+        return cloneDoc(rest);
+      },
+      markModified() {},
+      async save() {
+        approveOrgSaved = true;
+        dbOrg = approveOrgDoc.toObject();
+        return approveOrgDoc;
+      },
+    };
+    stubMethod(Organization, 'findOne', () => makeChainable(approveOrgDoc), restorers);
+    const approveRes = createMockRes();
+    await hostelIdentityController.approvePendingPublicIdentityChanges(
+      {
+        params: { id: String(orgId) },
+        user: { _id: 'sa1', role: 'super_admin' },
+      },
+      approveRes,
+      (err) => {
+        throw err;
+      }
+    );
+    assert.equal(approveRes.statusCode, 200);
+    assert.equal(approveOrgSaved, true);
+    assert.equal(primary.address, 'New Approved Street 99');
+    assert.equal(primary.city, 'Indore');
+    assert.equal(primary.pincode, '452001');
+
+    // 3. Discarding against a legacy _draftBackup without address keys preserves existing address fields
+    const legacyDiscardDoc = {
+      ...dbOrg,
+      address: 'Plot 14, MP Nagar Zone II',
+      city: 'Bhopal',
+      state: 'Madhya Pradesh',
+      pincode: '462011',
+      hasPendingChanges: true,
+      publishedSnapshot: {
+        _draftBackup: {
+          tagline: 'Legacy approved tagline',
+          description: dbOrg.description,
+          publicPhone: dbOrg.publicPhone,
+        },
+      },
+      toObject() {
+        const { toObject: _t, save: _s, ...rest } = legacyDiscardDoc;
+        return cloneDoc(rest);
+      },
+      async save() {
+        dbOrg = legacyDiscardDoc.toObject();
+        return legacyDiscardDoc;
+      },
+    };
+    stubMethod(Organization, 'findOne', () => makeChainable(legacyDiscardDoc), restorers);
+    const discardRes = createMockRes();
+    await hostelIdentityController.discardPendingPublicIdentityChanges(
+      {
+        params: { id: String(orgId) },
+        user: { _id: 'sa1', role: 'super_admin' },
+      },
+      discardRes,
+      (err) => {
+        throw err;
+      }
+    );
+    assert.equal(discardRes.statusCode, 200);
+    assert.equal(legacyDiscardDoc.tagline, 'Legacy approved tagline');
+    assert.equal(legacyDiscardDoc.address, 'Plot 14, MP Nagar Zone II');
+    assert.equal(legacyDiscardDoc.city, 'Bhopal');
+    assert.equal(legacyDiscardDoc.state, 'Madhya Pradesh');
+    assert.equal(legacyDiscardDoc.pincode, '462011');
+  } finally {
+    restorers.reverse().forEach((fn) => fn());
+  }
+});
+
+test('existing hostel with onboarding city & state (no street address) reflects 100% READY_FOR_REVIEW and can be published by Super Admin', async () => {
+  const restorers = [];
+  const orgId = new mongoose.Types.ObjectId();
+  const branchId = new mongoose.Types.ObjectId();
+
+  const existingOrg = {
+    _id: orgId,
+    name: 'IndEyes Q2 Girls Hostel',
+    slug: 'q2-hostel',
+    address: '',
+    city: 'Bhopal',
+    state: 'Madhya Pradesh',
+    pincode: '',
+    description: 'Safe girls hostel with spacious rooms, daily meals, Wi-Fi, and 24/7 security.',
+    publicPhone: '+91 98765 43210',
+    publicProfileStatus: 'IN_PROGRESS',
+    publicProfileVersion: 2,
+    publishedSnapshot: null,
+  };
+  const primary = makeFakeHostelDoc({
+    _id: branchId,
+    organizationId: orgId,
+    name: 'Main Campus',
+    address: '',
+    city: 'Bhopal',
+    state: 'Madhya Pradesh',
+    status: 'ACTIVE',
+    totalRooms: 30,
+  });
+
+  try {
+    stubMethod(Organization, 'findOne', () => makeChainable(existingOrg), restorers);
+    stubMethod(Hostel, 'find', () => makeChainable([primary]), restorers);
+    stubMethod(AuditLog, 'create', async () => ({}), restorers);
+    stubMethod(cacheService, 'invalidateKeys', async () => true, restorers);
+
+    // 1. Super Admin read immediately reflects 100% & READY_FOR_REVIEW despite stale IN_PROGRESS in DB
+    const getRes = createMockRes();
+    await hostelIdentityController.getSuperAdminPublicIdentity(
+      { params: { id: String(orgId) }, user: { _id: 'sa1', role: 'super_admin' } },
+      getRes,
+      (err) => {
+        throw err;
+      }
+    );
+    assert.equal(getRes.statusCode, 200);
+    assert.equal(getRes.body.data.completion.percentage, 100);
+    assert.equal(getRes.body.data.completion.isReady, true);
+    assert.equal(getRes.body.data.publicProfileStatus, 'READY_FOR_REVIEW');
+
+    // 2. Super Admin publish succeeds without requiring street address
+    const publishDoc = {
+      ...existingOrg,
+      toObject() {
+        const { toObject: _t, save: _s, markModified: _m, ...rest } = publishDoc;
+        return cloneDoc(rest);
+      },
+      markModified() {},
+      async save() {
+        return publishDoc;
+      },
+    };
+    stubMethod(Organization, 'findOne', () => makeChainable(publishDoc), restorers);
+    const pubRes = createMockRes();
+    await hostelIdentityController.updateSuperAdminPublicIdentityStatus(
+      {
+        params: { id: String(orgId) },
+        body: { status: 'PUBLISHED' },
+        user: { _id: 'sa1', role: 'super_admin' },
+      },
+      pubRes,
+      (err) => {
+        throw err;
+      }
+    );
+    assert.equal(pubRes.statusCode, 200);
+    assert.equal(publishDoc.publicProfileStatus, 'PUBLISHED');
+    assert.equal(pubRes.body.data.publicProfileStatus, 'PUBLISHED');
+
+    // 3. Publish is still rejected with 400 PROFILE_INCOMPLETE if city or state is missing
+    const incompleteDoc = {
+      ...existingOrg,
+      city: '',
+      toObject() {
+        const { toObject: _t, save: _s, markModified: _m, ...rest } = incompleteDoc;
+        return cloneDoc(rest);
+      },
+      markModified() {},
+      async save() {
+        return incompleteDoc;
+      },
+    };
+    const incompleteBranch = makeFakeHostelDoc({
+      _id: branchId,
+      organizationId: orgId,
+      name: 'Main Campus',
+      city: '',
+      state: 'Madhya Pradesh',
+      status: 'ACTIVE',
+    });
+    stubMethod(Organization, 'findOne', () => makeChainable(incompleteDoc), restorers);
+    stubMethod(Hostel, 'find', () => makeChainable([incompleteBranch]), restorers);
+    const blockedRes = createMockRes();
+    await hostelIdentityController.updateSuperAdminPublicIdentityStatus(
+      {
+        params: { id: String(orgId) },
+        body: { status: 'PUBLISHED' },
+        user: { _id: 'sa1', role: 'super_admin' },
+      },
+      blockedRes,
+      (err) => {
+        throw err;
+      }
+    );
+    assert.equal(blockedRes.statusCode, 400);
+    assert.equal(blockedRes.body.code, 'PROFILE_INCOMPLETE');
+  } finally {
+    restorers.reverse().forEach((fn) => fn());
+  }
+});

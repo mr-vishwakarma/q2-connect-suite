@@ -1477,6 +1477,18 @@ export function OnboardTenantModal({ isOpen, onClose, onSuccess }: OnboardTenant
                   />
                 </div>
               </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="address">Street Address</Label>
+                <Input
+                  id="address"
+                  placeholder="e.g., Plot 14, MP Nagar Zone II, Near DB Mall"
+                  maxLength={240}
+                  className="h-10 text-base sm:text-sm"
+                  value={formData.address}
+                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                />
+              </div>
             </div>
           )}
 

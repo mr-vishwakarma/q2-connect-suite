@@ -80,7 +80,7 @@ function buildPayload(overrides: Partial<CombinedHostelIdentityPayload> = {}): C
       requiredChecks: [
         { key: 'name', label: 'Official hostel name', section: 'onboarding', completed: true },
         { key: 'slug', label: 'Approved public slug', section: 'onboarding', completed: true },
-        { key: 'location', label: 'Public address, city & state', section: 'onboarding', completed: true },
+        { key: 'location', label: 'Public city & state', section: 'location', completed: true },
         { key: 'description', label: 'Public description (min 20 chars)', section: 'identity', completed: true },
         { key: 'publicContact', label: 'At least one public contact (phone or email)', section: 'contact', completed: false },
       ],

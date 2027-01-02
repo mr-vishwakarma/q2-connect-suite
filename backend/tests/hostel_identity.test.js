@@ -15,6 +15,7 @@ const {
   sanitizeHexColor,
   sanitizeVideoUrl,
   applyPublicIdentitySnapshot,
+  pickEditableSnapshot,
 } = require('../src/utils/hostelIdentity.util');
 
 test('suggestShortSlug generates short memorable slugs from official hostel names', () => {
@@ -83,6 +84,72 @@ test('computePublicProfileCompletion requires only core public fields and treats
   assert.equal(resolveNextPublicStatus('PUBLISHED', c1), 'PUBLISHED');
   assert.equal(resolveNextPublicStatus('UNPUBLISHED', c2), 'UNPUBLISHED');
   assert.equal(resolveNextPublicStatus('IN_PROGRESS', c2), 'READY_FOR_REVIEW');
+});
+
+test('location check uses onboarding city & state for 100%, treats street address as optional, and stays editable in location tab', () => {
+  const onboardingOnlyOrg = {
+    name: 'IndEyes Q2 Girls Hostel',
+    slug: 'q2-hostel',
+    address: '',
+    city: 'Bhopal',
+    state: 'Madhya Pradesh',
+    pincode: '462011',
+  };
+  const baseCheck = computePublicProfileCompletion(onboardingOnlyOrg, null);
+  const locCheck = baseCheck.requiredChecks.find((c) => c.key === 'location');
+  assert.equal(locCheck.label, 'Public city & state');
+  assert.equal(locCheck.section, 'location');
+  assert.equal(locCheck.completed, true);
+  assert.equal(baseCheck.percentage, 60);
+  assert.equal(baseCheck.derivedStatus, 'NOT_STARTED');
+  assert.equal(baseCheck.optionalChecks.find((c) => c.key === 'streetAddress').completed, false);
+
+  const missingCity = computePublicProfileCompletion(
+    {
+      ...onboardingOnlyOrg,
+      city: '',
+      description: 'Safe girls hostel with dining, high-speed Wi-Fi, study room, and round-the-clock security.',
+      publicPhone: '+91 98765 00001',
+    },
+    null
+  );
+  assert.equal(missingCity.isReady, false);
+  assert.equal(missingCity.completedCount, 4);
+  assert.equal(missingCity.percentage, 80);
+
+  const completedWithoutStreet = computePublicProfileCompletion(
+    {
+      ...onboardingOnlyOrg,
+      description: 'Safe girls hostel with dining, high-speed Wi-Fi, study room, and round-the-clock security.',
+      publicPhone: '+91 98765 00001',
+    },
+    null
+  );
+  assert.equal(completedWithoutStreet.isReady, true);
+  assert.equal(completedWithoutStreet.completedCount, 5);
+  assert.equal(completedWithoutStreet.percentage, 100);
+  assert.equal(completedWithoutStreet.derivedStatus, 'READY_FOR_REVIEW');
+  assert.equal(completedWithoutStreet.optionalChecks.find((c) => c.key === 'streetAddress').completed, false);
+
+  const withStreet = computePublicProfileCompletion(
+    {
+      ...onboardingOnlyOrg,
+      address: 'Plot 14, MP Nagar Zone II',
+      description: 'Safe girls hostel with dining, high-speed Wi-Fi, study room, and round-the-clock security.',
+      publicPhone: '+91 98765 00001',
+    },
+    null
+  );
+  assert.equal(withStreet.optionalChecks.find((c) => c.key === 'streetAddress').completed, true);
+
+  const snapshot = pickEditableSnapshot({
+    ...onboardingOnlyOrg,
+    address: 'Plot 14, MP Nagar Zone II',
+  });
+  assert.equal(snapshot.address, 'Plot 14, MP Nagar Zone II');
+  assert.equal(snapshot.city, 'Bhopal');
+  assert.equal(snapshot.state, 'Madhya Pradesh');
+  assert.equal(snapshot.pincode, '462011');
 });
 
 test('serializePublicIdentity includes editorial sections and never exposes private KYC or internal fields', () => {

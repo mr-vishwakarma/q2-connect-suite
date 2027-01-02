@@ -2,8 +2,28 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import HostelIdentityPage from '@/pages/HostelIdentityPage';
-import { publicIdentityService, type PublicHostelIdentity } from '@/services/api/publicIdentity.service';
+import HostelPublicProfile from '@/pages/admin/HostelPublicProfile';
+import { OrgPublicIdentityPanel } from '@/components/super-admin/OrgPublicIdentityPanel';
+import {
+  publicIdentityService,
+  type CombinedHostelIdentityPayload,
+  type PublicHostelIdentity,
+} from '@/services/api/publicIdentity.service';
 import { isReservedSlug, isValidSlugCandidate, suggestShortSlug } from '@/utils/hostelSlug';
+
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({
+    user: { _id: 'a1', role: 'admin', name: 'Hostel Owner' },
+    isAdmin: true,
+    isWarden: false,
+  }),
+}));
+
+vi.mock('@/contexts/HostelContext', () => ({
+  useHostel: () => ({
+    refetchBranches: vi.fn(),
+  }),
+}));
 
 vi.mock('@/services/api/publicIdentity.service', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api/publicIdentity.service')>();
@@ -12,7 +32,11 @@ vi.mock('@/services/api/publicIdentity.service', async (importOriginal) => {
     publicIdentityService: {
       ...actual.publicIdentityService,
       getPublicBySlug: vi.fn(),
+      getOwnerProfile: vi.fn(),
+      updateOwnerProfile: vi.fn(),
       previewOwnerProfile: vi.fn(),
+      getSuperAdminIdentity: vi.fn(),
+      setSuperAdminPublicationStatus: vi.fn(),
       previewSuperAdminIdentity: vi.fn(),
     },
   };
@@ -300,5 +324,158 @@ describe('Editorial Multi-Tenant Hostel Identity Landing Page', () => {
     vi.mocked(publicIdentityService.getPublicBySlug).mockRejectedValueOnce(err403);
     renderSlugRoute('/drafthostel');
     expect(await screen.findByText(/Draft Hostel is Unavailable/i)).toBeInTheDocument();
+  });
+
+  it('completes Hostel Public Page via editable city & state (street address optional) and enables Super Admin Publish', async () => {
+    const basePayload = (
+      city: string,
+      address: string,
+      percentage: number,
+      isReady: boolean
+    ): CombinedHostelIdentityPayload => ({
+      organizationId: 'org-q2',
+      name: 'IndEyes Q2 Girls Hostel',
+      slug: 'q2-hostel',
+      slugAliases: [],
+      canonicalUrl: 'https://hosteliq.in/q2-hostel',
+      organizationStatus: 'ACTIVE',
+      publicProfileStatus: isReady ? 'READY_FOR_REVIEW' : 'IN_PROGRESS',
+      publicProfileVersion: isReady ? 2 : 1,
+      publicProfileUpdatedAt: '2027-01-02T00:00:00.000Z',
+      publicProfilePublishedAt: null,
+      hasPendingChanges: false,
+      pendingChangesSubmittedAt: null,
+      onboardingSnapshot: {
+        name: 'IndEyes Q2 Girls Hostel',
+        slug: 'q2-hostel',
+        contactEmail: 'owner@q2hostel.in',
+        phone: '+91 98765 00001',
+        address,
+        city,
+        state: 'Madhya Pradesh',
+        pincode: '462011',
+        country: 'India',
+        branchCount: 1,
+        primaryBranchName: 'Main Campus',
+        genderType: 'GIRLS',
+        capacity: 80,
+        totalRooms: 30,
+      },
+      editableFields: {
+        logo: '',
+        logoFileId: '',
+        coverImage: '',
+        coverImageFileId: '',
+        tagline: '',
+        heroHeadline: '',
+        heroHighlight: null,
+        aboutHeading: '',
+        aboutImage: '',
+        aboutImageFileId: '',
+        aboutVideoUrl: '',
+        highlights: [],
+        description: 'Safe girls hostel with spacious rooms, dining, Wi-Fi, and 24/7 security.',
+        diningInfo: '',
+        accommodationInfo: '',
+        amenities: [],
+        amenitiesBgImage: '',
+        amenitiesBgImageFileId: '',
+        accommodationCards: [],
+        galleryImages: [],
+        locationMapImage: '',
+        locationMapImageFileId: '',
+        nearbyDestinations: [],
+        brandTheme: {
+          primaryColor: '#143d2b',
+          accentColor: '#b89b5e',
+          surfaceColor: '#faf8f3',
+        },
+        address,
+        city,
+        state: 'Madhya Pradesh',
+        pincode: '462011',
+        publicPhone: '+91 98765 43210',
+        publicEmail: '',
+        googleMapsUrl: '',
+        website: '',
+      },
+      completion: {
+        percentage,
+        completedCount: isReady ? 5 : 4,
+        totalRequired: 5,
+        isReady,
+        derivedStatus: isReady ? 'READY_FOR_REVIEW' : 'IN_PROGRESS',
+        requiredChecks: [
+          { key: 'name', label: 'Official hostel name', section: 'onboarding', completed: true },
+          { key: 'slug', label: 'Approved public slug', section: 'onboarding', completed: true },
+          { key: 'location', label: 'Public city & state', section: 'location', completed: isReady },
+          { key: 'description', label: 'Public description (min 20 chars)', section: 'identity', completed: true },
+          { key: 'publicContact', label: 'At least one public contact (phone or email)', section: 'contact', completed: true },
+        ],
+        optionalChecks: [{ key: 'streetAddress', label: 'Street address & landmark', completed: Boolean(address) }],
+        missingRequired: isReady
+          ? []
+          : [{ key: 'location', label: 'Public city & state', section: 'location' }],
+      },
+      publicPreview: makeIdentity({
+        name: 'IndEyes Q2 Girls Hostel',
+        slug: 'q2-hostel',
+        address: address || null,
+        city: city || null,
+        state: 'Madhya Pradesh',
+        pincode: '462011',
+        publicProfileStatus: isReady ? 'READY_FOR_REVIEW' : 'IN_PROGRESS',
+      }),
+    });
+
+    vi.mocked(publicIdentityService.getOwnerProfile).mockResolvedValueOnce(basePayload('', '', 80, false));
+    vi.mocked(publicIdentityService.updateOwnerProfile).mockResolvedValueOnce({
+      message: 'Public hostel profile saved successfully.',
+      data: basePayload('Bhopal', '', 100, true),
+    });
+
+    const first = render(
+      <MemoryRouter>
+        <HostelPublicProfile />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('80%')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Public city & state/i }));
+
+    const cityInput = await screen.findByLabelText(/City/i);
+    const stateInput = screen.getByLabelText(/State/i);
+    expect(screen.getByLabelText(/Public Street Address/i)).toHaveValue('');
+    expect(stateInput).toHaveValue('Madhya Pradesh');
+
+    fireEvent.change(cityInput, { target: { value: 'Bhopal' } });
+    fireEvent.click(screen.getAllByRole('button', { name: /Save Changes/i })[0]);
+
+    expect(await screen.findByText('100%')).toBeInTheDocument();
+    expect(publicIdentityService.updateOwnerProfile).toHaveBeenCalledWith({
+      city: 'Bhopal',
+      expectedVersion: 1,
+    });
+    first.unmount();
+
+    // Super Admin Publish button is enabled at 100% with city & state even when street address is empty
+    const readyPayload = basePayload('Bhopal', '', 100, true);
+    vi.mocked(publicIdentityService.getSuperAdminIdentity).mockResolvedValueOnce(readyPayload);
+    vi.mocked(publicIdentityService.setSuperAdminPublicationStatus).mockResolvedValueOnce({
+      message: 'Published at https://hosteliq.in/q2-hostel',
+      data: { ...readyPayload, publicProfileStatus: 'PUBLISHED' },
+    });
+
+    render(
+      <MemoryRouter>
+        <OrgPublicIdentityPanel organizationId="org-q2" />
+      </MemoryRouter>
+    );
+
+    const publishBtn = await screen.findByRole('button', { name: /^Publish$/i });
+    expect(publishBtn).toBeEnabled();
+    expect(screen.getByText('All required details completed')).toBeInTheDocument();
+    fireEvent.click(publishBtn);
+    expect(publicIdentityService.setSuperAdminPublicationStatus).toHaveBeenCalledWith('org-q2', 'PUBLISHED');
   });
 });

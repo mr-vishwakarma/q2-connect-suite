@@ -175,6 +175,10 @@ export interface CombinedHostelIdentityPayload {
     locationMapImageFileId?: string;
     nearbyDestinations?: HostelNearbyDestination[];
     brandTheme?: HostelBrandTheme;
+    address?: string;
+    city?: string;
+    state?: string;
+    pincode?: string;
     publicPhone: string;
     publicEmail: string;
     googleMapsUrl: string;
@@ -230,6 +234,10 @@ export interface OwnerProfileUpdatePayload {
   locationMapImageFileId?: string;
   nearbyDestinations?: HostelNearbyDestination[];
   brandTheme?: HostelBrandTheme;
+  address?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
   publicPhone?: string;
   publicEmail?: string;
   googleMapsUrl?: string;

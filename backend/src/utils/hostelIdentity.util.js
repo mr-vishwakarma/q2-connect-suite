@@ -219,6 +219,10 @@ const HOSTEL_PROFILE_SECTION_FIELDS = Object.freeze({
   spaces: ['accommodationCards', 'galleryImages'],
   facilities: ['amenities', 'amenitiesBgImage', 'amenitiesBgImageFileId'],
   location: [
+    'address',
+    'city',
+    'state',
+    'pincode',
     'publicPhone',
     'publicEmail',
     'googleMapsUrl',
@@ -292,9 +296,9 @@ function computePublicProfileCompletion(org, primaryHostel = null) {
     { key: 'slug', label: 'Approved public slug', section: 'onboarding', completed: slugValid },
     {
       key: 'location',
-      label: 'Public address, city & state',
-      section: 'onboarding',
-      completed: Boolean(address && city && state),
+      label: 'Public city & state',
+      section: 'location',
+      completed: Boolean(city && state),
     },
     {
       key: 'description',
@@ -332,6 +336,7 @@ function computePublicProfileCompletion(org, primaryHostel = null) {
       completed: Array.isArray(org?.galleryImages) && org.galleryImages.length > 0,
     },
     { key: 'googleMapsUrl', label: 'Google Maps link', completed: Boolean(String(org?.googleMapsUrl || '').trim()) },
+    { key: 'streetAddress', label: 'Street address & landmark', completed: Boolean(address) },
     { key: 'aboutVideoUrl', label: 'Hostel video URL', completed: Boolean(sanitizeVideoUrl(org?.aboutVideoUrl)) },
     { key: 'diningInfo', label: 'Dining / meal information', completed: Boolean(String(org?.diningInfo || '').trim()) },
   ];
@@ -521,6 +526,10 @@ function pickEditableSnapshot(org) {
     locationMapImageFileId: org.locationMapImageFileId || '',
     nearbyDestinations: normalizeNearbyDestinations(org.nearbyDestinations),
     brandTheme: normalizeBrandTheme(org.brandTheme),
+    address: org.address || '',
+    city: org.city || '',
+    state: org.state || '',
+    pincode: org.pincode || '',
     publicPhone: org.publicPhone || '',
     publicEmail: org.publicEmail || '',
     googleMapsUrl: org.googleMapsUrl || '',

@@ -530,7 +530,7 @@ const organizationService = {
             slug,
             contactEmail: data.contactEmail.toLowerCase().trim(),
             phone: data.phone || '',
-            address: data.address || '',
+            address: data.address || data.propertyAddress || '',
             city: data.city || '',
             state: data.state || '',
             pincode: data.pincode || '',
